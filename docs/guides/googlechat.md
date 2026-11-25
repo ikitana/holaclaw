@@ -423,11 +423,12 @@ always and deny. Press one. The card is then rewritten to show the outcome
   space keep their own session; a space with no threads is one session for
   the whole room.
 - **Approvals arrive as cards.** A tool call needing approval posts a card
-  with four buttons (once / session / always / deny). Only a press from an
-  owner or admin counts. Once a press is accepted, the card is rewritten in
-  place to "`Approved (<choice>) by <name>`" or "`Denied by <name>`" and the
-  buttons are gone. A press that is not accepted (someone else, or an
-  approval already settled) leaves the card untouched.
+  with four buttons (once / session / always / deny), or two (once / deny)
+  for a browser step. Only a press from an owner or admin counts. Once a
+  press is accepted, the card is rewritten in place to
+  "`Approved (<choice>) by <name>`" or "`Denied by <name>`" and the buttons
+  are gone. A press that is not accepted (someone else, or an approval
+  already settled) leaves the card untouched.
 - **Files in, not out.** Images and documents sent to the app are downloaded
   (capped at 20 MiB) and attached to the turn. Files kept in Drive rather
   than uploaded directly are never downloaded — the agent sees
