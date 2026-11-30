@@ -169,17 +169,10 @@ timer: expired intents are dropped when the connector is next read (`list`,
 `show`, `reconnect`, `code`) or checked (every 10 minutes), so a connector
 may show `authorizing` past its expiry until then.
 
-The 15 minutes are the daemon's limit only. The authorization server gives
-its code a lifetime of its own, counted from the sign-in, and the redirect
-does not carry it: a code posted inside the 15 minutes can still be refused
-by the server, which is a failed intent like any other.
-
-The daemon logs every intent that ends, with why: `connector authorization
-ended`, with `reason` a `detail` of §10, `used`, `replaced` (by a reconnect)
-or `deleted`. A code that finds no intent to finish is refused with the
-reason: the intent expired, its code was already posted, it ended with a
-`detail`, it is still being opened, or none was opened since the daemon
-started. Intents are in memory, so a restart is the last case.
+The authorization server gives its code a lifetime of its own, so
+users should provide the code to `holaclaw` as soon as possible.
+The CLI or client will tell them how to proceed in case the code is
+expired. The daemon logs every connector authorization intent.
 
 A failed intent, whatever the cause (expiry, a `state` or `iss` mismatch, a
 refused code, a server that does not answer), ends the same way:
