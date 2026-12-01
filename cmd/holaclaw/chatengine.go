@@ -276,7 +276,7 @@ func (e *attachedEngine) resolve(ctx context.Context, sink chatSink, ev gen.Even
 	if id == "" {
 		return nil
 	}
-	req := approvalReq{id: id, tool: evAttr(ev, "tool"), summary: evAttr(ev, "summary"), args: evAttr(ev, "args")}
+	req := approvalReq{id: id, tool: evAttr(ev, "tool"), summary: evAttr(ev, "summary"), args: evAttr(ev, "args_excerpt")}
 	if req.summary == "" {
 		req.summary = req.tool
 	}

@@ -205,6 +205,49 @@ func TestChatApprovalPromptAnsweredYes(t *testing.T) {
 	}
 }
 
+// approvingSink says yes once to every approval and keeps what it was asked.
+type approvingSink struct {
+	asked []approvalReq
+}
+
+func (*approvingSink) token(string)    {}
+func (*approvingSink) event(gen.Event) {}
+func (*approvingSink) note(string)     {}
+func (*approvingSink) reply(replyInfo) {}
+func (s *approvingSink) approve(_ context.Context, req approvalReq) approvalAnswer {
+	s.asked = append(s.asked, req)
+	return approvalAnswer{approve: true, choice: choiceOnce}
+}
+
+func TestAttachedApprovalCarriesTheArguments(t *testing.T) {
+	args := `{"path":"asked.txt","content":"ok"}`
+	e := startDaemon(t, `["files","memory"]`, `write = "ask"`,
+		testmodel.Step{ToolCalls: []provider.ToolCall{{ID: "c1", Name: "files.write", Arguments: args}}},
+		testmodel.Step{Text: "written"},
+	)
+	client, err := api.Dial(e.socket, "")
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	ctx := context.Background()
+	eng, err := newAttachedEngine(ctx, client, "main", "")
+	if err != nil {
+		t.Fatalf("engine: %v", err)
+	}
+	defer func() { _ = eng.close() }()
+
+	sink := &approvingSink{}
+	if _, err := eng.run(ctx, "write asked.txt", sink); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if len(sink.asked) != 1 {
+		t.Fatalf("approvals asked = %d, want 1", len(sink.asked))
+	}
+	if got := sink.asked[0]; got.tool != "files.write" || got.args != args {
+		t.Errorf("approval = %+v, want files.write with args %s", got, args)
+	}
+}
+
 func TestChatStartsANewConversationEachTime(t *testing.T) {
 	e := startDaemon(t, "", "", testmodel.Step{Text: "first"}, testmodel.Step{Text: "second"})
 	if code, _, errOut := runCLI(t, "", "chat", "--config", e.dir, "-m", "hola there"); code != 0 {
