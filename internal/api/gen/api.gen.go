@@ -1455,8 +1455,11 @@ type Message struct {
 	SessionId   string        `json:"session_id"`
 
 	// TaintScore How much the untrusted text looks like instructions
-	TaintScore *float32    `json:"taint_score,omitempty"`
-	Tainted    *bool       `json:"tainted,omitempty"`
+	TaintScore *float32 `json:"taint_score,omitempty"`
+	Tainted    *bool    `json:"tainted,omitempty"`
+
+	// Task Set on the user-role message that carries a task run's reply into the chat the task reports to. Nobody wrote that message.
+	Task       *TaskResult `json:"task,omitempty"`
 	Text       *string     `json:"text,omitempty"`
 	ToolCallId *string     `json:"tool_call_id,omitempty"`
 	ToolCalls  *[]ToolCall `json:"tool_calls,omitempty"`
@@ -1810,6 +1813,12 @@ type TaskCreateMissed string
 
 // TaskCreateScheduleKind defines model for TaskCreate.Schedule.Kind.
 type TaskCreateScheduleKind string
+
+// TaskResult Set on the user-role message that carries a task run's reply into the chat the task reports to. Nobody wrote that message.
+type TaskResult struct {
+	Id   string  `json:"id"`
+	Name *string `json:"name,omitempty"`
+}
 
 // Token defines model for Token.
 type Token struct {

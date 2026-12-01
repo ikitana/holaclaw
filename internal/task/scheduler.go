@@ -234,21 +234,22 @@ func (s *Service) missedSince(t Task, from, now time.Time) (int, *time.Time) {
 
 // OnRunFinished is what the daemon calls from its deliver path for a task
 // session: it records the trace, closes a one-shot task and performs the
-// delivery. For `session` delivery the reply is appended to the origin chat
-// session and returned, so the daemon pushes it through that session's
-// channel the way it pushes any other reply; `store` delivery keeps it in the
-// task session only. A session that is not a task run yields no delivery.
-func (s *Service) OnRunFinished(ctx context.Context, sess store.Session, traceID event.ID, reply event.Message, runErr error) (*Delivery, error) {
+// delivery. For `session` delivery the reply is submitted to the origin chat
+// session as a task result (event.Message.Task): that session's next turn
+// tells the conversation about it and answers through its channel like any
+// other turn. `store` delivery keeps the reply in the task session only. A
+// session that is not a task run delivers nothing.
+func (s *Service) OnRunFinished(ctx context.Context, sess store.Session, traceID event.ID, reply event.Message, runErr error) error {
 	if sess.Kind != store.SessionTask {
-		return nil, nil
+		return nil
 	}
 	t, err := s.get(ctx, sess.ID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if traceID != "" {
 		if err := s.setLastTrace(ctx, t.ID, traceID); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	status := "ok"
@@ -264,33 +265,33 @@ func (s *Service) OnRunFinished(ctx context.Context, sess store.Session, traceID
 			st = StatusFailed
 		}
 		if err := s.setStatus(ctx, t.ID, st); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if runErr != nil || t.Target.Kind != TargetSession || reply.Text == "" {
-		return nil, nil
+		return nil
+	}
+	if s.d.Submit == nil {
+		return fmt.Errorf("task: no submit configured")
 	}
 	origin, err := s.d.Store.GetSession(ctx, t.Target.SessionID)
 	if err != nil {
-		return nil, fmt.Errorf("task: delivery session: %w", err)
+		return fmt.Errorf("task: delivery session: %w", err)
 	}
 	now := s.now()
 	out := event.Message{
 		Schema: event.SchemaVersion, ID: event.NewIDAt(now), SessionID: origin.ID, TraceID: traceID,
-		Role: event.RoleAssistant, Text: label(t) + reply.Text, CreatedAt: now,
+		Role: event.RoleUser, Text: reply.Text, CreatedAt: now,
+		Task: &event.TaskResult{ID: t.ID, Name: t.Name},
+		// No UserID: the turn runs as the chat's own user, not as whoever
+		// created the task. Mentioned, so a room gives the result a turn of
+		// its own that cannot pass on it.
+		Mentioned: true,
+		// What the run read from outside stays untrusted in the chat.
+		Tainted: reply.Tainted, TaintScore: reply.TaintScore,
 	}
-	if _, err := s.d.Store.AppendMessage(ctx, out, false); err != nil {
-		return nil, fmt.Errorf("task: deliver: %w", err)
+	if _, err := s.d.Submit(ctx, origin, out); err != nil {
+		return fmt.Errorf("task: deliver: %w", err)
 	}
-	return &Delivery{Session: origin, Message: out}, nil
-}
-
-// label prefixes a delivered reply so the reader can tell it from an answer to
-// something they just said.
-func label(t Task) string {
-	name := t.Name
-	if name == "" {
-		name = string(t.ID)
-	}
-	return "[task " + name + "] "
+	return nil
 }

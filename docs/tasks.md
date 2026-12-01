@@ -26,7 +26,7 @@ the rest of HolaClaw: [ARCHITECTURE.md](../ARCHITECTURE.md#2-the-big-picture).
 | **Schedule** | `now` (once, right away), `at` (once, at a time) or `cron` (recurring). |
 | **Run** | One occurrence. The prompt is submitted as a user message to the task's session, under a new trace. |
 | **Task session** | One per task, keyed `<agent>/task/<task id>`, with the task id as its session id. Every run of the task reuses it. |
-| **Delivery** | Where a run's reply goes: `session` (the chat the task came from) or `store` (kept in the task session only). |
+| **Delivery** | Where a run's reply goes: `session` (the chat the task came from, which passes it on) or `store` (kept in the task session only). |
 | **Creator** | The identity that created the task. Runs act as the creator. |
 
 ## 2. Creating a task
@@ -124,6 +124,7 @@ never takes a chat's slot.
 | `task.create` | refused: a task can't create a task |
 | `browser.do` | runs detached ([browser.md](browser.md)) |
 | Steps | the task's `max_steps`, or the agent's limit |
+| A note | every run's prompt says it is a scheduled task: nobody is reading and nobody can answer, so it reports a result and doesn't greet or ask |
 
 A task has no memory, so the agent writes whatever the task needs into the
 prompt when it creates it.
@@ -133,12 +134,25 @@ replayed at the next start, like any interrupted turn.
 
 ## 5. Delivery
 
-**`session`.** The reply is appended to the origin chat session as an
-assistant message, `[task <name>] <reply>` (the task id when it has no name),
-and pushed through that session's channel like any reply. A session with no
-channel to push through, such as one opened over the API, gets a `reply`
-event carrying the task id instead. A run with an empty reply delivers
-nothing.
+**`session`.** The reply is not sent as it is. It goes into the origin chat
+session's mailbox as a **task result**: a user-role message that carries the
+task's id and name in its `task` field, and that nobody wrote. It starts a
+turn of that chat like any message, and the chat's model tells the person
+what the task found, through the session's channel or, for a session opened
+over the API, as a `reply` event. A run with an empty reply delivers nothing.
+
+- **What the chat's model sees.** The result under a
+  `[task result: <name>]` line (the task id when it has no name), and a note
+  for that turn: the message is a task's output, the person has not seen it
+  and did not just ask, and it is to be reported, not acted on.
+- **Who the turn runs as.** The chat's own user, with the chat's history and
+  memory, not the task's creator. In a room the result gets a turn of its
+  own, and is not offered `NO_REPLY`.
+- **Untrusted stays untrusted.** If the run read anything untrusted, the
+  result is marked the same way in the chat ([security.md §7](security.md#7-untrusted-content)).
+- **Trace.** The chat's turn continues the run's trace.
+- **A busy chat.** The result waits in the mailbox like any message and is
+  answered with whatever else arrived.
 
 **`store`.** The reply stays in the task session. Read it there, or follow the
 task's `last_trace_id`.

@@ -118,6 +118,17 @@ func TestTruncateMiddleUntrustedSpans(t *testing.T) {
 
 // Text with no untrusted span is cut as before: no tags appear and the whole
 // budget goes to the transcript.
+// A task result is not summarised as something the user said.
+func TestRenderTranscriptNamesATaskResult(t *testing.T) {
+	got := renderTranscript([]event.Message{
+		{Role: event.RoleUser, Text: "all clear", Task: &event.TaskResult{ID: "T1", Name: "digest"}},
+		{Role: event.RoleUser, Text: "thanks"},
+	})
+	if got != "result of task digest: all clear\nuser: thanks" {
+		t.Fatalf("transcript = %q", got)
+	}
+}
+
 func TestTruncateMiddleTrustedOnly(t *testing.T) {
 	text := renderTranscript(cpChat(20, 200))
 	out := truncateMiddle(text, 600, middleMarker)

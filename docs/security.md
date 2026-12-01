@@ -327,7 +327,9 @@ it. These are untrusted:
 - `fetch` and `browser.do` results;
 - connector results, `trusted` connectors included;
 - documents attached to a message and inlined into the prompt;
-- a recall summary of anything untrusted.
+- a recall summary of anything untrusted;
+- the result of a task whose run read anything untrusted, once it reaches
+  the chat ([tasks.md §5](tasks.md#5-delivery)).
 
 Untrusted text reaches the model inside `<untrusted>` … `</untrusted>`, with
 any such tag inside it defused, so content can't close its own delimiter.

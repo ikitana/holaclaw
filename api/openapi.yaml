@@ -1473,9 +1473,17 @@ components:
         tool_call_id: { type: string }
         tool_name: { type: string }
         sender: { type: string }
+        task: { $ref: '#/components/schemas/TaskResult' }
         tainted: { type: boolean }
         taint_score: { type: number, description: How much the untrusted text looks like instructions, 0–1; absent when nothing scored it. }
         created_at: { type: string, format: date-time }
+    TaskResult:
+      type: object
+      description: Set on the user-role message that carries a task run's reply into the chat the task reports to. Nobody wrote that message.
+      required: [id]
+      properties:
+        id: { type: string }
+        name: { type: string }
     Blob:
       type: object
       required: [id, size, mime]

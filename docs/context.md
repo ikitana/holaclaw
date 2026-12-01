@@ -72,6 +72,8 @@ Every model call builds its prompt in the same steps:
   `--- context ---` line, never into the system prompt.
 - **A compaction summary is replayed as a user message** starting with
   `[summary] `.
+- **A task's result is replayed as a user message** under a
+  `[task result: <name>]` line ([tasks.md §5](tasks.md#5-delivery)).
 
 ## 3. Fitting history
 
