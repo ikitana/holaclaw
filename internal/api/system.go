@@ -388,3 +388,92 @@ func toGenMemory(it memory.Item) gen.MemoryItem {
 		CreatedAt:  it.Prov.Time,
 	}
 }
+
+// configOff answers a config call while `server.config_api` is false. The
+// switch is the running daemon's: turning it back on takes the file and a
+// restart.
+func (h *handlers) configOff(w http.ResponseWriter) bool {
+	if h.b.Config == nil || h.b.EditConfig == nil {
+		notImplemented(w, "the config API")
+		return true
+	}
+	if !h.b.Config.Server.ConfigAPI {
+		writeError(w, http.StatusForbidden, CodeForbidden,
+			"the config API is off (`server.config_api = false`): edit the config files on the host")
+		return true
+	}
+	return false
+}
+
+// GetConfig returns the editable config files as they are on disk now, which
+// after an edit is ahead of what the daemon runs on.
+func (h *handlers) GetConfig(w http.ResponseWriter, _ *http.Request) {
+	if h.configOff(w) {
+		return
+	}
+	files, err := config.Files(h.b.Config.Dir)
+	if errors.Is(err, config.ErrBadFile) {
+		writeError(w, http.StatusConflict, CodeConflict, err.Error())
+		return
+	}
+	if err != nil {
+		h.b.fail(w, "read config", err)
+		return
+	}
+	out := gen.ConfigFiles{Files: []gen.ConfigFile{}, Overrides: []gen.ConfigOverride{}}
+	for _, f := range files {
+		out.Files = append(out.Files, gen.ConfigFile{File: f.File, Values: f.Values})
+	}
+	for _, o := range config.EnvOverrides {
+		out.Overrides = append(out.Overrides, gen.ConfigOverride{
+			Key: o.Key, Env: o.Env, Source: gen.ConfigOverrideSource(h.b.Config.Sources[o.Key]),
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// EditConfig sets and unsets keys of one config file. A change that does not
+// validate answers with every problem and writes nothing.
+func (h *handlers) EditConfig(w http.ResponseWriter, r *http.Request) {
+	if h.configOff(w) {
+		return
+	}
+	var in gen.ConfigEdit
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	e := config.Edit{File: in.File}
+	if in.Set != nil {
+		e.Set = *in.Set
+	}
+	if in.Unset != nil {
+		e.Unset = *in.Unset
+	}
+	changed, err := h.b.EditConfig(r.Context(), e, skillWho(r))
+	var ps config.Problems
+	switch {
+	case errors.As(err, &ps):
+		out := gen.ConfigError{Code: CodeBadRequest, Message: "the change does not validate; nothing was written"}
+		problems := make([]gen.ConfigProblem, 0, len(ps))
+		for _, p := range ps {
+			cp := gen.ConfigProblem{Code: p.Code, File: p.File, Message: p.Message}
+			if p.Key != "" {
+				cp.Key = ptr(p.Key)
+			}
+			if p.Hint != "" {
+				cp.Hint = ptr(p.Hint)
+			}
+			problems = append(problems, cp)
+		}
+		out.Problems = &problems
+		writeJSON(w, http.StatusBadRequest, out)
+	case errors.Is(err, config.ErrBadEdit):
+		badRequest(w, err.Error())
+	case errors.Is(err, config.ErrHandManaged), errors.Is(err, config.ErrBadFile):
+		writeError(w, http.StatusConflict, CodeConflict, err.Error())
+	case err != nil:
+		h.b.fail(w, "edit config", err)
+	default:
+		writeJSON(w, http.StatusOK, gen.ConfigEdited{RestartRequired: changed})
+	}
+}

@@ -194,6 +194,7 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 	}
 	d.Backend.Backups = d.backups
 	d.Backend.Restart = opts.Restart
+	d.Backend.EditConfig = d.editConfig
 	d.Backend.BeforeDeleteSession = d.forgetSession
 	if err := d.setupConnectors(ctx); err != nil {
 		return nil, d.fail(err)

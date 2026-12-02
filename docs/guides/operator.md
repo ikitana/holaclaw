@@ -57,11 +57,45 @@ prefixes. Each finding names a rule:
 
 | Command | |
 |---|---|
+| `holaclaw config set <key> <value>` | sets one key through the daemon; `--file channels.toml` or `--agent <name>` picks another file than `config.toml` |
+| `holaclaw config unset <key>` | removes one key, or a whole table such as `models.fast`, the same way |
 | `holaclaw config env` | the keys an environment variable may set, their value, and where it comes from |
 | `holaclaw config schema <file>` | the JSON Schema of `config.toml`, `channels.toml`, `connectors.toml` or `agent.toml`, for an editor |
 | `holaclaw config migrate` | after an upgrade: prints the diff to the current format; `--write` applies it after taking a timestamped backup |
 
 Every key is in [reference/config.md](../reference/config.md).
+
+**Changing a key without editing a file.** `config set` and `config unset`
+ask the running daemon, as any client with an `admin` token can
+(`PATCH /config`, [reference/api.md](../reference/api.md)):
+
+```sh
+holaclaw config set retention.events_days 14
+holaclaw config set limits.max_steps 12 --agent main
+holaclaw config set 'policy.tools."browser.do"' ask --agent main
+holaclaw config set models.fast '{ provider = "local", id = "m", context = 8192 }'
+holaclaw config unset models.old
+holaclaw restart
+```
+
+- The daemon validates the whole config with the change in place, as it does
+  at start, and writes nothing when it finds a problem: it prints them all.
+- A value that is a table is a TOML inline table, and replaces the whole
+  table the key names. It is how a model or a channel, which need more than
+  one key, is added.
+- A change is on disk at once and takes effect at the next start.
+- A file the daemon rewrites loses its comments and formatting. A file you
+  never change this way is never rewritten.
+- A file that is a symlink is not written: edit it where it is managed.
+- `version` is only changed by `config migrate`, and secrets by
+  `holaclaw auth set`.
+- Each change is a `config.changed` event with the file, the keys and who
+  made it, without the values.
+
+To make the files the only way, set `config_api = false` under `[server]` in
+`config.toml` and restart. The API then refuses to show or change the
+config, and that key is never changed over the API, so only someone who can
+edit the file turns it back on.
 
 ## 3. Upgrades
 

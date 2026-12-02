@@ -20,7 +20,7 @@ import (
 const (
 	FileConfig   = "config.toml"
 	FileChannels = "channels.toml"
-	// FileConnectors is the one config file the daemon also writes, over the
+	// FileConnectors is the config file the daemon writes on its own, over the
 	// API (docs/connectors.md §4): a machine file, comments not preserved.
 	FileConnectors = "connectors.toml"
 	FileAgent      = "agent.toml"
@@ -154,6 +154,7 @@ var schemas = []fileSchema{
 				{name: "public_url", kind: kURL, desc: "the address devices reach the control API at, for pairing links; unset, they use listen unless it is loopback or a wildcard; $HOLACLAW_PUBLIC_URL wins"},
 				{name: "data_dir", kind: kString, desc: "directory holding the SQLite file and the blob store; relative to the config directory, which holds it by default"},
 				{name: "secrets_dir", kind: kPath, def: "/etc/holaclaw-secrets", desc: "absolute path of the directory holding auth.toml"},
+				{name: "config_api", kind: kBool, def: "true", desc: "let an admin read and change the config files over the API (`holaclaw config set`); false leaves editing the files as the only way, and this key is only ever changed in the file"},
 			}},
 			{name: "providers", kind: kMapTable, desc: "named provider connections", fields: []field{
 				{name: "type", kind: kString, enum: []string{"openai-compatible", "codex"}, required: true, desc: "compiled-in provider type"},

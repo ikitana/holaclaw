@@ -49,6 +49,7 @@ many it does not cover.
 | `channel.received` |  |  |
 | `channel.sent` |  |  |
 | `channel.status` |  |  |
+| `config.changed` |  |  |
 | `connector.status` |  |  |
 | `context.built` |  |  |
 | `context.compacted` |  | counted |

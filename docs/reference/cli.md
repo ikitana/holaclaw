@@ -484,11 +484,52 @@ to your powershell profile.
 
 ### `holaclaw config`
 
-migrate the config files, print their schema, or the keys the environment sets
+set or unset a config key, migrate the config files, print their schema, or the keys the environment sets
 
 ```
 usage: holaclaw config
 ```
+
+#### `holaclaw config set`
+
+set a config key through the daemon; it applies after a restart
+
+```
+usage: holaclaw config set <key> <value> [flags]
+
+Sets one key of config.toml, or of the file --file or --agent names. The daemon
+validates the whole config with the change in place and writes the file only
+when it is valid; a file it rewrites loses its comments. The change applies
+after `holaclaw restart`.
+
+A key is a dotted key as in the config reference, with quotes around a name
+that holds a dot: models.fast.context, 'policy.tools."browser.do"'. A list is
+its items separated by commas, or a TOML array. A table is a TOML inline
+table, which replaces the whole table the key names:
+models.fast '{ provider = "local", id = "m", context = 8192 }'.
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `--agent string` |  | the key is in this agent's agent.toml |
+| `--file string` | `config.toml` | the file the key is in: config.toml or channels.toml |
+| `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
+
+#### `holaclaw config unset`
+
+remove a config key or table through the daemon; it applies after a restart
+
+```
+usage: holaclaw config unset <key> [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `--agent string` |  | the key is in this agent's agent.toml |
+| `--file string` | `config.toml` | the file the key is in: config.toml or channels.toml |
+| `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
 
 #### `holaclaw config migrate`
 

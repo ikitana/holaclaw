@@ -897,7 +897,11 @@ func TestProblemsFormatting(t *testing.T) {
 // 85 -> 86 (2026-11-11): server.public_url, issue #154: the address devices
 // reach the daemon at, which a pairing link carries; behind a container's
 // port mapping or a TLS proxy the daemon cannot work it out from listen.
-const wantKeyCount = 86
+//
+// 86 -> 87 (2026-12-02): server.config_api, issue #56: the switch that turns
+// off reading and changing the config files over the API, for an operator
+// who wants the files to be the only way.
+const wantKeyCount = 87
 
 func TestKeyCountPinned(t *testing.T) {
 	if got := KeyCount(); got != wantKeyCount {

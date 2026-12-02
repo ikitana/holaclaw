@@ -73,6 +73,9 @@ type Backend struct {
 	// how a staged restore is applied; nil answers 501 to a restore and to a
 	// restart.
 	Restart func()
+	// EditConfig applies one edit to the config directory (config.Apply) and
+	// records it as by's; nil answers 501 to the config API.
+	EditConfig func(ctx context.Context, e config.Edit, by event.ID) (changed bool, err error)
 	// Channels lists the configured channel instances; nil is an empty list.
 	Channels func() []gen.ChannelStatus
 	// ChannelLinker is the running adapter of a configured channel instance
@@ -226,6 +229,8 @@ var scopes = map[string]auth.Scope{
 	"logoutChannel":        auth.ScopeAdmin,
 	"getStatus":            auth.ScopeClient,
 	"restartDaemon":        auth.ScopeAdmin,
+	"getConfig":            auth.ScopeAdmin,
+	"editConfig":           auth.ScopeAdmin,
 	"listAgents":           auth.ScopeClient,
 	"listModels":           auth.ScopeClient,
 	"listProviderModels":   auth.ScopeAdmin,
@@ -322,6 +327,8 @@ var routes = map[route]string{
 	{"DELETE", "/channels/{name}/login"}:           "logoutChannel",
 	{"GET", "/status"}:                             "getStatus",
 	{"POST", "/restart"}:                           "restartDaemon",
+	{"GET", "/config"}:                             "getConfig",
+	{"PATCH", "/config"}:                           "editConfig",
 	{"GET", "/agents"}:                             "listAgents",
 	{"GET", "/models"}:                             "listModels",
 	{"GET", "/providers/{name}/models"}:            "listProviderModels",

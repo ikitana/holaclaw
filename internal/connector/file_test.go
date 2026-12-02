@@ -85,7 +85,7 @@ func TestFileWriteEntry(t *testing.T) {
 	if b, _ := os.ReadFile(path); !strings.HasPrefix(string(b), fileHeader) || strings.Contains(string(b), "# by hand\n") {
 		t.Errorf("header or comments: %s", b)
 	}
-	if tmp, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".connectors-*")); len(tmp) != 0 {
+	if tmp, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".connectors*")); len(tmp) != 0 {
 		t.Errorf("temp files left: %v", tmp)
 	}
 

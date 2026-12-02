@@ -93,6 +93,9 @@ type Server struct {
 	// SecretsDir holds auth.toml: an absolute path, or "" for the default,
 	// /etc/holaclaw-secrets.
 	SecretsDir string
+	// ConfigAPI lets an admin read and change the config files over the API;
+	// it is true by default. Off, the files are the only way.
+	ConfigAPI bool
 }
 
 // Provider is one connection: wire format, auth and concurrency (docs/models.md).
@@ -274,7 +277,25 @@ type refUse struct {
 // finds; the returned error is a Problems list when any has Error severity.
 // The Config is still returned, filled as far as parsing got, so callers that
 // only want to report can inspect it.
-func Load(dir string) (*Config, error) {
+func Load(dir string) (*Config, error) { return load(source{dir: dir}) }
+
+// source is where load reads a config directory from: the files on disk, or
+// with over set, body in the place of that one file.
+type source struct {
+	dir  string
+	over string // path relative to dir, slash-separated
+	body []byte
+}
+
+func (s source) read(rel string) ([]byte, error) {
+	if s.over != "" && rel == s.over {
+		return s.body, nil
+	}
+	return os.ReadFile(filepath.Join(s.dir, filepath.FromSlash(rel)))
+}
+
+func load(src source) (*Config, error) {
+	dir := src.dir
 	var ps Problems
 	var refs []refUse
 	cfg := &Config{
@@ -287,7 +308,7 @@ func Load(dir string) (*Config, error) {
 		Sources:    map[string]string{},
 	}
 
-	root, ok := readTOML(dir, FileConfig, &ps)
+	root, ok := readTOML(src, FileConfig, &ps)
 	if !ok {
 		ps.sortStable()
 		return cfg, ps
@@ -296,7 +317,7 @@ func Load(dir string) (*Config, error) {
 	walkTable(collector{FileConfig, &ps, &refs}, "", root, fieldsOf(FileConfig), true)
 	loadConfigFile(cfg, root)
 
-	if chans, present := optionalTOML(dir, FileChannels, &ps); present {
+	if chans, present := optionalTOML(src, FileChannels, &ps); present {
 		checkVersion(at(FileChannels, &ps), chans, cfg.Version)
 		walkTable(collector{FileChannels, &ps, &refs}, "", chans, fieldsOf(FileChannels), true)
 		loadChannelsFile(cfg, chans)
@@ -306,7 +327,7 @@ func Load(dir string) (*Config, error) {
 		}
 	}
 
-	if conns, present := optionalTOML(dir, FileConnectors, &ps); present {
+	if conns, present := optionalTOML(src, FileConnectors, &ps); present {
 		checkVersion(at(FileConnectors, &ps), conns, cfg.Version)
 		walkTable(collector{FileConnectors, &ps, &refs}, "", conns, fieldsOf(FileConnectors), true)
 		loadConnectorsFile(cfg, conns, &ps)
@@ -314,7 +335,7 @@ func Load(dir string) (*Config, error) {
 
 	for _, name := range agentDirs(dir, &ps) {
 		rel := path.Join("agents", name, FileAgent)
-		m, ok := readTOML(dir, rel, &ps)
+		m, ok := readTOML(src, rel, &ps)
 		if !ok {
 			continue
 		}
@@ -553,8 +574,8 @@ func fieldsOf(file string) []field {
 	return s.fields
 }
 
-func readTOML(dir, rel string, ps *Problems) (map[string]any, bool) {
-	b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+func readTOML(src source, rel string, ps *Problems) (map[string]any, bool) {
+	b, err := src.read(rel)
 	if err != nil {
 		at(rel, ps).add(CodeMissingFile, "", "missing or unreadable file", "expected "+rel+" in the config directory")
 		return nil, false
@@ -567,11 +588,11 @@ func readTOML(dir, rel string, ps *Problems) (map[string]any, bool) {
 	return m, true
 }
 
-func optionalTOML(dir, rel string, ps *Problems) (map[string]any, bool) {
-	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel))); err != nil {
+func optionalTOML(src source, rel string, ps *Problems) (map[string]any, bool) {
+	if _, err := os.Stat(filepath.Join(src.dir, filepath.FromSlash(rel))); err != nil && rel != src.over {
 		return nil, false
 	}
-	m, ok := readTOML(dir, rel, ps)
+	m, ok := readTOML(src, rel, ps)
 	return m, ok
 }
 
@@ -983,6 +1004,7 @@ func loadConfigFile(cfg *Config, m map[string]any) {
 		SecretsDir: str(s, "secrets_dir"),
 
 		AllowInsecureTransport: boolean(s, "allow_insecure_transport"),
+		ConfigAPI:              boolOr(s, "config_api", true),
 		PublicURL:              strings.TrimSuffix(str(s, "public_url"), "/"),
 	}
 	for name, raw := range table(m, "providers") {

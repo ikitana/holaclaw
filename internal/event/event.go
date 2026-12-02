@@ -38,6 +38,7 @@ const (
 	ChannelReceived        Type = "channel.received"
 	ChannelSent            Type = "channel.sent"
 	ChannelStatus          Type = "channel.status"   // a channel's connection state changed (linking, connected, ...)
+	ConfigChanged          Type = "config.changed"   // an admin changed a config file over the API: the file and the keys, never a value
 	ConnectorStatus        Type = "connector.status" // a connector's state changed (pending, authorizing, connected, ...)
 	ContextBuilt           Type = "context.built"    // the prompt was assembled: message ids, fragments, token breakdown
 	ContextCompacted       Type = "context.compacted"
@@ -104,6 +105,7 @@ var Types = []Type{
 	BrowserBlocked, BrowserDownload, BrowserMove, BrowserScreenshot, BrowserStep, BrowserTakeoverEnded,
 	BrowserTakeoverRequest, BrowserTakeoverStarted, BrowserTaskFinished, BrowserTaskStarted,
 	ChannelReacted, ChannelReceived, ChannelSent, ChannelStatus,
+	ConfigChanged,
 	ConnectorStatus,
 	ContextBuilt, ContextCompacted,
 	DeliveryDegraded,

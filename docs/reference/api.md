@@ -31,6 +31,8 @@ Generated from `api/openapi.yaml`. Every operation below declares an
 | DELETE | `/channels/{name}/login` | `logoutChannel` | admin | Unlinks the channel from its account and cancels a pending login. |
 | GET | `/channels/{name}/login` | `getChannelLogin` | admin | The current or last login; `user_code` is set only while it is pending. |
 | POST | `/channels/{name}/login` | `loginChannel` | admin | Starts a pairing-code login (WhatsApp). Poll the same endpoint with GET. |
+| GET | `/config` | `getConfig` | admin | The config files an admin may change, as they are written now: |
+| PATCH | `/config` | `editConfig` | admin | Sets and unsets keys of one config file, all of them or none. The |
 | GET | `/connectors` | `listConnectors` | admin | Lists every connector, by id. |
 | POST | `/connectors` | `createConnector` | admin | Creates a connector to a remote MCP server (docs/connectors.md §2). |
 | POST | `/connectors/inspect` | `inspectConnector` | admin | Asks a remote MCP server what it is, without signing in, and stores nothing. |

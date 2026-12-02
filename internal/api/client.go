@@ -30,6 +30,8 @@ type ClientError struct {
 	Status  int
 	Code    string
 	Message string
+	// Problems is what a config edit that did not validate was refused for.
+	Problems []gen.ConfigProblem
 }
 
 func (e *ClientError) Error() string {
@@ -77,6 +79,14 @@ func (c *Client) Status(ctx context.Context) (gen.Status, error) {
 // its way down; it is back within seconds.
 func (c *Client) Restart(ctx context.Context) error {
 	return c.do(ctx, http.MethodPost, "/restart", nil, nil)
+}
+
+// EditConfig sets and unsets keys of one config file. A *ClientError with
+// Problems is a change that did not validate; nothing was written.
+func (c *Client) EditConfig(ctx context.Context, in gen.ConfigEdit) (gen.ConfigEdited, error) {
+	var out gen.ConfigEdited
+	err := c.do(ctx, http.MethodPatch, "/config", in, &out)
+	return out, err
 }
 
 func (c *Client) CreateSession(ctx context.Context, in gen.SessionCreate) (gen.Session, error) {
@@ -586,9 +596,12 @@ func (c *Client) send(req *http.Request, method, path string, out any) error {
 // still yields the status, never the raw payload.
 func responseError(resp *http.Response) error {
 	e := &ClientError{Status: resp.StatusCode, Code: CodeInternal, Message: http.StatusText(resp.StatusCode)}
-	var body gen.Error
+	var body gen.ConfigError // Error, and the problems of a config edit
 	if err := json.NewDecoder(io.LimitReader(resp.Body, MaxJSONBody)).Decode(&body); err == nil && body.Code != "" {
 		e.Code, e.Message = body.Code, body.Message
+		if body.Problems != nil {
+			e.Problems = *body.Problems
+		}
 	}
 	return e
 }

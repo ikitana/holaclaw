@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"syscall"
 )
 
 // CopyOptions selects what CopyTree, WalkFiles, WriteTarGz and ExtractTarGz
@@ -278,13 +279,22 @@ func CreateFile(path string, data []byte, perm fs.FileMode) (err error) {
 	return f.Close()
 }
 
-// ReplaceFile swaps data in at path with one rename, keeping the mode of the
-// file there, or giving perm to a new one.
+// ReplaceFile swaps data in at path as WriteAtomic does, keeping the mode of
+// the file there, or giving perm to a new one.
 func ReplaceFile(path string, data []byte, perm fs.FileMode) error {
 	if st, err := os.Stat(path); err == nil {
 		perm = st.Mode().Perm()
 	}
-	tmp, err := WriteTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*", data, perm)
+	return WriteAtomic(path, data, perm)
+}
+
+// WriteAtomic swaps data in at path with mode perm: a temp file in the same
+// directory, fsync, rename, fsync of the directory. A failure leaves no temp
+// file. Once the rename is done the file is written, so a failed directory
+// fsync is no error: callers must not undo a write that readers already see.
+func WriteAtomic(path string, data []byte, perm fs.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := WriteTemp(dir, "."+filepath.Base(path)+"-*", data, perm)
 	if err != nil {
 		return err
 	}
@@ -292,7 +302,29 @@ func ReplaceFile(path string, data []byte, perm fs.FileMode) error {
 		_ = os.Remove(tmp)
 		return err
 	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
 	return nil
+}
+
+// Flock takes an exclusive advisory lock on path, creating it, for other
+// processes writing a file the same way, and returns what releases it. Linux
+// only, like the daemon.
+func Flock(path string) (unlock func(), err error) {
+	lf, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("lock: %w", err)
+	}
+	if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX); err != nil {
+		_ = lf.Close()
+		return nil, fmt.Errorf("lock: %w", err)
+	}
+	return func() {
+		_ = syscall.Flock(int(lf.Fd()), syscall.LOCK_UN)
+		_ = lf.Close()
+	}, nil
 }
 
 // Missing returns, as paths, the names in dir that do not exist yet.
