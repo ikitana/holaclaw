@@ -204,6 +204,24 @@ func TestGateGuardClassDenies(t *testing.T) {
 	}
 }
 
+// A chat guard's "destructive" sends the call to a person in an allow class
+// and in a guard class alike, as the decision backend's kind does.
+func TestGateChatGuardDestructiveAsks(t *testing.T) {
+	for _, class := range []tool.Decision{tool.Allow, tool.Guarded} {
+		t.Run(string(class), func(t *testing.T) {
+			p := &fakeProvider{answers: []string{"destructive"}}
+			ap := &approver{status: tool.ApprovalApproved}
+			g, in := gateWith(t, p, tool.Classes{Exec: class}, map[string]tool.Risk{"shell": tool.RiskExec}, ap)
+			if _, err := g.Execute(context.Background(), gateCall("shell")); err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+			if ap.count() != 1 || in.count() != 1 {
+				t.Fatalf("asked=%d runs=%d, want 1/1", ap.count(), in.count())
+			}
+		})
+	}
+}
+
 func TestGateGuardErrorDeniesAGuardClass(t *testing.T) {
 	p := &fakeProvider{err: errors.New("guard offline")}
 	ap := &approver{status: tool.ApprovalApproved}

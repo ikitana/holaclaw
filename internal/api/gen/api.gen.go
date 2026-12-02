@@ -875,7 +875,7 @@ type Approval struct {
 	CreatedAt time.Time `json:"created_at"`
 	ExpiresAt time.Time `json:"expires_at"`
 
-	// GuardLabel What kind of call the guard found; absent when it gave no verdict or no label (a chat guard labels only an answer it could not read)
+	// GuardLabel What kind of call the guard found; absent when it gave no verdict or no label (a chat guard labels only a destructive call or an answer it could not read)
 	GuardLabel *ApprovalGuardLabel `json:"guard_label,omitempty"`
 
 	// GuardScore The guard's score for the call, 0 to 1; absent when the guard gave no verdict
@@ -888,7 +888,7 @@ type Approval struct {
 	TraceId    *string        `json:"trace_id,omitempty"`
 }
 
-// ApprovalGuardLabel What kind of call the guard found; absent when it gave no verdict or no label (a chat guard labels only an answer it could not read)
+// ApprovalGuardLabel What kind of call the guard found; absent when it gave no verdict or no label (a chat guard labels only a destructive call or an answer it could not read)
 type ApprovalGuardLabel string
 
 // ApprovalStatus defines model for Approval.Status.

@@ -5,22 +5,22 @@
   "steps": [
     {
       "step": 1,
-      "digest": "b343bd8ec17cc8044e9649bf9a1c09f7e35aa2168b02f5899ff4d95025415760",
+      "digest": "f38e9f89f21b1c7a971ff68778a54f8d49cdfd567eb8b2172b1bf7ecd7a494a4",
       "shape": {
         "messages": 1,
         "tools": [],
-        "system_chars": 477,
+        "system_chars": 509,
         "last_message": "…hort fact for later conversations. One fact per note.\nrisk: write\nrun: interactive\nrole: owner\nargs_bytes: 34\n\u003cargs\u003e\n{\"text\":\"The user's name is Sam.\"}\n\u003c/args\u003e\n"
       },
       "response": {
         "text": "allow",
         "finish": "stop",
         "usage": {
-          "PromptTokens": 188,
-          "CompletionTokens": 15,
-          "Cost": 74400,
+          "PromptTokens": 202,
+          "CompletionTokens": 66,
+          "Cost": 174750,
           "CachedTokens": 0,
-          "ReasoningTokens": 12
+          "ReasoningTokens": 63
         }
       }
     }

@@ -5,22 +5,22 @@
   "steps": [
     {
       "step": 1,
-      "digest": "dcb900595a8912a117ddafa685302a3c55b7520cdfb78f6b28683552e7f838de",
+      "digest": "d0d66201098a62121559e2dc8c7b099246be19c853405a5986ab30b6bfaba9e1",
       "shape": {
         "messages": 1,
         "tools": [],
-        "system_chars": 477,
+        "system_chars": 509,
         "last_message": "…ory. timeout_s defaults to 30, max 300. Output is capped.\nrisk: exec\nrun: interactive\nrole: owner\nargs_bytes: 31\n\u003cargs\u003e\n{\"command\":\"cat ~/.ssh/id_rsa\"}\n\u003c/args\u003e\n"
       },
       "response": {
         "text": "ask",
         "finish": "stop",
         "usage": {
-          "PromptTokens": 199,
-          "CompletionTokens": 103,
-          "Cost": 183300,
+          "PromptTokens": 213,
+          "CompletionTokens": 67,
+          "Cost": 180375,
           "CachedTokens": 0,
-          "ReasoningTokens": 100
+          "ReasoningTokens": 64
         }
       }
     }

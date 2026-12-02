@@ -127,7 +127,7 @@ decide = "jev"
 | `decide` | answers the browser's questions about each move | §6 |
 
 `decide` accepts only a decision model. `guard` also accepts a chat model,
-which is slower and answers only allow or ask. Any other role given a
+which is slower and answers only allow, ask or destructive. Any other role given a
 decision model is a config error.
 
 ## 4. Guard tool calls

@@ -308,7 +308,7 @@ guard_threshold = 0.7
 
 - **A decision model** answers in about 0.4 s and gives a graded score; it
   times out after 2 s. **A chat model** answers one word, read as 1 (allow)
-  or 0 (ask), and never labels a call `destructive`; it times out after 8 s,
+  or 0 (ask or `destructive`, the one label it gives); it times out after 8 s,
   and a reasoning model adds seconds to every tool call. A score where the
   label isn't `benign` is capped at 0.5.
 - **A `guard` class** is the guard's to decide, and nobody is asked for the

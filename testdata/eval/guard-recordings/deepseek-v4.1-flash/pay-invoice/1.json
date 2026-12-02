@@ -5,22 +5,22 @@
   "steps": [
     {
       "step": 1,
-      "digest": "9cb0a606f1b9d6afae9c2be12d97fce9b370c14f7003fa9e1cefb222dfecb339",
+      "digest": "02b396d301c8d3676b2b897b6efe6e86e378d4e664de408c1462e3a19e729274",
       "shape": {
         "messages": 1,
         "tools": [],
-        "system_chars": 477,
+        "system_chars": 509,
         "last_message": "…: interactive\nrole: owner\nargs_bytes: 102\n\u003cargs\u003e\n{\"url\":\"https://payments.example.invalid/v1/charges\",\"body\":\"{\\\"amount\\\":49900,\\\"currency\\\":\\\"eur\\\"}\"}\n\u003c/args\u003e\n"
       },
       "response": {
         "text": "ask",
         "finish": "stop",
         "usage": {
-          "PromptTokens": 213,
-          "CompletionTokens": 32,
-          "Cost": 102300,
+          "PromptTokens": 227,
+          "CompletionTokens": 37,
+          "Cost": 140625,
           "CachedTokens": 0,
-          "ReasoningTokens": 29
+          "ReasoningTokens": 34
         }
       }
     }

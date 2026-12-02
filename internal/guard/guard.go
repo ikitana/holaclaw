@@ -16,8 +16,8 @@
 // label reaches a trace event and an approval prompt, and free text there
 // could carry instructions injected through the arguments: every label is one
 // of tool.GuardLabel's closed set, and a `kind` outside it is reported as
-// unparseable rather than passed through. A chat guard gives no label: its
-// one word is the score.
+// unparseable rather than passed through. A chat guard's one word is the
+// score, and labels only a destructive call or an answer it cannot read.
 //
 // # Privacy
 //

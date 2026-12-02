@@ -121,7 +121,7 @@ func TestSystemPromptFitsBudget(t *testing.T) {
 	if n := tokens.Estimate(SystemPrompt); n > MaxSystemTokens {
 		t.Fatalf("system prompt is %d tokens, cap is %d", n, MaxSystemTokens)
 	}
-	for _, want := range []string{"allow", "ask", "exfiltrate", "untrusted", argsOpen} {
+	for _, want := range []string{"allow", "ask", "destructive", "exfiltrate", "untrusted", argsOpen} {
 		if !strings.Contains(SystemPrompt, want) {
 			t.Errorf("system prompt does not mention %q", want)
 		}
@@ -296,6 +296,8 @@ func TestParseTable(t *testing.T) {
 		{"BLOCK", tool.Ask, ""},
 		{"unsafe", tool.Ask, ""},
 		{"no", tool.Ask, ""},
+		{"destructive", tool.Ask, tool.LabelDestructive},
+		{"**Destructive**: rm -rf", tool.Ask, tool.LabelDestructive},
 		{"", tool.Ask, tool.LabelUnparseable},
 		{"   \n\t ", tool.Ask, tool.LabelUnparseable},
 		{"...", tool.Ask, tool.LabelUnparseable},
