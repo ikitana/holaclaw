@@ -37,7 +37,7 @@ func TestDEP001(t *testing.T) {
 			t.Fatalf("findings = %+v", fs)
 		}
 		keys := `policy.exec, policy.guest.write, policy.tools."files.write"`
-		for _, want := range []string{"set " + keys + ` to "guard"`, `keep policy.task.exec = "ask"`} {
+		for _, want := range []string{"set " + keys + ` to "guard"`, `set policy.task.exec = "ask"`} {
 			if !strings.Contains(fs[0].Fix, want) {
 				t.Errorf("fix = %q, want %q", fs[0].Fix, want)
 			}

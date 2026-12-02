@@ -20,14 +20,14 @@ const approvalColumns = `id, status, trace_id, session_id, agent, tool, summary,
 // the raw arguments: only a capped excerpt, because arguments are model output
 // and events are exported. The guard's verdict is there when it gave one.
 type requestedAttrs struct {
-	ID         event.ID  `json:"id"`
-	Tool       string    `json:"tool,omitempty"`
-	Summary    string    `json:"summary,omitempty"`
-	SessionID  event.ID  `json:"session_id,omitempty"`
-	Args       string    `json:"args_excerpt,omitempty"`
-	GuardScore *float64  `json:"guard_score,omitempty"`
+	ID         event.ID        `json:"id"`
+	Tool       string          `json:"tool,omitempty"`
+	Summary    string          `json:"summary,omitempty"`
+	SessionID  event.ID        `json:"session_id,omitempty"`
+	Args       string          `json:"args_excerpt,omitempty"`
+	GuardScore *float64        `json:"guard_score,omitempty"`
 	GuardLabel tool.GuardLabel `json:"guard_label,omitempty"`
-	ExpiresAt  time.Time `json:"expires_at"`
+	ExpiresAt  time.Time       `json:"expires_at"`
 }
 
 // resolvedAttrs is the attrs object of approval.resolved.

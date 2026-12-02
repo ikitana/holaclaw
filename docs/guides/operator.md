@@ -84,8 +84,9 @@ A deprecated key keeps working until a later config version removes it, and
 **`policy.guard_mode`.** With `"recommend"`, delete the line: it is what an
 unset key means. With `"auto"`, set `"guard"` on the classes it covered,
 every `ask` in `[policy]`, `[policy.guest]` and `policy.tools` (the finding
-names them), then delete the line. A detached run inherits `[policy]`, and
-`auto` never applied to one, so keep its `ask` in `[policy.task]`. One thing
+names them), then delete the line. `auto` never applied to a detached run,
+but a run inherits `[policy]`, so write each of those `ask`s into
+`[policy.task]` too, or the run is handed to the guard as well. One thing
 changes either way: a low score no longer turns an `allow` into an `ask`;
 only a `destructive` verdict does
 ([security.md §6](../security.md#6-the-guard-model)).

@@ -39,8 +39,10 @@ func dep001Rule() Rule {
 				if keys := policyKeys(p, "ask", false); p.GuardMode == "auto" && len(keys) > 0 {
 					f.Message += "; it hands " + strings.Join(keys, ", ") + " to the guard"
 					f.Fix = "set " + strings.Join(keys, ", ") + " to \"guard\" and remove policy.guard_mode"
-					// guard_mode never reached a detached run, which inherits
-					// the agent's classes.
+					// guard_mode never reached a detached run. [policy.task]
+					// inherits [policy] at load, so an inherited ask looks
+					// written: the fix says to write it, or the new "guard"
+					// would reach tasks too.
 					var task []string
 					for _, r := range riskClasses {
 						if p.Decision(r) == "ask" && p.Task.Decision(r) == "ask" {
@@ -48,7 +50,7 @@ func dep001Rule() Rule {
 						}
 					}
 					if len(task) > 0 {
-						f.Fix += "; keep " + strings.Join(task, ", ") + " = \"ask\" so tasks still need a grant"
+						f.Fix += "; set " + strings.Join(task, ", ") + " = \"ask\" so tasks still need a grant"
 					}
 				}
 				out = append(out, f)

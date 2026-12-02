@@ -19,9 +19,9 @@ const guardCmd = `{"command":"rm -rf build"}`
 type guardCase struct {
 	name    string
 	mode    GuardMode // @Deprecated DEP001
-	class   Decision // the exec class decision this call starts from
-	noGuard bool     // no guard model configured
-	grant   bool     // an Allow that comes from a human grant
+	class   Decision  // the exec class decision this call starts from
+	noGuard bool      // no guard model configured
+	grant   bool      // an Allow that comes from a human grant
 	tainted bool
 	runKind RunKind
 	verdict Verdict
