@@ -319,7 +319,7 @@ func (te *tgEnv) tgSession(conversation string) gen.Session {
 	te.t.Helper()
 	var found gen.Session
 	until(te.t, "a session for conversation "+conversation, func() bool {
-		sessions, err := te.client.ListSessions(te.ctx)
+		sessions, err := te.client.ListSessions(te.ctx, gen.ListSessionsParams{})
 		if err != nil {
 			te.t.Fatalf("list sessions: %v", err)
 		}

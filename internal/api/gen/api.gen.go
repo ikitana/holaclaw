@@ -832,6 +832,24 @@ func (e SearchMemoryParamsLayer) Valid() bool {
 	}
 }
 
+// Defines values for ListSessionsParamsKind.
+const (
+	ListSessionsParamsKindChat ListSessionsParamsKind = "chat"
+	ListSessionsParamsKindTask ListSessionsParamsKind = "task"
+)
+
+// Valid indicates whether the value is a known member of the ListSessionsParamsKind enum.
+func (e ListSessionsParamsKind) Valid() bool {
+	switch e {
+	case ListSessionsParamsKindChat:
+		return true
+	case ListSessionsParamsKindTask:
+		return true
+	default:
+		return false
+	}
+}
+
 // AgentInfo defines model for AgentInfo.
 type AgentInfo struct {
 	Models map[string]string `json:"models"`
@@ -2023,6 +2041,14 @@ type ForgetMemoryParams struct {
 	Partition string `form:"partition" json:"partition"`
 }
 
+// ListSessionsParams defines parameters for ListSessions.
+type ListSessionsParams struct {
+	Kind *ListSessionsParamsKind `form:"kind,omitempty" json:"kind,omitempty"`
+}
+
+// ListSessionsParamsKind defines parameters for ListSessions.
+type ListSessionsParamsKind string
+
 // ListMessagesParams defines parameters for ListMessages.
 type ListMessagesParams struct {
 	After *string `form:"after,omitempty" json:"after,omitempty"`
@@ -2323,7 +2349,7 @@ type ServerInterface interface {
 	RestartDaemon(w http.ResponseWriter, r *http.Request)
 
 	// (GET /sessions)
-	ListSessions(w http.ResponseWriter, r *http.Request)
+	ListSessions(w http.ResponseWriter, r *http.Request, params ListSessionsParams)
 
 	// (POST /sessions)
 	CreateSession(w http.ResponseWriter, r *http.Request)
@@ -3793,8 +3819,27 @@ func (siw *ServerInterfaceWrapper) RestartDaemon(w http.ResponseWriter, r *http.
 // ListSessions operation middleware
 func (siw *ServerInterfaceWrapper) ListSessions(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListSessionsParams
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "kind", r.URL.Query(), &params.Kind, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "kind"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListSessions(w, r)
+		siw.Handler.ListSessions(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

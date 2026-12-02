@@ -35,7 +35,7 @@ type fakeTraces struct {
 	traceErr  error
 }
 
-func (f *fakeTraces) ListSessions(context.Context) ([]gen.Session, error) {
+func (f *fakeTraces) ListSessions(context.Context, gen.ListSessionsParams) ([]gen.Session, error) {
 	f.calls = append(f.calls, "sessions")
 	return f.sessions, nil
 }
