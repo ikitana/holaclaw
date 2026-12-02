@@ -46,9 +46,10 @@ Two paths, one validator.
 
 **`task.create`** takes `prompt` (required), `name`, and at most one of
 `cron`, `at` and `in_minutes` (1 to 525600). None means now. `at` is a time
-like `2026-01-31T09:00`: with no zone it is read in the daemon's time zone,
-the one of the turn's `now` line and of cron, and RFC 3339 with an offset is
-taken as written. The
+with its UTC offset, like `2026-01-31T09:00+01:00` (RFC 3339, seconds
+optional): one with no zone is refused, because the person asking may not be
+in the daemon's time zone. `cron` is read in the daemon's zone (§3), whose
+offset the turn's `now` line shows. The
 model supplies text and a time only: the agent, the user and the delivery
 target come from the call, and the task carries no grants, so every `ask` in
 its runs is a deny (§4). The reply tells the model the task id and its next

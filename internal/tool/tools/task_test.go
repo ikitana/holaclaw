@@ -112,17 +112,14 @@ func TestTaskCreateIsOriginDerived(t *testing.T) {
 	}
 }
 
-// A model usually writes `at` with no zone: it is read in the daemon's, the
-// one the turn's `now` line is in, instead of failing the first call.
-func TestTaskCreateAtWithoutAZone(t *testing.T) {
-	local := time.Date(2026, 5, 4, 9, 30, 0, 0, time.Local)
+// `at` names its zone, with or without seconds: the daemon's zone is never
+// assumed, since the person asking may be in another one.
+func TestTaskCreateAtNamesItsZone(t *testing.T) {
 	cases := map[string]time.Time{
-		"2026-05-04T09:30":          local,
-		"2026-05-04T09:30:00":       local,
-		"2026-05-04 09:30":          local,
-		" 2026-05-04 09:30:00 ":     local,
-		"2026-05-04T09:30:00Z":      time.Date(2026, 5, 4, 9, 30, 0, 0, time.UTC),
-		"2026-05-04T09:30:00+02:00": time.Date(2026, 5, 4, 7, 30, 0, 0, time.UTC),
+		"2026-05-04T09:30:00Z":        time.Date(2026, 5, 4, 9, 30, 0, 0, time.UTC),
+		"2026-05-04T09:30Z":           time.Date(2026, 5, 4, 9, 30, 0, 0, time.UTC),
+		"2026-05-04T09:30:00+02:00":   time.Date(2026, 5, 4, 7, 30, 0, 0, time.UTC),
+		" 2026-05-04T09:30-05:00 ":    time.Date(2026, 5, 4, 14, 30, 0, 0, time.UTC),
 	}
 	for at, want := range cases {
 		t.Run(at, func(t *testing.T) {
@@ -145,8 +142,10 @@ func TestTaskCreateArguments(t *testing.T) {
 		{"not an object", `"hello"`, "must be a JSON object"},
 		{"cron and at", `{"prompt":"p","cron":"0 9 * * *","at":"2026-05-04T09:00:00Z"}`, "at most one"},
 		{"at and in_minutes", `{"prompt":"p","at":"2026-05-04T09:00:00Z","in_minutes":5}`, "at most one"},
-		{"bad at", `{"prompt":"p","at":"tomorrow"}`, "at must be a time like"},
-		{"a date with no time", `{"prompt":"p","at":"2026-05-04"}`, "at must be a time like"},
+		{"bad at", `{"prompt":"p","at":"tomorrow"}`, "at must be a time with a UTC offset"},
+		{"a date with no time", `{"prompt":"p","at":"2026-05-04"}`, "at must be a time with a UTC offset"},
+		{"at with no zone", `{"prompt":"p","at":"2026-05-04T09:30"}`, "at must be a time with a UTC offset"},
+		{"at with no zone, with seconds", `{"prompt":"p","at":"2026-05-04 09:30:00"}`, "at must be a time with a UTC offset"},
 		{"in_minutes too small", `{"prompt":"p","in_minutes":-3}`, "in_minutes must be"},
 		{"in_minutes too large", `{"prompt":"p","in_minutes":600000}`, "in_minutes must be"},
 	}

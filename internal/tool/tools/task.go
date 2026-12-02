@@ -40,7 +40,7 @@ func (*taskCreate) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name: "task.create",
 		Description: "Run a prompt later and report here. " +
-			"One of cron, at (local 2026-01-31T09:00), in_minutes, else now.",
+			"One of cron (server time), at (RFC 3339 with offset), in_minutes, else now.",
 		Parameters: object{
 			Properties: map[string]prop{
 				"prompt":     {Type: tString},
@@ -82,18 +82,15 @@ func (t *taskCreate) Run(ctx context.Context, c tool.Call) (tool.Result, error) 
 		id, next.In(time.Local).Format(time.RFC3339))}, nil
 }
 
-// atLayouts are the spellings of `at` with no zone, read in the daemon's own:
-// the zone of the `now` line a turn is given and of every cron expression.
-// Models write a time this way far more often than with an offset.
-var atLayouts = []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02 15:04"}
+// atLayouts are the spellings of `at`. Each names its zone: several people in
+// different zones can share one daemon, so a time with none is refused
+// instead of being read in the daemon's.
+var atLayouts = []string{time.RFC3339, "2006-01-02T15:04Z07:00"}
 
-// parseAt reads `at`: RFC 3339 when it names a zone, local time otherwise.
+// parseAt reads `at`, which must carry a UTC offset or `Z`.
 func parseAt(s string) (time.Time, bool) {
-	if at, err := time.Parse(time.RFC3339, s); err == nil {
-		return at, true
-	}
 	for _, layout := range atLayouts {
-		if at, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+		if at, err := time.Parse(layout, s); err == nil {
 			return at, true
 		}
 	}
@@ -116,7 +113,7 @@ func scheduleTime(a taskArgs) (time.Time, tool.Result, bool) {
 	case strings.TrimSpace(a.At) != "":
 		at, ok := parseAt(strings.TrimSpace(a.At))
 		if !ok {
-			return time.Time{}, errf("task.create: at must be a time like 2026-01-31T09:00, with or without a zone"), false
+			return time.Time{}, errf("task.create: at must be a time with a UTC offset, like 2026-01-31T09:00+01:00"), false
 		}
 		return at.UTC(), tool.Result{}, true
 	case a.InMinutes != 0:

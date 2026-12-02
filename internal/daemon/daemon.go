@@ -550,7 +550,7 @@ func (d *Daemon) prepare(ctx context.Context, sess store.Session, pending []even
 	}
 	partition := Partition(sess)
 	in := agent.TurnInput{
-		Injections: []agent.Injection{{Text: "now: " + time.Now().Format("2006-01-02 15:04 MST")}},
+		Injections: []agent.Injection{{Text: "now: " + time.Now().Format("2006-01-02 15:04 -07:00")}},
 		Call: tool.Call{
 			Agent: sess.Agent, UserID: identityID, Role: string(role), Origin: sess.Origin,
 			RunKind: runKind, Partition: partition,
