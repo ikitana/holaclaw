@@ -532,7 +532,7 @@ func (e *localEngine) run(ctx context.Context, text string, sink chatSink) (turn
 	sc.TraceID, sc.SessionID = traceID, sess.ID
 	out, err := e.runner.Turn(ctx, agent.TurnInput{
 		SessionID: sess.ID, TraceID: traceID, History: history,
-		Injections: []agent.Injection{{Text: "now: " + time.Now().Format("2006-01-02 15:04 MST")}},
+		Injections: []agent.Injection{{Text: "now: " + time.Now().Format("2006-01-02 15:04 -07:00")}},
 		Call:       call,
 		Skills:     app.SkillEntries(e.a.RunSkills(sc)),
 		OnText: func(d string) {

@@ -86,7 +86,8 @@ func TestTaskCreateSchedules(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("result = %+v", res)
 	}
-	if want := "scheduled task 01TASK: next run 2026-05-04T09:00:00Z"; res.Text != want {
+	if want := "scheduled task 01TASK: next run " +
+		time.Date(2026, 5, 4, 9, 0, 0, 0, time.UTC).In(time.Local).Format(time.RFC3339); res.Text != want {
 		t.Fatalf("text = %q, want %q", res.Text, want)
 	}
 	if c.cron != "0 9 * * *" || c.name != "digest" || c.prompt != "summarise" || !c.at.IsZero() {
@@ -111,6 +112,29 @@ func TestTaskCreateIsOriginDerived(t *testing.T) {
 	}
 }
 
+// `at` names its zone, with or without seconds: the daemon's zone is never
+// assumed, since the person asking may be in another one.
+func TestTaskCreateAtNamesItsZone(t *testing.T) {
+	cases := map[string]time.Time{
+		"2026-05-04T09:30:00Z":        time.Date(2026, 5, 4, 9, 30, 0, 0, time.UTC),
+		"2026-05-04T09:30Z":           time.Date(2026, 5, 4, 9, 30, 0, 0, time.UTC),
+		"2026-05-04T09:30:00+02:00":   time.Date(2026, 5, 4, 7, 30, 0, 0, time.UTC),
+		" 2026-05-04T09:30-05:00 ":    time.Date(2026, 5, 4, 14, 30, 0, 0, time.UTC),
+	}
+	for at, want := range cases {
+		t.Run(at, func(t *testing.T) {
+			r, c := registerTask(t)
+			res := runTask(t, r, tool.Call{Agent: "main", SessionID: "s1"}, `{"prompt":"p","at":"`+at+`"}`)
+			if res.IsError {
+				t.Fatalf("result = %+v", res)
+			}
+			if !c.at.Equal(want) {
+				t.Fatalf("at = %s, want %s", c.at, want)
+			}
+		})
+	}
+}
+
 func TestTaskCreateArguments(t *testing.T) {
 	cases := []struct {
 		name, args, want string
@@ -118,7 +142,10 @@ func TestTaskCreateArguments(t *testing.T) {
 		{"not an object", `"hello"`, "must be a JSON object"},
 		{"cron and at", `{"prompt":"p","cron":"0 9 * * *","at":"2026-05-04T09:00:00Z"}`, "at most one"},
 		{"at and in_minutes", `{"prompt":"p","at":"2026-05-04T09:00:00Z","in_minutes":5}`, "at most one"},
-		{"bad at", `{"prompt":"p","at":"tomorrow"}`, "RFC3339"},
+		{"bad at", `{"prompt":"p","at":"tomorrow"}`, "at must be a time with a UTC offset"},
+		{"a date with no time", `{"prompt":"p","at":"2026-05-04"}`, "at must be a time with a UTC offset"},
+		{"at with no zone", `{"prompt":"p","at":"2026-05-04T09:30"}`, "at must be a time with a UTC offset"},
+		{"at with no zone, with seconds", `{"prompt":"p","at":"2026-05-04 09:30:00"}`, "at must be a time with a UTC offset"},
 		{"in_minutes too small", `{"prompt":"p","in_minutes":-3}`, "in_minutes must be"},
 		{"in_minutes too large", `{"prompt":"p","in_minutes":600000}`, "in_minutes must be"},
 	}

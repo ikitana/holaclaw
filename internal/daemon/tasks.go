@@ -44,24 +44,10 @@ func (d *Daemon) setupTasks(ctx context.Context) error {
 	return nil
 }
 
-// finishTask closes a task run and delivers its result to where the task was
+// finishTask closes a task run and hands its result to where the task was
 // created. The target comes from the task row, never from the model.
 func (d *Daemon) finishTask(ctx context.Context, sess store.Session, traceID event.ID, reply event.Message) error {
-	dl, err := d.tasks.OnRunFinished(ctx, sess, traceID, reply, nil)
-	if err != nil || dl == nil {
-		return err
-	}
-	d.mu.Lock()
-	fn := d.deliverers[dl.Session.Origin.Channel]
-	d.mu.Unlock()
-	if fn == nil {
-		// API / CLI: make the delivered message visible on the event stream.
-		ev := event.New(event.Reply, traceID, dl.Session.ID, "", map[string]any{"task": string(sess.ID)})
-		ev.MessageID = dl.Message.ID
-		d.App.Events.Emit(ctx, ev)
-		return nil
-	}
-	return fn(ctx, dl.Session, traceID, dl.Message)
+	return d.tasks.OnRunFinished(ctx, sess, traceID, reply, nil)
 }
 
 // taskBackend maps validation failures to the API's bad-input error.

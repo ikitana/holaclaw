@@ -638,6 +638,9 @@ func toGenMessage(m event.Message) gen.Message {
 		Sender:     optString(m.Sender),
 		CreatedAt:  m.CreatedAt,
 	}
+	if m.Task != nil {
+		out.Task = &gen.TaskResult{Id: string(m.Task.ID), Name: optString(m.Task.Name)}
+	}
 	if m.Tainted {
 		out.Tainted = ptr(true)
 	}

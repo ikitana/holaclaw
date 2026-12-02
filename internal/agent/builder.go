@@ -481,7 +481,8 @@ func silentAssistant(m event.Message) bool {
 
 // convert turns one transcript message into a provider message. Transcript
 // system messages (compaction summaries and notices) are replayed as user
-// messages prefixed with "[summary] ".
+// messages prefixed with "[summary] ", and the reply of a task run under a
+// "[task result: <name>]" line.
 func convert(ctx context.Context, in BuildInput, m event.Message) built {
 	var lines []string
 	var images []provider.Part
@@ -497,6 +498,9 @@ func convert(ctx context.Context, in BuildInput, m event.Message) built {
 	}
 	if m.Sender != "" {
 		text = "[" + SanitizeSender(m.Sender) + "] " + text
+	}
+	if m.Task != nil {
+		text = taskResultHeader(*m.Task) + "\n" + text
 	}
 	if text != "" {
 		lines = append(lines, text)
@@ -542,6 +546,13 @@ func convert(ctx context.Context, in BuildInput, m event.Message) built {
 	}
 	b.tokens = msgTokens(b.msg)
 	return b
+}
+
+// taskResultHeader is the line that tells the model a user-role message is
+// the reply of a task run, outside any <untrusted> span. TaskResultNote
+// refers to it.
+func taskResultHeader(t event.TaskResult) string {
+	return "[task result: " + sanitizeLabel(t.Name, string(t.ID)) + "]"
 }
 
 func providerRole(r event.Role) provider.Role {

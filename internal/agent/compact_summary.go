@@ -95,6 +95,9 @@ func renderTranscript(msgs []event.Message) string {
 			if m.Sender != "" {
 				tag = "user " + SanitizeSender(m.Sender)
 			}
+			if m.Task != nil {
+				tag = "result of task " + sanitizeLabel(m.Task.Name, string(m.Task.ID))
+			}
 			line(&b, tag, text)
 		case event.RoleAssistant:
 			line(&b, "assistant", text)

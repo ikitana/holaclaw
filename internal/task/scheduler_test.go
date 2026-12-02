@@ -314,26 +314,36 @@ func TestOnRunFinishedDeliversToTheOriginSession(t *testing.T) {
 	f.svc.tick(t.Context())
 	run := f.runs.all()[0]
 
-	reply := event.Message{Role: event.RoleAssistant, Text: "all clear"}
-	got, err := f.svc.OnRunFinished(t.Context(), run.Session, run.Message.TraceID, reply, nil)
-	if err != nil {
+	// The run read something from outside: its reply carries the taint.
+	reply := event.Message{Role: event.RoleAssistant, Text: "all clear", Tainted: true, TaintScore: 0.4}
+	if err := f.svc.OnRunFinished(t.Context(), run.Session, run.Message.TraceID, reply, nil); err != nil {
 		t.Fatalf("OnRunFinished: %v", err)
 	}
-	if got == nil {
-		t.Fatal("no delivery, want one to the origin session")
+	subs := f.runs.all()
+	if len(subs) != 2 {
+		t.Fatalf("%d submissions, want the run and its result", len(subs))
 	}
-	if got.Session.ID != chat.ID {
+	// The result is data for the origin session's next turn, not a finished
+	// reply: no label in the text, and nothing written as the assistant.
+	got := subs[1]
+	if got.Session.ID != chat.ID || got.Message.SessionID != chat.ID {
 		t.Fatalf("delivered to %s, want the origin session %s", got.Session.ID, chat.ID)
 	}
-	if got.Message.Text != "[task digest] all clear" {
-		t.Fatalf("text = %q", got.Message.Text)
+	m := got.Message
+	if m.Role != event.RoleUser || m.Text != "all clear" {
+		t.Fatalf("result message = %s %q", m.Role, m.Text)
 	}
-	msgs, err := f.store.ListMessages(t.Context(), chat.ID, "", 0)
-	if err != nil {
-		t.Fatalf("ListMessages: %v", err)
+	if m.Task == nil || m.Task.ID != task.ID || m.Task.Name != "digest" {
+		t.Fatalf("task = %+v, want %s (digest)", m.Task, task.ID)
 	}
-	if len(msgs) != 1 || msgs[0].Text != got.Message.Text || msgs[0].Role != event.RoleAssistant {
-		t.Fatalf("origin transcript = %+v", msgs)
+	if m.UserID != "" || !m.Mentioned {
+		t.Fatalf("user %q mentioned %v; want the session's own user and a turn of its own", m.UserID, m.Mentioned)
+	}
+	if !m.Tainted || m.TaintScore != 0.4 {
+		t.Fatalf("tainted %v score %v; the run's taint must follow its result", m.Tainted, m.TaintScore)
+	}
+	if m.TraceID != run.Message.TraceID {
+		t.Fatalf("trace = %q, want the run's", m.TraceID)
 	}
 	fin := f.events.typed(event.TaskFinished)
 	if len(fin) != 1 || !strings.Contains(string(fin[0].Attrs), `"status":"ok"`) {
@@ -354,14 +364,16 @@ func TestOnRunFinishedStoreDeliveryAndFailure(t *testing.T) {
 	run := f.runs.all()[0]
 
 	// store delivery keeps the result in the task session.
-	got, err := f.svc.OnRunFinished(t.Context(), run.Session, run.Message.TraceID,
-		event.Message{Text: "done"}, nil)
-	if err != nil || got != nil {
-		t.Fatalf("OnRunFinished = %v, %v; want no delivery", got, err)
+	if err := f.svc.OnRunFinished(t.Context(), run.Session, run.Message.TraceID,
+		event.Message{Text: "done"}, nil); err != nil {
+		t.Fatalf("OnRunFinished: %v", err)
+	}
+	if n := f.runs.count(); n != 1 {
+		t.Fatalf("%d submissions, want the run alone", n)
 	}
 
 	// A failed run of a one-shot task ends as failed.
-	if _, err := f.svc.OnRunFinished(t.Context(), run.Session, run.Message.TraceID,
+	if err := f.svc.OnRunFinished(t.Context(), run.Session, run.Message.TraceID,
 		event.Message{}, errors.New("model down")); err != nil {
 		t.Fatalf("OnRunFinished: %v", err)
 	}
@@ -377,9 +389,39 @@ func TestOnRunFinishedStoreDeliveryAndFailure(t *testing.T) {
 func TestOnRunFinishedIgnoresAChatSession(t *testing.T) {
 	f := newFixture(t)
 	chat := f.chatSession(t, "u1")
-	got, err := f.svc.OnRunFinished(t.Context(), chat, "t", event.Message{Text: "hi"}, nil)
-	if err != nil || got != nil {
-		t.Fatalf("OnRunFinished on a chat session = %v, %v", got, err)
+	if err := f.svc.OnRunFinished(t.Context(), chat, "t", event.Message{Text: "hi"}, nil); err != nil {
+		t.Fatalf("OnRunFinished on a chat session: %v", err)
+	}
+	if n := f.runs.count(); n != 0 {
+		t.Fatalf("%d submissions, want none", n)
+	}
+}
+
+// A run with nothing to say delivers nothing, and a result that cannot be
+// submitted is an error the daemon reports as a degraded delivery.
+func TestOnRunFinishedEmptyReplyAndSubmitFailure(t *testing.T) {
+	f := newFixture(t)
+	chat := f.chatSession(t, "u1")
+	f.newTask(t, func(c *gen.TaskCreate) {
+		deliverToSession(chat)(c)
+		c.Schedule.Kind, c.Schedule.Cron = "now", nil
+	})
+	f.svc.tick(t.Context())
+	run := f.runs.all()[0]
+
+	if err := f.svc.OnRunFinished(t.Context(), run.Session, run.Message.TraceID, event.Message{}, nil); err != nil {
+		t.Fatalf("OnRunFinished: %v", err)
+	}
+	if n := f.runs.count(); n != 1 {
+		t.Fatalf("%d submissions, want the run alone", n)
+	}
+
+	f.runs.mu.Lock()
+	f.runs.err = errors.New("mailbox down")
+	f.runs.mu.Unlock()
+	err := f.svc.OnRunFinished(t.Context(), run.Session, run.Message.TraceID, event.Message{Text: "done"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "mailbox down") {
+		t.Fatalf("OnRunFinished = %v, want the submit failure", err)
 	}
 }
 
@@ -390,7 +432,7 @@ func TestOnRunFinishedKeepsARecurringTaskActive(t *testing.T) {
 	f.clock.Add(time.Hour)
 	f.svc.tick(t.Context())
 	run := f.runs.all()[0]
-	if _, err := f.svc.OnRunFinished(t.Context(), run.Session, run.Message.TraceID,
+	if err := f.svc.OnRunFinished(t.Context(), run.Session, run.Message.TraceID,
 		event.Message{Text: "ok"}, errors.New("boom")); err != nil {
 		t.Fatalf("OnRunFinished: %v", err)
 	}

@@ -84,6 +84,12 @@ type ToolCall struct {
 	Arguments string `json:"arguments"` // raw JSON object as produced (after repair)
 }
 
+// TaskResult names the task whose run a message reports.
+type TaskResult struct {
+	ID   ID     `json:"id"`
+	Name string `json:"name,omitempty"`
+}
+
 // Message is one entry of a session transcript. Model responses, tool calls
 // and tool results are all messages; events reference them by id.
 type Message struct {
@@ -109,6 +115,11 @@ type Message struct {
 	// Mentioned copies Envelope.Mentioned onto a user message. In a room a
 	// turn ends at the first mention, so each request gets its own reply.
 	Mentioned bool `json:"mentioned,omitempty"`
+	// Task is set on the user-role message that carries the reply of a task
+	// run into the chat the task reports to: nobody wrote it, and the turn it
+	// starts tells the conversation what the run found (docs/tasks.md).
+	// Written by the task service, never by a sender or the model.
+	Task *TaskResult `json:"task,omitempty"`
 	// Tainted marks content that came from an untrusted source (fetch, MCP).
 	Tainted bool `json:"tainted,omitempty"`
 	// TaintScore is how much that untrusted content looks like instructions

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -549,7 +550,7 @@ func (d *Daemon) prepare(ctx context.Context, sess store.Session, pending []even
 	}
 	partition := Partition(sess)
 	in := agent.TurnInput{
-		Injections: []agent.Injection{{Text: "now: " + time.Now().Format("2006-01-02 15:04 MST")}},
+		Injections: []agent.Injection{{Text: "now: " + time.Now().Format("2006-01-02 15:04 -07:00")}},
 		Call: tool.Call{
 			Agent: sess.Agent, UserID: identityID, Role: string(role), Origin: sess.Origin,
 			RunKind: runKind, Partition: partition,
@@ -571,6 +572,10 @@ func (d *Daemon) prepare(ctx context.Context, sess store.Session, pending []even
 		if d.tasks != nil {
 			in.MaxSteps = d.tasks.MaxSteps(ctx, sess.ID)
 		}
+		in.Injections = append(in.Injections, agent.Injection{Text: agent.TaskRunNote})
+	}
+	if slices.ContainsFunc(pending, func(m event.Message) bool { return m.Task != nil }) {
+		in.Injections = append(in.Injections, agent.Injection{Text: agent.TaskResultNote})
 	}
 	var traceID event.ID
 	var query []string

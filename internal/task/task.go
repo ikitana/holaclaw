@@ -125,14 +125,6 @@ type Task struct {
 	CreatedAt   time.Time
 }
 
-// Delivery is what OnRunFinished hands back: the reply, already stored in the
-// origin session, plus the session it belongs to, so the daemon can push it
-// through that session's channel exactly as it pushes an interactive reply.
-type Delivery struct {
-	Session store.Session
-	Message event.Message
-}
-
 // GrantStore is the slice of approval.Service the task service needs: task
 // grants are written at creation and revoked when the task is cancelled.
 type GrantStore interface {
@@ -149,7 +141,8 @@ type Deps struct {
 	// Store owns sessions and messages.
 	Store store.Store
 	// Submit is session.Manager.Submit: a task run is a message submitted to
-	// a task-kind session.
+	// a task-kind session, and its result one submitted to the chat session
+	// the task reports to.
 	Submit func(ctx context.Context, sess store.Session, msg event.Message) (bool, error)
 	// Grants persists the scoped grant set of a task (approval.Service).
 	Grants GrantStore
