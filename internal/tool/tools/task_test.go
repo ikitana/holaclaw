@@ -12,19 +12,28 @@ import (
 	"holaclaw/internal/tool"
 )
 
-// fakeCreator records what reached the service and answers with a fixed id.
-type fakeCreator struct {
-	mu     sync.Mutex
-	call   tool.Call
-	name   string
-	prompt string
-	cron   string
-	at     time.Time
-	calls  int
-	err    error
+// fakeTasks records what reached the service and answers with a fixed id.
+type fakeTasks struct {
+	mu        sync.Mutex
+	call      tool.Call
+	name      string
+	prompt    string
+	cron      string
+	at        time.Time
+	cancelled string
+	calls     int
+	err       error
 }
 
-func (f *fakeCreator) CreateFromTool(_ context.Context, c tool.Call, name, prompt, cron string, at time.Time) (string, time.Time, error) {
+func (f *fakeTasks) CancelFromTool(_ context.Context, c tool.Call, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	f.call, f.cancelled = c, id
+	return f.err
+}
+
+func (f *fakeTasks) CreateFromTool(_ context.Context, c tool.Call, name, prompt, cron string, at time.Time) (string, time.Time, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -35,9 +44,9 @@ func (f *fakeCreator) CreateFromTool(_ context.Context, c tool.Call, name, promp
 	return "01TASK", time.Date(2026, 5, 4, 9, 0, 0, 0, time.UTC), nil
 }
 
-func registerTask(t *testing.T) (*tool.Registry, *fakeCreator) {
+func registerTask(t *testing.T) (*tool.Registry, *fakeTasks) {
 	t.Helper()
-	r, c := tool.NewRegistry(), &fakeCreator{}
+	r, c := tool.NewRegistry(), &fakeTasks{}
 	if err := RegisterTask(r, c); err != nil {
 		t.Fatalf("RegisterTask: %v", err)
 	}
@@ -46,11 +55,16 @@ func registerTask(t *testing.T) (*tool.Registry, *fakeCreator) {
 
 func runTask(t *testing.T, r *tool.Registry, c tool.Call, args string) tool.Result {
 	t.Helper()
-	tl, ok := r.Get("task.create")
+	return runTaskTool(t, r, "task.create", c, args)
+}
+
+func runTaskTool(t *testing.T, r *tool.Registry, name string, c tool.Call, args string) tool.Result {
+	t.Helper()
+	tl, ok := r.Get(name)
 	if !ok {
-		t.Fatal("task.create is not registered")
+		t.Fatalf("%s is not registered", name)
 	}
-	c.Name, c.Args = "task.create", json.RawMessage(args)
+	c.Name, c.Args = name, json.RawMessage(args)
 	res, err := tl.Run(t.Context(), c)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -60,16 +74,21 @@ func runTask(t *testing.T, r *tool.Registry, c tool.Call, args string) tool.Resu
 
 // The schema budget of docs/context.md: every tool spec must fit MaxSchemaTokens. The
 // number is logged so a change to the description is visible in the diff.
-func TestTaskCreateSchemaFitsTheBudget(t *testing.T) {
+func TestTaskSchemasFitTheBudget(t *testing.T) {
 	r, _ := registerTask(t)
-	tl, _ := r.Get("task.create")
-	n := tool.SchemaTokens(tl.Spec())
-	t.Logf("task.create schema: %d tokens (cap %d)", n, tool.MaxSchemaTokens)
-	if n > tool.MaxSchemaTokens {
-		t.Fatalf("schema is %d tokens, cap is %d", n, tool.MaxSchemaTokens)
-	}
-	if tl.Risk() != tool.RiskWrite {
-		t.Fatalf("risk %q, want write", tl.Risk())
+	for _, name := range []string{"task.create", "task.cancel"} {
+		tl, ok := r.Get(name)
+		if !ok {
+			t.Fatalf("%s is not registered", name)
+		}
+		n := tool.SchemaTokens(tl.Spec())
+		t.Logf("%s schema: %d tokens (cap %d)", name, n, tool.MaxSchemaTokens)
+		if n > tool.MaxSchemaTokens {
+			t.Fatalf("%s schema is %d tokens, cap is %d", name, n, tool.MaxSchemaTokens)
+		}
+		if tl.Risk() != tool.RiskWrite {
+			t.Fatalf("%s risk %q, want write", name, tl.Risk())
+		}
 	}
 }
 
@@ -194,4 +213,40 @@ func TestTaskCreateReportsServiceRefusals(t *testing.T) {
 	if !res.IsError || !strings.Contains(res.Text, "guests cannot schedule tasks") {
 		t.Fatalf("result = %+v", res)
 	}
+}
+
+// The model names a task and nothing else: whose task it may cancel is read
+// from the trusted Call by the service.
+func TestTaskCancel(t *testing.T) {
+	r, c := registerTask(t)
+	call := tool.Call{Agent: "main", SessionID: "s1", UserID: "u1", Role: "user"}
+	res := runTaskTool(t, r, "task.cancel", call, `{"id":" 01TASK ","user_id":"owner"}`)
+	if res.IsError || res.Text != "cancelled task 01TASK" {
+		t.Fatalf("result = %+v", res)
+	}
+	if c.cancelled != " 01TASK " || c.call.UserID != "u1" || c.call.Role != "user" {
+		t.Fatalf("service saw id %q and call %+v", c.cancelled, c.call)
+	}
+}
+
+func TestTaskCancelFailures(t *testing.T) {
+	t.Run("not an object", func(t *testing.T) {
+		r, c := registerTask(t)
+		res := runTaskTool(t, r, "task.cancel", tool.Call{Agent: "main"}, `"01TASK"`)
+		if !res.IsError || !strings.Contains(res.Text, "must be a JSON object") {
+			t.Fatalf("result = %+v", res)
+		}
+		if c.calls != 0 {
+			t.Fatal("a rejected call still reached the service")
+		}
+	})
+	// A refusal from the service is a recoverable tool error, never a Go error.
+	t.Run("refused by the service", func(t *testing.T) {
+		r, c := registerTask(t)
+		c.err = errors.New("task: invalid: unknown task 01TASK")
+		res := runTaskTool(t, r, "task.cancel", tool.Call{Agent: "main", UserID: "u2"}, `{"id":"01TASK"}`)
+		if !res.IsError || res.Text != "task.cancel: task: invalid: unknown task 01TASK" {
+			t.Fatalf("result = %+v", res)
+		}
+	})
 }

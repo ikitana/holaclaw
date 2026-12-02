@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"holaclaw/internal/api/gen"
+	"holaclaw/internal/store"
+	"holaclaw/internal/tool"
 )
 
 func TestTasksList(t *testing.T) {
@@ -26,21 +28,24 @@ func TestTasksList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cron := gen.TaskCreate{Name: ptrOf("notifications"), Prompt: "Summarise my\nunread notifications."}
-	cron.Schedule.Kind = "cron"
-	cron.Schedule.Cron = ptrOf("0 8 * * MON-FRI")
-	recurring, err := e.daemon.Backend.Tasks.CreateTask(ctx, cron, owner.ID)
+	// Tasks come from an agent's tools, so the test calls what the tools call.
+	sess, _, err := e.daemon.App.Store.EnsureSession(ctx, store.Session{
+		Key: "main/test/dm/owner", Agent: "main", Kind: store.SessionChat, UserID: owner.ID, CreatedAt: time.Now(),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := gen.TaskCreate{Prompt: "Send the invoice."}
-	at.Schedule.Kind = "at"
-	at.Schedule.At = ptrOf(time.Now().Add(48 * time.Hour))
-	once, err := e.daemon.Backend.Tasks.CreateTask(ctx, at, owner.ID)
+	call := tool.Call{Agent: "main", SessionID: sess.ID, UserID: owner.ID, Role: "owner", RunKind: tool.RunInteractive}
+	tasks := e.daemon.App.Tasks
+	recurring, _, err := tasks.CreateFromTool(ctx, call, "notifications", "Summarise my\nunread notifications.", "0 8 * * MON-FRI", time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.daemon.Backend.Tasks.DeleteTask(ctx, once.Id); err != nil {
+	once, _, err := tasks.CreateFromTool(ctx, call, "", "Send the invoice.", "", time.Now().Add(48*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tasks.CancelFromTool(ctx, call, once); err != nil {
 		t.Fatal(err)
 	}
 
@@ -55,11 +60,11 @@ func TestTasksList(t *testing.T) {
 	// Newest first; a prompt is folded onto its row, and a task that never
 	// ran has no last run.
 	stampRE := `\d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ`
-	wantOnce := regexp.MustCompile(`^` + once.Id + `\s+main\s+-\s+at ` + stampRE + `\s+cancelled\s+.*Send the invoice\.$`)
+	wantOnce := regexp.MustCompile(`^` + once + `\s+main\s+-\s+at ` + stampRE + `\s+cancelled\s+.*Send the invoice\.$`)
 	if !wantOnce.MatchString(lines[1]) {
 		t.Errorf("one-shot row = %q", lines[1])
 	}
-	wantRecurring := regexp.MustCompile(`^` + recurring.Id + `\s+main\s+notifications\s+0 8 \* \* MON-FRI\s+active\s+` +
+	wantRecurring := regexp.MustCompile(`^` + recurring + `\s+main\s+notifications\s+0 8 \* \* MON-FRI\s+active\s+` +
 		stampRE + `\s+-\s+Summarise my unread notifications\.$`)
 	if !wantRecurring.MatchString(lines[2]) {
 		t.Errorf("recurring row = %q", lines[2])

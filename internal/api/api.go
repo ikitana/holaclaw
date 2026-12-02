@@ -108,8 +108,6 @@ type Backend struct {
 type TaskBackend interface {
 	ListTasks(ctx context.Context) ([]gen.Task, error)
 	GetTask(ctx context.Context, id string) (gen.Task, error)
-	CreateTask(ctx context.Context, in gen.TaskCreate, by event.ID) (gen.Task, error)
-	DeleteTask(ctx context.Context, id string) error
 }
 
 // SkillBackend mirrors the skill operations of the spec, in wire types like
@@ -222,9 +220,7 @@ var scopes = map[string]auth.Scope{
 	"unbindDevice":         auth.ScopeClient,
 	"pairDevice":           auth.ScopeClient,
 	"listTasks":            auth.ScopeAdmin,
-	"createTask":           auth.ScopeAdmin,
 	"getTask":              auth.ScopeAdmin,
-	"deleteTask":           auth.ScopeAdmin,
 	"listChannels":         auth.ScopeClient,
 	"loginChannel":         auth.ScopeAdmin,
 	"getChannelLogin":      auth.ScopeAdmin,
@@ -322,9 +318,7 @@ var routes = map[route]string{
 	{"DELETE", "/me/devices/{binding}"}:            "unbindDevice",
 	{"POST", "/pair"}:                              "pairDevice",
 	{"GET", "/tasks"}:                              "listTasks",
-	{"POST", "/tasks"}:                             "createTask",
 	{"GET", "/tasks/{id}"}:                         "getTask",
-	{"DELETE", "/tasks/{id}"}:                      "deleteTask",
 	{"GET", "/channels"}:                           "listChannels",
 	{"POST", "/channels/{name}/login"}:             "loginChannel",
 	{"GET", "/channels/{name}/login"}:              "getChannelLogin",

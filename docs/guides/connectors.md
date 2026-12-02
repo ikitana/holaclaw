@@ -382,7 +382,7 @@ Create the connector **before** you name it in an agent (§10 says why).
 
    ```toml
    version    = 1
-   tools      = ["memory", "files", "fetch", "attach", "task.create"]
+   tools      = ["memory", "files", "fetch", "attach", "task"]
    connectors = ["tracker", "weather"]
 
    [models]
@@ -474,7 +474,7 @@ after the top-level keys, for example at the end of `agent.toml` after
 ```toml
 # agents/main/agent.toml
 version    = 1
-tools      = ["memory", "files", "fetch", "attach", "task.create"]
+tools      = ["memory", "files", "fetch", "attach", "task"]
 connectors = ["tracker", "weather"]
 
 [models]

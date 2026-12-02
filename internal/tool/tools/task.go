@@ -11,30 +11,35 @@ import (
 	"holaclaw/internal/tool"
 )
 
-// TaskCreator schedules a detached run. internal/task implements it; the
-// narrow shape keeps this package free of the task service.
+// Tasks schedules and cancels detached runs. internal/task implements it;
+// the narrow shape keeps this package free of the task service.
 //
 // Everything that decides who the task acts for — the agent, the delivery
 // target, the user — is read from the Call, not from these arguments, and a
-// task created this way carries no grants: inside its runs every `ask`
-// decision is a deny (docs/security.md). The model supplies a label, a prompt
-// and a time; an empty cron and a zero time mean "run it now".
-type TaskCreator interface {
+// task carries no grants: inside its runs every `ask` decision is a deny
+// (docs/security.md). The model supplies a label, a prompt and a time; an
+// empty cron and a zero time mean "run it now". To cancel it supplies the
+// task id, and the Call says whose tasks it may cancel.
+type Tasks interface {
 	CreateFromTool(ctx context.Context, c tool.Call, name, prompt, cron string, at time.Time) (id string, next time.Time, err error)
+	CancelFromTool(ctx context.Context, c tool.Call, id string) error
 }
 
 // maxInMinutes bounds the convenience form at a year, the same as the service.
 const maxInMinutes = 365 * 24 * 60
 
-// RegisterTask adds task.create.
-func RegisterTask(r *tool.Registry, c TaskCreator) error {
-	if c == nil {
-		return errors.New("tools: RegisterTask needs a task creator")
+// RegisterTask adds task.create and task.cancel.
+func RegisterTask(r *tool.Registry, s Tasks) error {
+	if s == nil {
+		return errors.New("tools: RegisterTask needs a task service")
 	}
-	return r.Register(&taskCreate{tasks: c})
+	if err := r.Register(&taskCreate{tasks: s}); err != nil {
+		return err
+	}
+	return r.Register(&taskCancel{tasks: s})
 }
 
-type taskCreate struct{ tasks TaskCreator }
+type taskCreate struct{ tasks Tasks }
 
 func (*taskCreate) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
@@ -123,4 +128,32 @@ func scheduleTime(a taskArgs) (time.Time, tool.Result, bool) {
 		return time.Now().UTC().Add(time.Duration(a.InMinutes) * time.Minute), tool.Result{}, true
 	}
 	return time.Time{}, tool.Result{}, true
+}
+
+type taskCancel struct{ tasks Tasks }
+
+func (*taskCancel) Spec() provider.ToolSpec {
+	return provider.ToolSpec{
+		Name:        "task.cancel",
+		Description: "Cancel a task you scheduled, by its id.",
+		Parameters: object{
+			Properties: map[string]prop{"id": {Type: tString}},
+			Required:   []string{"id"},
+		}.raw(),
+	}
+}
+
+func (*taskCancel) Risk() tool.Risk { return tool.RiskWrite }
+
+func (t *taskCancel) Run(ctx context.Context, c tool.Call) (tool.Result, error) {
+	var a struct {
+		ID string `json:"id"`
+	}
+	if err := decodeArgs(c.Args, &a); err != nil {
+		return errf("task.cancel: arguments must be a JSON object: %v", err), nil
+	}
+	if err := t.tasks.CancelFromTool(ctx, c, a.ID); err != nil {
+		return errf("task.cancel: %v", err), nil
+	}
+	return tool.Result{Text: "cancelled task " + strings.TrimSpace(a.ID)}, nil
 }

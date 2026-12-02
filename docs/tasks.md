@@ -10,7 +10,7 @@ the rest of HolaClaw: [ARCHITECTURE.md](../ARCHITECTURE.md#2-the-big-picture).
 ## Contents
 
 1. [Concepts](#1-concepts)
-2. [Creating a task](#2-creating-a-task)
+2. [Creating and cancelling a task](#2-creating-and-cancelling-a-task)
 3. [Schedules](#3-schedules)
 4. [Runs](#4-runs)
 5. [Delivery](#5-delivery)
@@ -22,60 +22,42 @@ the rest of HolaClaw: [ARCHITECTURE.md](../ARCHITECTURE.md#2-the-big-picture).
 
 | Term | Meaning |
 |---|---|
-| **Task** | A row in `tasks`: agent, name, prompt, schedule, delivery target, missed-run policy, step limit, status. Rows are never deleted: traces refer to them. |
+| **Task** | A row in `tasks`: agent, name, prompt, schedule, delivery target, status. Rows are never deleted: traces refer to them. |
 | **Schedule** | `now` (once, right away), `at` (once, at a time) or `cron` (recurring). |
 | **Run** | One occurrence. The prompt is submitted as a user message to the task's session, under a new trace. |
 | **Task session** | One per task, keyed `<agent>/task/<task id>`, with the task id as its session id. Every run of the task reuses it. |
-| **Delivery** | Where a run's reply goes: `session` (the chat the task came from, which passes it on) or `store` (kept in the task session only). |
+| **Delivery** | Where a run's reply goes: the chat session the task came from, which passes it on. |
 | **Creator** | The identity that created the task. Runs act as the creator. |
 
-## 2. Creating a task
+## 2. Creating and cancelling a task
 
-Two paths, one validator.
-
-| | The agent, with `task.create` | An admin, with `POST /v1/tasks` |
-|---|---|---|
-| Agent | the calling agent | any configured agent, `main` by default |
-| Delivery | the calling session, always | any chat session (`session`) or `store`; `store` by default |
-| Grants | none | tool names of that agent, each a [task-scoped grant](security.md) |
-| Missed-run policy | `skip` | `skip` or `run_once` |
-| Step limit | the agent's | `max_steps`, up to 50; `0` means the agent's |
-| Cron | at most every 5 minutes | anything cron can express |
-| Active tasks | at most 20 per user | no cap |
-| Refused for | guests, and runs of a task | — |
+An agent creates and cancels tasks with two tools. The API only reads them
+(§7), and nothing in the config declares one: every task is a row created at
+runtime.
 
 **`task.create`** takes `prompt` (required), `name`, and at most one of
 `cron`, `at` and `in_minutes` (1 to 525600). None means now. `at` is a time
 with its UTC offset, like `2026-01-31T09:00+01:00` (RFC 3339, seconds
 optional): one with no zone is refused, because the person asking may not be
 in the daemon's time zone. `cron` is read in the daemon's zone (§3), whose
-offset the turn's `now` line shows. The
-model supplies text and a time only: the agent, the user and the delivery
-target come from the call, and the task carries no grants, so every `ask` in
-its runs is a deny (§4). The reply tells the model the task id and its next
-run.
+offset the turn's `now` line shows. The model supplies text and a time only:
 
-**`POST /v1/tasks`** takes:
+| | A task from `task.create` |
+|---|---|
+| Agent | the calling agent |
+| Delivery | the calling session, always |
+| Grants | none, so every `ask` in its runs is a deny (§4) |
+| Cron | at most every 5 minutes |
+| Active tasks | at most 20 per user |
 
-```json
-{
-  "agent": "main",
-  "name": "notifications",
-  "prompt": "Summarise my unread GitHub notifications.",
-  "schedule": { "kind": "cron", "cron": "0 8 * * MON-FRI" },
-  "delivery": { "kind": "session", "session_id": "01J…" },
-  "grants": ["fetch"],
-  "missed": "run_once",
-  "max_steps": 20
-}
-```
+The reply tells the model the task id and its next run.
 
-A `session` delivery copies the conversation's origin from the session row,
-never from the request. The session must be a chat session. The `channel`
-kind in the schema is refused: a target not derived from a session row would
-be one the creator chose freely.
+**`task.cancel`** takes the task `id`. A user cancels only the tasks they
+created: another user's task is reported as unknown, as a missing one is. A
+task that is no longer `active` is refused. Cancelling doesn't abort a run
+already going; abort that run through its session.
 
-Every task is a row created at runtime. Nothing in the config declares one.
+Both tools are refused for guests and inside a task run.
 
 ## 3. Schedules
 
@@ -120,14 +102,14 @@ never takes a chat's slot.
 |---|---|
 | Identity and role | the creator's |
 | Policy | `policy.task` ([security.md](security.md)); `exec` is `deny` by default |
-| `ask` | a deny, unless a grant of this task answers it; nobody is asked |
+| `ask` | a deny: nobody is asked |
 | Memory | none: no recall and no `memory.*` tools ([memory.md §7](memory.md#7-tasks)) |
 | History | the task session: a recurring task's runs see the earlier runs, bounded by [compaction](context.md#4-compaction) |
 | Skills | `skill.load`; `skill.save` and `skill.forget` are not offered |
 | `react` | not offered: a run answers no message |
-| `task.create` | refused: a task can't create a task |
+| `task.create`, `task.cancel` | refused: a task can't create or cancel a task |
 | `browser.do` | runs detached ([browser.md](browser.md)) |
-| Steps | the task's `max_steps`, or the agent's limit |
+| Steps | the agent's limit |
 | A note | every run's prompt says it is a scheduled task: nobody is reading and nobody can answer, so it reports a result and doesn't greet or ask |
 
 A task has no memory, so the agent writes whatever the task needs into the
@@ -138,7 +120,7 @@ replayed at the next start, like any interrupted turn.
 
 ## 5. Delivery
 
-**`session`.** The reply is not sent as it is. It goes into the origin chat
+The reply is not sent as it is. It goes into the origin chat
 session's mailbox as a **task result**: a user-role message that carries the
 task's id and name in its `task` field, and that nobody wrote. It starts a
 turn of that chat like any message, and the chat's model tells the person
@@ -158,9 +140,6 @@ over the API, as a `reply` event. A run with an empty reply delivers nothing.
 - **A busy chat.** The result waits in the mailbox like any message and is
   answered with whatever else arrived.
 
-**`store`.** The reply stays in the task session. Read it there, or follow the
-task's `last_trace_id`.
-
 The target is fixed at creation and comes from a session row: a model can't
 redirect a task's output.
 
@@ -176,37 +155,27 @@ An aborted run delivers nothing and emits no `task.finished`
 | `active` | armed, or recurring |
 | `done` | a one-shot task whose run was submitted |
 | `failed` | a one-shot task whose time passed while the daemon was down, under `skip`; or a task whose cron expression no longer parses |
-| `cancelled` | deleted over the API, or its creator was deleted |
+| `cancelled` | cancelled with `task.cancel`, or its creator was deleted |
 
 A one-shot task becomes `done` as soon as its run is submitted, before the run
 finishes.
 
-**Missed runs.** At start, the daemon applies each task's missed-run policy to
-what came due while it was down, and emits `task.missed` with the count:
-
-- `skip` forgets the missed occurrences and arms the next one. A one-shot task
-  whose time passed becomes `failed`.
-- `run_once` runs one catch-up run right away, never a burst.
+**Missed runs.** At start, the daemon forgets the occurrences that came due
+while it was down, arms the next one and emits `task.missed` with the count.
+A one-shot task whose time passed becomes `failed`.
 
 **Creators.** A disabled creator's tasks don't run: to the scheduler they are
-in downtime. Enabling the creator applies the missed-run policy first, as a
-restart does ([identity.md](identity.md)). Deleting the creator cancels their
-tasks and revokes their grants.
-
-**Cancelling.** `DELETE /v1/tasks/{id}` sets `cancelled` and revokes the
-task's grants. It doesn't abort a run already going; abort that run through
-its session.
+in downtime. Enabling the creator handles the missed runs first, as a restart
+does ([identity.md](identity.md)). Deleting the creator cancels their tasks.
 
 ## 7. API and events
 
-All four endpoints need the `admin` scope:
+The API is read-only, and both endpoints need the `admin` scope:
 
 | Endpoint | |
 |---|---|
 | `GET /v1/tasks` | every task, newest first |
-| `POST /v1/tasks` | create (§2) |
-| `GET /v1/tasks/{id}` | one task, with its grants |
-| `DELETE /v1/tasks/{id}` | cancel (§6) |
+| `GET /v1/tasks/{id}` | one task |
 
 A task carries its `next_run`, `last_run` and `last_trace_id`.
 
@@ -214,7 +183,7 @@ A task carries its `next_run`, `last_run` and `last_trace_id`.
 
 | Event | Trace | Attributes |
 |---|---|---|
-| `task.scheduled` | the creator's turn, if any | `task`, `agent`, `schedule`, `delivery`, `next_run`, `grants` (a count) |
+| `task.scheduled` | the creator's turn | `task`, `agent`, `schedule`, `delivery`, `next_run` |
 | `task.started` | the run | `task`, `agent`, `trace`, `parent_trace` |
 | `task.finished` | the run | `task`, `status` (`ok`), `delivery` |
 | `task.missed` | the creator's turn, if any | `task`, `count`, `policy`, and `reason=overlap` for an overlap |
@@ -226,7 +195,6 @@ A task carries its `next_run`, `last_run` and `last_trace_id`.
 | Prompt | 8000 bytes |
 | Name | 100 bytes, whitespace collapsed |
 | `at` | at most a year ahead |
-| `max_steps` | 50 |
-| Cron from `task.create` | at most every 5 minutes |
-| Active tasks per user, from `task.create` | 20 |
+| Cron | at most every 5 minutes |
+| Active tasks per user | 20 |
 | Task turns per provider | 1 |

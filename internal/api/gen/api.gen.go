@@ -703,66 +703,6 @@ func (e TaskStatus) Valid() bool {
 	}
 }
 
-// Defines values for TaskCreateDeliveryKind.
-const (
-	TaskCreateDeliveryKindChannel TaskCreateDeliveryKind = "channel"
-	TaskCreateDeliveryKindSession TaskCreateDeliveryKind = "session"
-	TaskCreateDeliveryKindStore   TaskCreateDeliveryKind = "store"
-)
-
-// Valid indicates whether the value is a known member of the TaskCreateDeliveryKind enum.
-func (e TaskCreateDeliveryKind) Valid() bool {
-	switch e {
-	case TaskCreateDeliveryKindChannel:
-		return true
-	case TaskCreateDeliveryKindSession:
-		return true
-	case TaskCreateDeliveryKindStore:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for TaskCreateMissed.
-const (
-	RunOnce TaskCreateMissed = "run_once"
-	Skip    TaskCreateMissed = "skip"
-)
-
-// Valid indicates whether the value is a known member of the TaskCreateMissed enum.
-func (e TaskCreateMissed) Valid() bool {
-	switch e {
-	case RunOnce:
-		return true
-	case Skip:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for TaskCreateScheduleKind.
-const (
-	At   TaskCreateScheduleKind = "at"
-	Cron TaskCreateScheduleKind = "cron"
-	Now  TaskCreateScheduleKind = "now"
-)
-
-// Valid indicates whether the value is a known member of the TaskCreateScheduleKind enum.
-func (e TaskCreateScheduleKind) Valid() bool {
-	switch e {
-	case At:
-		return true
-	case Cron:
-		return true
-	case Now:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for TokenOrigin.
 const (
 	TokenOriginInit        TokenOrigin = "init"
@@ -2027,38 +1967,6 @@ type Task struct {
 // TaskStatus defines model for Task.Status.
 type TaskStatus string
 
-// TaskCreate defines model for TaskCreate.
-type TaskCreate struct {
-	Agent    *string `json:"agent,omitempty"`
-	Delivery *struct {
-		Kind      TaskCreateDeliveryKind `json:"kind"`
-		SessionId *string                `json:"session_id,omitempty"`
-	} `json:"delivery,omitempty"`
-
-	// Grants Tool names the task may use without asking
-	Grants   *[]string `json:"grants,omitempty"`
-	MaxSteps *int      `json:"max_steps,omitempty"`
-
-	// Missed Defaults to skip
-	Missed   *TaskCreateMissed `json:"missed,omitempty"`
-	Name     *string           `json:"name,omitempty"`
-	Prompt   string            `json:"prompt"`
-	Schedule struct {
-		At   *time.Time             `json:"at,omitempty"`
-		Cron *string                `json:"cron,omitempty"`
-		Kind TaskCreateScheduleKind `json:"kind"`
-	} `json:"schedule"`
-}
-
-// TaskCreateDeliveryKind defines model for TaskCreate.Delivery.Kind.
-type TaskCreateDeliveryKind string
-
-// TaskCreateMissed Defaults to skip
-type TaskCreateMissed string
-
-// TaskCreateScheduleKind defines model for TaskCreate.Schedule.Kind.
-type TaskCreateScheduleKind string
-
 // TaskResult Set on the user-role message that carries a task run's reply into the chat the task reports to. Nobody wrote that message.
 type TaskResult struct {
 	Id   string  `json:"id"`
@@ -2432,9 +2340,6 @@ type InstallSkillJSONRequestBody = SkillInstall
 // RevertSkillJSONRequestBody defines body for RevertSkill for application/json ContentType.
 type RevertSkillJSONRequestBody = SkillRevert
 
-// CreateTaskJSONRequestBody defines body for CreateTask for application/json ContentType.
-type CreateTaskJSONRequestBody = TaskCreate
-
 // CreateTokenJSONRequestBody defines body for CreateToken for application/json ContentType.
 type CreateTokenJSONRequestBody = TokenCreate
 
@@ -2677,12 +2582,6 @@ type ServerInterface interface {
 
 	// (GET /tasks)
 	ListTasks(w http.ResponseWriter, r *http.Request)
-
-	// (POST /tasks)
-	CreateTask(w http.ResponseWriter, r *http.Request)
-
-	// (DELETE /tasks/{id})
-	DeleteTask(w http.ResponseWriter, r *http.Request, id Id)
 
 	// (GET /tasks/{id})
 	GetTask(w http.ResponseWriter, r *http.Request, id Id)
@@ -4768,46 +4667,6 @@ func (siw *ServerInterfaceWrapper) ListTasks(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
-// CreateTask operation middleware
-func (siw *ServerInterfaceWrapper) CreateTask(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CreateTask(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// DeleteTask operation middleware
-func (siw *ServerInterfaceWrapper) DeleteTask(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id Id
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeleteTask(w, r, id)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // GetTask operation middleware
 func (siw *ServerInterfaceWrapper) GetTask(w http.ResponseWriter, r *http.Request) {
 
@@ -5168,8 +5027,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/me/devices/{binding}", wrapper.UnbindDevice)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/pair", wrapper.PairDevice)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tasks", wrapper.ListTasks)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/tasks", wrapper.CreateTask)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/tasks/{id}", wrapper.DeleteTask)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/tasks/{id}", wrapper.GetTask)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/channels", wrapper.ListChannels)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/channels/{name}/login", wrapper.LogoutChannel)

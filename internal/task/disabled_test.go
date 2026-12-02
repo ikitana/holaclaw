@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"holaclaw/internal/api/gen"
 	"holaclaw/internal/event"
 )
 
@@ -20,8 +19,8 @@ func (f *fixture) setCreator(t *testing.T, id event.ID, status string) {
 func TestDisabledCreatorsTaskDoesNotRun(t *testing.T) {
 	f := newFixture(t)
 	f.user(t, "u1")
-	task := f.newTask(t, func(c *gen.TaskCreate) {
-		c.Schedule.Kind, c.Schedule.Cron = "cron", ptr("0 * * * *")
+	task := f.newTask(t, func(d *draft) {
+		d.schedule.Cron = "0 * * * *"
 	})
 	armed := *task.NextRun
 	f.setCreator(t, "u1", "disabled")
@@ -51,8 +50,8 @@ func TestDisabledCreatorsTaskDoesNotRun(t *testing.T) {
 func TestDisabledBetweenDueAndClaim(t *testing.T) {
 	f := newFixture(t)
 	f.user(t, "u1")
-	task := f.newTask(t, func(c *gen.TaskCreate) {
-		c.Schedule.Kind, c.Schedule.Cron = "cron", ptr("0 * * * *")
+	task := f.newTask(t, func(d *draft) {
+		d.schedule.Cron = "0 * * * *"
 	})
 	armed := *task.NextRun
 	f.clock.Add(time.Hour + time.Minute)
@@ -78,7 +77,7 @@ func TestDisabledCreatorLeavesOthersRunning(t *testing.T) {
 	f := newFixture(t)
 	f.user(t, "u1")
 	f.user(t, "u2")
-	f.newTask(t, func(c *gen.TaskCreate) { c.Schedule.Kind, c.Schedule.Cron = "now", nil })
+	f.newTask(t, func(d *draft) { d.schedule = Schedule{Kind: ScheduleNow} })
 	f.setCreator(t, "u2", "disabled")
 	f.svc.tick(t.Context())
 	if f.runs.count() != 1 {
@@ -93,8 +92,8 @@ func TestRecoverCreator(t *testing.T) {
 	t.Run("skip forgets what it missed", func(t *testing.T) {
 		f := newFixture(t)
 		f.user(t, "u1")
-		task := f.newTask(t, func(c *gen.TaskCreate) {
-			c.Schedule.Kind, c.Schedule.Cron = "cron", ptr("0 * * * *")
+		task := f.newTask(t, func(d *draft) {
+			d.schedule.Cron = "0 * * * *"
 		})
 		f.setCreator(t, "u1", "disabled")
 		f.clock.Add(3*time.Hour + time.Minute)
@@ -117,9 +116,9 @@ func TestRecoverCreator(t *testing.T) {
 	t.Run("run_once runs one", func(t *testing.T) {
 		f := newFixture(t)
 		f.user(t, "u1")
-		f.newTask(t, func(c *gen.TaskCreate) {
-			c.Schedule.Kind, c.Schedule.Cron = "cron", ptr("0 * * * *")
-			c.Missed = ptr(gen.RunOnce)
+		f.newTask(t, func(d *draft) {
+			d.schedule.Cron = "0 * * * *"
+			d.missed = MissedRunOnce
 		})
 		f.setCreator(t, "u1", "disabled")
 		f.clock.Add(3*time.Hour + time.Minute)
@@ -141,9 +140,9 @@ func TestRecoverCreator(t *testing.T) {
 	t.Run("a one-shot whose moment passed fails", func(t *testing.T) {
 		f := newFixture(t)
 		f.user(t, "u1")
-		task := f.newTask(t, func(c *gen.TaskCreate) {
+		task := f.newTask(t, func(d *draft) {
 			at := f.clock.Now().Add(time.Hour)
-			c.Schedule.Kind, c.Schedule.Cron, c.Schedule.At = "at", nil, &at
+			d.schedule = Schedule{Kind: ScheduleAt, At: at}
 		})
 		f.setCreator(t, "u1", "disabled")
 		f.clock.Add(2 * time.Hour)

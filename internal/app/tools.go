@@ -159,7 +159,7 @@ func (a *App) Policy(agentName string) tool.Policy {
 	return out
 }
 
-// lazyTasks forwards task.create to the task service; only the daemon has
+// lazyTasks forwards the task tools to the task service; only the daemon has
 // one (a task needs a scheduler to ever run).
 type lazyTasks struct{ a *App }
 
@@ -168,6 +168,13 @@ func (l lazyTasks) CreateFromTool(ctx context.Context, c tool.Call, name, prompt
 		return "", time.Time{}, errors.New("tasks need the daemon: start it with `holaclaw run`")
 	}
 	return l.a.Tasks.CreateFromTool(ctx, c, name, prompt, cron, at)
+}
+
+func (l lazyTasks) CancelFromTool(ctx context.Context, c tool.Call, id string) error {
+	if l.a.Tasks == nil {
+		return errors.New("tasks need the daemon: start it with `holaclaw run`")
+	}
+	return l.a.Tasks.CancelFromTool(ctx, c, id)
 }
 
 // lazyReacter forwards react to the daemon's channels.

@@ -2,10 +2,7 @@ package daemon
 
 import (
 	"context"
-	"errors"
-	"fmt"
 
-	"holaclaw/internal/api"
 	"holaclaw/internal/api/gen"
 	"holaclaw/internal/event"
 	"holaclaw/internal/store"
@@ -13,24 +10,13 @@ import (
 )
 
 // setupTasks builds the task service: scheduler, API backend and the target
-// of the task.create tool.
+// of the task tools.
 func (d *Daemon) setupTasks(ctx context.Context) error {
 	a := d.App
 	svc, err := task.New(task.Deps{
 		DB: a.Store.DB(), Store: a.Store, Submit: d.Sessions.Submit, Busy: d.Sessions.Busy,
 		Grants: d.Approvals, Events: a.Events, Logger: d.log,
 		Agents: func(name string) bool { _, ok := a.Config.Agents[name]; return ok },
-		KnownTools: func(agent string) []string {
-			exec, err := a.Executor(agent)
-			if err != nil || exec == nil {
-				return nil
-			}
-			var names []string
-			for _, s := range exec.Specs() {
-				names = append(names, s.Name)
-			}
-			return names
-		},
 	})
 	if err != nil {
 		return err
@@ -50,25 +36,11 @@ func (d *Daemon) finishTask(ctx context.Context, sess store.Session, traceID eve
 	return d.tasks.OnRunFinished(ctx, sess, traceID, reply, nil)
 }
 
-// taskBackend maps validation failures to the API's bad-input error.
+// taskBackend is the read-only view of the tasks the API serves.
 type taskBackend struct{ s *task.Service }
-
-func wrapTaskErr(err error) error {
-	if err != nil && errors.Is(err, task.ErrInvalid) {
-		return fmt.Errorf("%w: %s", api.ErrBadInput, err.Error())
-	}
-	return err
-}
 
 func (t taskBackend) ListTasks(ctx context.Context) ([]gen.Task, error) { return t.s.ListTasks(ctx) }
 
 func (t taskBackend) GetTask(ctx context.Context, id string) (gen.Task, error) {
 	return t.s.GetTask(ctx, id)
 }
-
-func (t taskBackend) CreateTask(ctx context.Context, in gen.TaskCreate, by event.ID) (gen.Task, error) {
-	out, err := t.s.CreateTask(ctx, in, by)
-	return out, wrapTaskErr(err)
-}
-
-func (t taskBackend) DeleteTask(ctx context.Context, id string) error { return t.s.DeleteTask(ctx, id) }

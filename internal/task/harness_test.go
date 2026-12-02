@@ -110,7 +110,6 @@ type fixture struct {
 	clock    *clock
 	busy     map[event.ID]bool
 	busyMu   sync.Mutex
-	tools    []string
 	agents   []string
 	location *time.Location
 }
@@ -128,8 +127,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { _ = st.Close() })
 	f := &fixture{
 		store: st, runs: &recorder{}, events: &sink{}, clock: newClock(baseTime),
-		busy: map[event.ID]bool{}, tools: []string{"files.write", "memory.save", "fetch"},
-		agents: []string{"main", "other"}, location: time.UTC,
+		busy: map[event.ID]bool{}, agents: []string{"main", "other"}, location: time.UTC,
 	}
 	f.grants = approval.New(st.DB(), f.events, approval.WithNow(f.clock.Now))
 	svc, err := New(Deps{
@@ -147,8 +145,7 @@ func newFixture(t *testing.T) *fixture {
 			}
 			return false
 		},
-		KnownTools: func(string) []string { return f.tools },
-		Events:     f.events, Now: f.clock.Now, Location: f.location,
+		Events: f.events, Now: f.clock.Now, Location: f.location,
 		After: func(time.Duration) <-chan time.Time { return nil },
 	})
 	if err != nil {
@@ -212,5 +209,3 @@ func mustContain(t *testing.T, err error, want string) {
 		t.Fatalf("error %q does not contain %q", err, want)
 	}
 }
-
-func ptr[T any](v T) *T { return &v }

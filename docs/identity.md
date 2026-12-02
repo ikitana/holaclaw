@@ -358,9 +358,9 @@ What was already running stops when it is disabled:
 Enabling brings none of it back: clients reconnect, and whatever was dropped
 has to be sent again.
 
-Enabling applies the missed-run policy to its tasks before it reads as enabled,
-as a restart does for the daemon's downtime: `skip` forgets what came due
-meanwhile, `run_once` runs one.
+Enabling forgets what came due for its tasks meanwhile before it reads as
+enabled, as a restart does for the daemon's downtime
+([tasks.md](tasks.md#6-status-and-lifecycle)).
 
 Only an owner or admin disables, and the owner is never disabled. A pending
 user identity isn't disabled: it is deleted, or unbound, which deletes it.
