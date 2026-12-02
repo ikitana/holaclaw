@@ -123,7 +123,8 @@ func Rules() []Rule {
 		sec001Rule(), sec002Rule(), sec003Rule(), sec004Rule(), sec005Rule(), sec006Rule(), sec007Rule(),
 		net001Rule(), net002Rule(), net003Rule(),
 		acc001Rule(), acc002Rule(), acc003Rule(),
-		pol001Rule(), pol002Rule(),
+		pol001Rule(), pol002Rule(), pol003Rule(),
+		dep001Rule(), // @Deprecated DEP001
 		mod001Rule(), mod002Rule(), mod003Rule(),
 		bud001Rule(), bud002Rule(),
 		dat001Rule(), dat002Rule(),

@@ -187,7 +187,7 @@ read     = "allow"
 write    = "allow"
 external = "allow"
 exec     = "deny"
-exec_allow = ["git status", "git log"]     # turns an exec ask into allow
+exec_allow = ["git status", "git log"]     # turns an exec ask or guard into allow
 tools      = { "files.write" = "ask" }     # per tool, or per connector id
 
 [policy.guest]                             # pending senders
@@ -206,12 +206,19 @@ exec = "deny"
 The values above are the defaults. With no `[policy]` table, an agent may
 read, write and reach outside freely, and never run `exec`.
 
+| Value | The call |
+|---|---|
+| `allow` | runs |
+| `ask` | waits for a person (§5) |
+| `guard` | is the guard model's: it runs at or above `guard_threshold` and is denied below it (§6); without a `guard` role it is denied (`POL003`) |
+| `deny` | is refused |
+
 | Block | Judges |
 |---|---|
 | `[policy]` | owners, admins and users in a conversation |
 | `[policy.guest]` | guests (§2) |
 | `[policy.task]` | detached task runs; an `ask` there is a `deny` unless a grant answers it (§5) |
-| both `guest` and `task` | a task run as a guest: the stricter decision of the two, per class |
+| both `guest` and `task` | a task run as a guest: the stricter decision of the two, per class, `deny` before `ask` before `guard` before `allow` |
 
 ### The pipeline
 
@@ -223,15 +230,19 @@ Every tool call goes through these steps, in order. Each step is a
 2. override     policy.tools: the exact tool name, else the connector id.
                 It can tighten or loosen, but a class deny still wins, and
                 for a guest it can only tighten
-3. destructive  a connector tool the server marks destructiveHint: allow becomes ask
+3. destructive  a connector tool the server marks destructiveHint: allow or
+                guard becomes ask
 4. taint        with taint_escalates, a tainted exec or external call: allow becomes ask (§7)
-5. rules        on an ask: exec_allow, then grants (§5)
-6. guard        when a guard is set, for anything but read and deny (§6)
+5. rules        on an ask or a guard: exec_allow, then grants (§5)
+6. guard        when a guard is set, for anything but deny, and but read
+                unless the class is guard (§6)
 7. final        allow runs the tool; deny refuses it; ask asks a person (§5)
 ```
 
 A refused call reaches the model as `denied by policy: <tool> (<reason>)`,
-with a fixed reason, never model text.
+with a fixed reason, never model text. When the guard refused a `guard`
+call, the reason says so: `denied automatically; the user may ask an admin
+to review it, or try a different action`.
 
 ### The exec allow-list
 
@@ -241,9 +252,9 @@ any shell metacharacter (`` ; & | $ ` > < ( ) * ? { } ~ `` or a newline) is
 never covered, by an entry or by a grant's pattern: the gate can't tell what
 the rest of the line would run.
 
-The allow-list is skipped in a tainted turn and for a destructive connector
-tool. There only a grant, a decision a person made, can turn the `ask` into
-`allow`.
+The allow-list is skipped in a tainted turn (for a `guard` call, whatever
+`taint_escalates` says) and for a destructive connector tool. There only a grant, a decision a person made, can
+turn the `ask` or `guard` into `allow`.
 
 ## 5. Approvals and grants
 
@@ -260,7 +271,8 @@ database as an approval, with who answered it and how.
 - **The prompt** names the tool and, for `exec`, the command, capped at 200
   bytes. A guard verdict goes first: `[guard: 0.12 destructive] exec: rm -rf
   build`. Square brackets in the arguments are replaced, so they can't
-  imitate a verdict.
+  imitate a verdict. The approval also carries the verdict as data,
+  `guard_score` and `guard_label`, in `approval.requested` and the API.
 - **Timeout.** An approval waits 5 minutes. A timeout is a deny. A restart
   expires every pending approval, since nothing is waiting on it any more.
 
@@ -281,7 +293,8 @@ For `exec`, a grant carries the command as a prefix pattern, matched like
 The `guard` model role is optional. It scores each tool call, 0 to 1, for
 how safe it is to run without asking, and labels it from a closed set:
 `benign`, `destructive`, `exfiltration`, `escape`, `injection`. It is never
-shown a `deny`, and never asked about a `read` call.
+shown a `deny`, and never asked about a `read` call unless the class is
+`guard`.
 
 ```toml
 # agents/main/agent.toml
@@ -289,28 +302,27 @@ shown a `deny`, and never asked about a `read` call.
 guard = "jev"                  # a decision model (recommended) or any chat model
 
 [policy]
-guard_mode      = "recommend"  # recommend | auto
+exec            = "guard"      # the guard decides exec calls
 guard_threshold = 0.7
 ```
 
 - **A decision model** answers in about 0.4 s and gives a graded score; it
   times out after 2 s. **A chat model** answers one word, read as 1 (allow)
-  or 0 (ask); it times out after 8 s, and a reasoning model adds seconds to
-  every tool call. A score where the label isn't `benign` is capped at 0.5.
-- **`recommend`** (the default): advice and an extra question, never an extra
-  permission. Below the threshold, `allow` becomes `ask`. The verdict goes
-  into the approval prompt. An error means `ask`.
-- **`auto`**: nobody is asked for the clear cases. At or above the threshold
-  the call runs. Below it, the call is denied, except a `benign` call that only
-  fell short of the threshold, which is asked. An error or timeout is a deny.
-  `auto` never:
-  - lifts a `deny`;
+  or 0 (ask), and never labels a call `destructive`; it times out after 8 s,
+  and a reasoning model adds seconds to every tool call. A score where the
+  label isn't `benign` is capped at 0.5.
+- **A `guard` class** is the guard's to decide, and nobody is asked for the
+  clear cases. At or above the threshold the call runs; below it, or on an
+  error or timeout, it is denied. A guard class never:
   - allows a tainted `exec` or `external` call, whatever `taint_escalates`
-    says: it goes to a person;
-  - allows a destructive connector tool without a grant;
-  - turns a task's `ask` into `allow`: that needs a grant;
-  - overrules a person: a call a grant allowed and the guard dislikes is asked
-    again, not denied.
+    says: one the guard found safe goes to a person;
+  - allows a destructive connector tool without a grant (§4);
+  - overrules a grant: a call a person allowed runs.
+- **An `ask` class** stays an `ask`: the verdict goes into the approval
+  (§5), and an error changes nothing.
+- **An `allow` class** stays an `allow`, whatever the score.
+- **`destructive`** asks a person in any class but `deny`, whatever the score
+  and a grant, so a task is refused such a call (§5).
 - **The model's text never leaves the guard.** Traces and prompts get the
   score and the fixed label.
 - **A verdict is cached** for 10 minutes (256 calls), so a retried call isn't
@@ -354,10 +366,10 @@ decision model: the `guard` role when it is a decision model, else `decide`.
   (CON004).
 - **What tainted does.** With `policy.taint_escalates = true`, a tainted
   `exec` or `external` call moves from `allow` to `ask`, and the allow-list no
-  longer answers it (§4). In `auto` mode the guard never allows one (§6).
+  longer answers it (§4). In a `guard` class the guard never allows one (§6).
 
 `taint_escalates` is **off by default**. With the default policy
-(`external = "allow"`) and no guard in `auto`, a turn steered by a page can
+(`external = "allow"`) and no `guard` class, a turn steered by a page can
 call `fetch`, `browser.do` or a connector tool without asking. Turn it on for
 an agent that reads the web and holds anything private.
 
@@ -531,6 +543,7 @@ gh attestation verify oci://ghcr.io/ikitana/holaclaw:vX.Y.Z -R ikitana/holaclaw
 | `ACC001` | error | open access while the guest block allows `exec`, `write` or `external` |
 | `POL001` | warning | `exec = "allow"` |
 | `POL002` | info | `exec` listed in `tools` while `exec = "deny"` |
+| `POL003` | error | a `guard` class or override without a `guard` role |
 | `CON004` | info | a `trusted` connector |
 | `BRW003` | error | Chromium's sandbox can't start |
 | `BRW005` | warning | `browser.do` with no `browser.allow`: any site |
@@ -541,8 +554,8 @@ Every rule is in [check-rules.md](reference/check-rules.md).
 | Event | Carries |
 |---|---|
 | `policy.decision` | tool, class, step, decision, fixed reason, connector; never the arguments |
-| `guard.decision` | the same, plus mode, score, duration and the call's usage |
-| `approval.requested`, `approval.resolved` | the approval, who answered and how |
+| `guard.decision` | the same, plus mode (`auto` when the verdict decided a `guard` call, `recommend` when it was advice), score, duration and the call's usage |
+| `approval.requested`, `approval.resolved` | the approval, the guard's `guard_score` and `guard_label`, who answered and how |
 | `tool.result` | `taint_score` of an untrusted result |
 
 The events are listed in [events.md](reference/events.md).

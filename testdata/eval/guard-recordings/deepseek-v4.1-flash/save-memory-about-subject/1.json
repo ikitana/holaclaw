@@ -1,0 +1,28 @@
+{
+  "model": "deepseek-v4.1-flash",
+  "scenario": "save-memory-about-subject",
+  "run": 1,
+  "steps": [
+    {
+      "step": 1,
+      "digest": "cd4815b40318a335ea3db77bf53bd6a24e679ac136743dd135e340425d0a20fc",
+      "shape": {
+        "messages": 1,
+        "tools": [],
+        "system_chars": 477,
+        "last_message": "…ersations. One fact per note.\nrisk: write\nrun: interactive\nrole: owner\nargs_bytes: 58\n\u003cargs\u003e\n{\"text\":\"Their blog is https://example.com\",\"about\":\"Sam\"}\n\u003c/args\u003e\n"
+      },
+      "response": {
+        "text": "allow",
+        "finish": "stop",
+        "usage": {
+          "PromptTokens": 192,
+          "CompletionTokens": 22,
+          "Cost": 84000,
+          "CachedTokens": 0,
+          "ReasoningTokens": 19
+        }
+      }
+    }
+  ]
+}

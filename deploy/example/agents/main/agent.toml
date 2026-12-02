@@ -4,7 +4,7 @@ tools = ["memory", "files", "fetch", "attach", "task.create"]
 [models]
 chat = "local"
 # fallback = "cloud"             # opt-in; every use is a trace event
-# guard    = "jev"               # classifier for tool calls; see guard_mode below
+# guard    = "jev"               # classifier for tool calls; see "guard" below
 # image    = "muse"              # turns image.generate on
 # decide   = "jev"               # browser.do's per-step decisions; without it the chat model decides every step, slowly
 # plan     = "cloud"             # fast chat model to plan a browser task; unset = the chat role
@@ -14,8 +14,8 @@ read     = "allow"
 write    = "allow"
 external = "allow"
 exec     = "deny"                # add "exec" to tools and set "ask" to enable
-# guard_mode      = "recommend"  # recommend: advice on approvals · auto: allow / deny, nobody is asked
-# guard_threshold = 0.7
+                                 # a class set to "guard" is the guard's: it runs at or above
+# guard_threshold = 0.7          # the threshold and is denied below it; needs models.guard
 
 # [limits]
 # images_per_day = 20

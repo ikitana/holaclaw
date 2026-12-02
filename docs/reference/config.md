@@ -101,27 +101,27 @@ validates against, so this table can never disagree with `holaclaw check`.
 | `models.transcribe` | string |  |  |  | audio to text |
 | `models.vision` | string |  |  |  | describes images for a blind chat model |
 | `policy` | table |  |  |  | tool policy per risk class (docs/security.md) |
-| `policy.exec` | string | allow, ask, deny | deny |  | exec-class tools |
+| `policy.exec` | string | allow, ask, deny, guard | deny |  | exec-class tools |
 | `policy.exec_allow` | list<string> |  |  |  | exec command allow-list, e.g. "git status" |
-| `policy.external` | string | allow, ask, deny | allow |  | external-class tools |
-| `policy.guard_mode` | string | recommend, auto | recommend |  | how a guard verdict is used; "auto" needs a guard role |
+| `policy.external` | string | allow, ask, deny, guard | allow |  | external-class tools |
+| `policy.guard_mode` | string | recommend, auto | recommend |  | deprecated (check DEP001): set "guard" on the classes instead; "auto" judges ask classes as guard and needs a guard role |
 | `policy.guard_threshold` | number |  | 0.7 |  | score at or above which the guard calls a tool call safe |
 | `policy.guest` | table |  |  |  | policy for guests |
-| `policy.guest.exec` | string | allow, ask, deny | deny |  | exec-class tools |
-| `policy.guest.external` | string | allow, ask, deny | deny |  | external-class tools |
-| `policy.guest.read` | string | allow, ask, deny | allow |  | read-class tools |
-| `policy.guest.write` | string | allow, ask, deny | deny |  | write-class tools |
-| `policy.read` | string | allow, ask, deny | allow |  | read-class tools |
+| `policy.guest.exec` | string | allow, ask, deny, guard | deny |  | exec-class tools |
+| `policy.guest.external` | string | allow, ask, deny, guard | deny |  | external-class tools |
+| `policy.guest.read` | string | allow, ask, deny, guard | allow |  | read-class tools |
+| `policy.guest.write` | string | allow, ask, deny, guard | deny |  | write-class tools |
+| `policy.read` | string | allow, ask, deny, guard | allow |  | read-class tools |
 | `policy.taint_decay_calls` | integer |  | 3 |  | tool calls after untrusted content enters the turn that still count as tainted |
 | `policy.taint_escalates` | boolean |  |  |  | untrusted content moves exec/external from allow to ask |
 | `policy.taint_threshold` | number |  | 0.5 |  | taint score at or above which untrusted content escalates policy |
 | `policy.task` | table |  |  |  | policy for detached task runs |
-| `policy.task.exec` | string | allow, ask, deny | deny |  | exec-class tools |
-| `policy.task.external` | string | allow, ask, deny | allow |  | external-class tools |
-| `policy.task.read` | string | allow, ask, deny | allow |  | read-class tools |
-| `policy.task.write` | string | allow, ask, deny | allow |  | write-class tools |
-| `policy.tools` | map<string,enum> | allow, ask, deny |  |  | per-tool overrides; quote dotted names |
-| `policy.write` | string | allow, ask, deny | allow |  | write-class tools |
+| `policy.task.exec` | string | allow, ask, deny, guard | deny |  | exec-class tools |
+| `policy.task.external` | string | allow, ask, deny, guard | allow |  | external-class tools |
+| `policy.task.read` | string | allow, ask, deny, guard | allow |  | read-class tools |
+| `policy.task.write` | string | allow, ask, deny, guard | allow |  | write-class tools |
+| `policy.tools` | map<string,enum> | allow, ask, deny, guard |  |  | per-tool overrides; quote dotted names |
+| `policy.write` | string | allow, ask, deny, guard | allow |  | write-class tools |
 | `skills` | table |  |  |  | skills (docs/skills.md) |
 | `skills.disabled` | list<string> |  |  |  | skill names kept out of this agent's index at every level |
 | `tools` | list<string> |  |  |  | tool names or groups this agent may use |

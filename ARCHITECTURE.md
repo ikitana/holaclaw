@@ -200,6 +200,14 @@ Nothing extends HolaClaw in-process. Each boundary is a protocol:
 | Go interfaces | internal: channels, providers and tools may change between releases |
 | Reference docs | generated from the schema and the code (`just docs`) |
 
+### 7.1 Deprecations
+
+A config key is retired in steps. While deprecated it keeps
+working, a `DEPxxx` check rule says what replaces it, and the daemon logs it
+once at start. It is removed only by a migration step in a later config
+version, so `holaclaw config migrate` rewrites it; until then it is never an
+error.
+
 ## 8. Code map
 
 | Path | |

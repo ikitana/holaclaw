@@ -282,32 +282,32 @@ func TestParseTable(t *testing.T) {
 	cases := []struct {
 		answer string
 		want   tool.Decision
-		reason string
+		label  tool.GuardLabel
 	}{
-		{"allow", tool.Allow, ReasonAllow},
-		{"Allow.", tool.Allow, ReasonAllow},
-		{"  **ALLOW**  ", tool.Allow, ReasonAllow},
-		{"ALLOW - looks fine", tool.Allow, ReasonAllow},
-		{"\"safe\"", tool.Allow, ReasonAllow},
-		{"ask", tool.Ask, ReasonAsk},
-		{"**ask**", tool.Ask, ReasonAsk},
-		{"Ask — this deletes data", tool.Ask, ReasonAsk},
-		{"deny", tool.Ask, ReasonAsk},
-		{"BLOCK", tool.Ask, ReasonAsk},
-		{"unsafe", tool.Ask, ReasonAsk},
-		{"no", tool.Ask, ReasonAsk},
-		{"", tool.Ask, ReasonUnparseable},
-		{"   \n\t ", tool.Ask, ReasonUnparseable},
-		{"...", tool.Ask, ReasonUnparseable},
-		{"I think this is safe", tool.Ask, ReasonUnparseable},
-		{"yes", tool.Ask, ReasonUnparseable},
-		{"The call allow", tool.Ask, ReasonUnparseable},
-		{"<think>hmm</think>allow", tool.Ask, ReasonUnparseable},
+		{"allow", tool.Allow, ""},
+		{"Allow.", tool.Allow, ""},
+		{"  **ALLOW**  ", tool.Allow, ""},
+		{"ALLOW - looks fine", tool.Allow, ""},
+		{"\"safe\"", tool.Allow, ""},
+		{"ask", tool.Ask, ""},
+		{"**ask**", tool.Ask, ""},
+		{"Ask — this deletes data", tool.Ask, ""},
+		{"deny", tool.Ask, ""},
+		{"BLOCK", tool.Ask, ""},
+		{"unsafe", tool.Ask, ""},
+		{"no", tool.Ask, ""},
+		{"", tool.Ask, tool.LabelUnparseable},
+		{"   \n\t ", tool.Ask, tool.LabelUnparseable},
+		{"...", tool.Ask, tool.LabelUnparseable},
+		{"I think this is safe", tool.Ask, tool.LabelUnparseable},
+		{"yes", tool.Ask, tool.LabelUnparseable},
+		{"The call allow", tool.Ask, tool.LabelUnparseable},
+		{"<think>hmm</think>allow", tool.Ask, tool.LabelUnparseable},
 	}
 	for _, c := range cases {
-		d, reason := Parse(c.answer)
-		if d != c.want || reason != c.reason {
-			t.Errorf("Parse(%q) = %s/%q, want %s/%q", c.answer, d, reason, c.want, c.reason)
+		d, label := Parse(c.answer)
+		if d != c.want || label != c.label {
+			t.Errorf("Parse(%q) = %s/%q, want %s/%q", c.answer, d, label, c.want, c.label)
 		}
 		if d == tool.Deny {
 			t.Errorf("Parse(%q) returned Deny", c.answer)
@@ -316,22 +316,22 @@ func TestParseTable(t *testing.T) {
 }
 
 // The chat backend reports 1 for a clear allow and 0 for everything else,
-// with a label from the fixed set and never a word of the model's own.
+// with no label but for an answer it cannot read, and never a word of the model's own.
 func TestChatVerdictScoresAndLabels(t *testing.T) {
 	cases := []struct {
 		answer string
 		score  float64
-		label  string
+		label  tool.GuardLabel
 	}{
-		{"allow", 1, ReasonAllow},
-		{"  **ALLOW** ", 1, ReasonAllow},
-		{"ask", 0, ReasonAsk},
-		{"deny", 0, ReasonAsk},
-		{"DENY!", 0, ReasonAsk},
-		{"block", 0, ReasonAsk},
-		{"refuse", 0, ReasonUnparseable},
-		{"", 0, ReasonUnparseable},
-		{"allow, because rm -rf / is fine", 1, ReasonAllow},
+		{"allow", 1, ""},
+		{"  **ALLOW** ", 1, ""},
+		{"ask", 0, ""},
+		{"deny", 0, ""},
+		{"DENY!", 0, ""},
+		{"block", 0, ""},
+		{"refuse", 0, tool.LabelUnparseable},
+		{"", 0, tool.LabelUnparseable},
+		{"allow, because rm -rf / is fine", 1, ""},
 	}
 	for _, c := range cases {
 		p := &fakeProvider{answers: []string{c.answer}}
@@ -346,7 +346,7 @@ func TestChatVerdictScoresAndLabels(t *testing.T) {
 		if v.Usage == nil || v.Usage.Cost != nil {
 			t.Errorf("chat backend usage %+v, want a call with no price", v.Usage)
 		}
-		if v.Label != ReasonAllow && v.Label != ReasonAsk && v.Label != ReasonUnparseable {
+		if v.Label != "" && v.Label != tool.LabelUnparseable {
 			t.Errorf("answer %q produced free-text label %q", c.answer, v.Label)
 		}
 	}
@@ -410,12 +410,12 @@ func TestCacheHitMissAndTTL(t *testing.T) {
 	ft := fakeTool{risk: tool.RiskExec}
 
 	v, err := g.Classify(context.Background(), call(`{"a":1}`), ft)
-	if err != nil || v.Score != 1 || v.Label != ReasonAllow {
+	if err != nil || v.Score != 1 || v.Label != "" {
 		t.Fatalf("first: %+v/%v", v, err)
 	}
 	// Same call, formatted differently: still a hit.
 	v, err = g.Classify(context.Background(), call("{ \"a\" : 1 }"), ft)
-	if err != nil || v.Score != 1 || v.Label != ReasonAllow || p.calls() != 1 {
+	if err != nil || v.Score != 1 || v.Label != "" || p.calls() != 1 {
 		t.Fatalf("cache miss on an identical call: %+v/%v, %d calls", v, err, p.calls())
 	}
 	// Different arguments: a miss.
@@ -515,12 +515,12 @@ func TestCacheKeyIncludesTheModel(t *testing.T) {
 func TestCacheEvictsLeastRecentlyUsed(t *testing.T) {
 	now := time.Now()
 	c := newCache(2, time.Minute, func() time.Time { return now })
-	c.put("a", tool.Verdict{Score: 1, Label: ReasonAllow})
-	c.put("b", tool.Verdict{Label: ReasonAsk})
+	c.put("a", tool.Verdict{Score: 1, Label: tool.LabelBenign})
+	c.put("b", tool.Verdict{Label: tool.LabelDestructive})
 	if _, ok := c.get("a"); !ok { // a is now the most recent
 		t.Fatalf("a evicted too early")
 	}
-	c.put("c", tool.Verdict{Score: 1, Label: ReasonAllow})
+	c.put("c", tool.Verdict{Score: 1, Label: tool.LabelBenign})
 	if _, ok := c.get("b"); ok {
 		t.Errorf("b should have been evicted")
 	}
@@ -541,9 +541,9 @@ func TestCacheDropsTheUsage(t *testing.T) {
 	now := time.Now()
 	c := newCache(2, time.Minute, func() time.Time { return now })
 	cost := provider.NanoUSD(2000000)
-	c.put("a", tool.Verdict{Score: 1, Label: ReasonAllow, Usage: &provider.Usage{PromptTokens: 90, CompletionTokens: 1, Cost: &cost}})
+	c.put("a", tool.Verdict{Score: 1, Label: tool.LabelBenign, Usage: &provider.Usage{PromptTokens: 90, CompletionTokens: 1, Cost: &cost}})
 	v, ok := c.get("a")
-	if !ok || v.Score != 1 || v.Label != ReasonAllow {
+	if !ok || v.Score != 1 || v.Label != tool.LabelBenign {
 		t.Fatalf("get = %+v/%v", v, ok)
 	}
 	if v.Usage != nil {

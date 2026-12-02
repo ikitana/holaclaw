@@ -118,7 +118,7 @@ type decisionAttrs struct {
 // never counted as a call (event.UsageTypes).
 type guardAttrs struct {
 	decisionAttrs
-	Mode  GuardMode `json:"mode"`
+	Mode  GuardMode `json:"mode"` // @Deprecated DEP001: its own type once GuardMode goes
 	Score float64   `json:"score"`
 	*event.UsageAttrs
 }
@@ -193,42 +193,59 @@ func (g *gate) Execute(ctx context.Context, call Call) (Result, error) {
 		g.emit(ctx, event.PolicyDecision, c, risk, "override", d, reason)
 	}
 
+	// @Deprecated DEP001: remove this step with policy.guard_mode.
+	// (c1) guard_mode = "auto": an Ask is the guard's to decide.
+	// Not on a detached run, where only a person's grant answers an Ask
+	// (docs/tasks.md), and not without a guard, where it keeps asking.
+	if d == Ask && g.cfg.Policy.GuardMode == GuardAuto && c.RunKind != RunTask && g.cfg.Guard != nil {
+		d, reason = Guarded, "guard_mode"
+		g.emit(ctx, event.PolicyDecision, c, risk, "guard_mode", d, reason)
+	}
+
 	// (c2) destructiveHint: a person approves the call whatever the class and
 	// the override say. A Deny still wins.
 	always := alwaysAsks(t)
-	if always && d == Allow {
+	if always && (d == Allow || d == Guarded) {
 		d, reason = Ask, "destructive"
 		g.emit(ctx, event.PolicyDecision, c, risk, "destructive", d, reason)
 	}
 
 	// (d) taint escalation. Whether the turn is tainted does not depend on
 	// the decision so far: an Ask reached by policy must not be rescued by the
-	// static allow-list either.
-	tainted := g.cfg.Policy.TaintEscalates && c.Tainted && (risk == RiskExec || risk == RiskExternal)
+	// static allow-list either. untrusted is the same fact without
+	// taint_escalates: that key is about asking a person, and a Guarded call
+	// is one nobody would be asked about.
+	untrusted := c.Tainted && (risk == RiskExec || risk == RiskExternal)
+	tainted := g.cfg.Policy.TaintEscalates && untrusted
 	if tainted && d == Allow {
 		d, reason = Ask, "taint"
 		g.emit(ctx, event.PolicyDecision, c, risk, "taint", d, reason)
 	}
 
-	// (e) rules: allow-list and persisted grants may turn Ask into Allow.
-	// granted remembers that the Allow is a human decision, which the guard
-	// treats differently from an allow-list entry in auto mode.
-	granted := false
-	if d == Ask {
+	// (e) rules: allow-list and persisted grants may turn an Ask or a
+	// Guarded call into Allow.
+	if d == Ask || d == Guarded {
 		// Only a grant answers an always-ask call, as for a tainted one.
-		d, reason = g.rules(ctx, call, risk, tainted || always)
+		grantOnly := tainted || always || (d == Guarded && untrusted)
+		if rd, rr := g.rules(ctx, call, risk, grantOnly); rd == Allow {
+			d, reason = rd, rr
+		} else if d == Ask {
+			reason = rr
+		}
 		g.emit(ctx, event.PolicyDecision, c, risk, "rules", d, reason)
-		granted = d == Allow && reason == "grant"
 	}
 
-	// (f) guard: never sees a Deny and never lifts one. What its verdict may
-	// change is Policy.GuardMode (docs/security.md, "Guard modes"), never the guard itself.
+	// (f) guard: never sees a Deny and never lifts one, and is asked about a
+	// read call only when the policy hands it one.
 	var verdict *Verdict
-	if g.cfg.Guard != nil && d != Deny && risk != RiskRead {
-		// The auto-mode taint rule does not depend on taint_escalates: that key
-		// is about asking a human, and auto is the mode where nobody would be.
-		untrusted := c.Tainted && (risk == RiskExec || risk == RiskExternal)
-		d, reason, verdict = g.guard(ctx, c, t, risk, d, granted, untrusted)
+	byGuard := false
+	switch {
+	case d == Guarded && g.cfg.Guard == nil:
+		d, reason = Deny, "no guard"
+		g.emit(ctx, event.PolicyDecision, c, risk, "guard", d, reason)
+	case g.cfg.Guard != nil && d != Deny && (risk != RiskRead || d == Guarded):
+		byGuard = d == Guarded
+		d, reason, verdict = g.guard(ctx, c, t, risk, d, untrusted)
 		g.emit(ctx, event.PolicyDecision, c, risk, "guard", d, reason)
 	}
 
@@ -239,33 +256,30 @@ func (g *gate) Execute(ctx context.Context, call Call) (Result, error) {
 		return g.inner.Execute(ctx, call)
 	case Deny:
 		g.emit(ctx, event.PolicyDecision, c, risk, "final", Deny, reason)
+		if byGuard {
+			return denied(c.Name, GuardDeniedReason), nil
+		}
 		return denied(c.Name, reason), nil
 	}
 	return g.ask(ctx, c, risk, reason, verdict)
 }
 
-// guard runs the guard step and applies the mode. It returns the new
-// decision, a fixed reason, and the verdict when there is one (nil on a guard
-// failure) so an approval prompt can carry it.
+// GuardDeniedReason is what the model reads when the guard denied a Guarded
+// call: a fixed string, so it knows no person said no, and what is left.
+const GuardDeniedReason = "denied automatically; the user may ask an admin to review it, or try a different action"
+
+// guard runs the guard step on an Allow, an Ask or a Guarded call. It
+// returns the new decision, a fixed reason, and the verdict when there is one
+// (nil on a guard failure) so an approval prompt can carry it.
 //
-// The modes differ only in what an unsafe verdict may do. In recommend the
-// guard is advice and an extra question, never an extra permission: it can
-// push an Allow down to Ask and nothing else — in particular it can no longer
-// turn an Ask into an Allow, which is the one thing only a human may do. In
-// auto nobody is asked, so an unsafe verdict denies, with three exceptions
-// towards caution (a tainted exec / external call and an always-ask call
-// without a grant are never allowed by the guard, and a Deny never reached
-// here at all) and one towards the human: a
-// call allowed by a *grant* is downgraded to Ask rather than denied. A grant
-// is a decision a person made about this exact call; a classifier that
-// disagrees has found something worth a second look, not authority to
-// overrule the person. Allow-list and class allows carry no such decision and
-// are denied.
-func (g *gate) guard(ctx context.Context, c gateCall, t Tool, risk Risk, d Decision, granted, tainted bool) (Decision, string, *Verdict) {
-	mode := g.cfg.Policy.GuardMode
-	if mode == "" {
-		mode = GuardRecommend
-	}
+// The verdict decides only a Guarded call: at or above the threshold it
+// runs, below it, or on a guard error, it is denied, and an untrusted exec /
+// external call the guard found safe goes to a person instead, since
+// injected text could be steering the guard too. On an Ask the verdict is
+// advice the approval carries, and on an Allow it changes nothing. One label
+// overrides all of that: a destructive call is asked, whatever the class and
+// the score.
+func (g *gate) guard(ctx context.Context, c gateCall, t Tool, risk Risk, d Decision, untrusted bool) (Decision, string, *Verdict) {
 	thr := g.cfg.Policy.GuardThreshold
 	if thr <= 0 {
 		thr = DefaultGuardThreshold
@@ -286,54 +300,41 @@ func (g *gate) guard(ctx context.Context, c gateCall, t Tool, risk Risk, d Decis
 		}
 		v = Verdict{Usage: v.Usage} // a reply that failed was still paid for
 	} else {
-		verdict, safe, reason = &v, v.Score >= thr, v.Label
-		if reason == "" {
-			reason = "guard"
-		} else if !safe {
+		if !v.Label.Valid() {
+			// A guard that breaks the closed set is not read: its label
+			// could be model text, and its score cannot be trusted either.
+			v.Label, v.Score = LabelUnparseable, 0
+		}
+		verdict, safe, reason = &v, v.Score >= thr, "guard"
+		if v.Label != "" {
+			reason += ": " + string(v.Label)
+		}
+		if !safe {
 			// The label says what the call looks like, the threshold says
-			// whether that was enough: "guard: benign" alone on an Ask reads as
-			// a contradiction in the trace. Still a fixed string built from
-			// closed-set parts — no model text.
+			// whether that was enough: "guard: benign" alone on a deny reads
+			// as a contradiction in the trace.
 			reason += " below threshold"
 		}
 	}
 
 	nd := d
-	switch mode {
-	case GuardAuto:
-		switch {
-		case safe && tainted:
-			nd = Ask // docs/security.md: injected text could be steering the guard too.
-		case safe && !granted && alwaysAsks(t):
-			// destructiveHint: a person approves the call. A grant is that
-			// approval; a classifier's opinion is not.
-			nd = Ask
-		case safe && d == Ask && c.RunKind == RunTask:
-			// docs/tasks.md: a detached run turns ask into allow with a scoped grant set
-			// by a person, never with a classifier's opinion. Staying at Ask
-			// means deny for a task.
-			nd = Ask
-		case safe:
-			nd = Allow
-		case granted:
-			nd = Ask // a model does not overrule a human grant; it re-asks.
-		case v.Label == BenignLabel && c.RunKind != RunTask:
-			// The guard called it ordinary and only its confidence fell short
-			// of the threshold. A person's yes is exactly the confidence that
-			// is missing, so the call is asked rather than denied — auto mode
-			// keeps deciding the clear cases on its own, and the person is
-			// brought in on the one kind of call where saying no was never
-			// the guard's finding. Any other label, and an error, stay a
-			// deny: there the guard did find something. A detached run has
-			// nobody to ask (docs/tasks.md) and keeps the deny.
-			nd = Ask
-		default:
-			nd = Deny
-		}
-	default: // GuardRecommend
-		if !safe {
-			nd = Ask
-		}
+	switch {
+	case verdict != nil && v.Label == LabelDestructive:
+		nd = Ask // a person approves what cannot be undone.
+	case d != Guarded:
+	case safe && untrusted:
+		nd = Ask
+	case safe:
+		nd = Allow
+	default:
+		nd = Deny
+	}
+	// mode says what the verdict could do: decide a Guarded call, or advise.
+	// @Deprecated DEP001: when GuardMode goes, keep "auto" and "recommend" as
+	// the event's own values (event attrs are never removed).
+	mode := GuardRecommend
+	if d == Guarded {
+		mode = GuardAuto
 	}
 	g.emitGuard(ctx, c, risk, nd, reason, mode, v, dur)
 	return nd, reason, verdict
@@ -420,10 +421,15 @@ func (g *gate) ask(ctx context.Context, c gateCall, risk Risk, reason string, v 
 	}
 	g.emit(ctx, event.PolicyDecision, c, risk, "final", Ask, reason)
 
-	a, err := g.cfg.Approver.Request(ctx, Approval{
+	req := Approval{
 		TraceID: c.TraceID, SessionID: c.SessionID,
 		Agent: c.Agent, Tool: c.Name, Summary: verdictPrefix(v) + g.summary(c.Call, risk), Args: string(c.Args),
-	})
+	}
+	if v != nil {
+		score := v.Score
+		req.GuardScore, req.GuardLabel = &score, v.Label
+	}
+	a, err := g.cfg.Approver.Request(ctx, req)
 	if err != nil {
 		g.emit(ctx, event.PolicyDecision, c, risk, "approval", Deny, "approval failed")
 		return denied(c.Name, "approval failed"), nil
@@ -455,26 +461,17 @@ func (g *gate) summary(c Call, risk Risk) string {
 	return c.Name + " " + plainSummary(Cap(string(c.Args), maxSummaryArgs))
 }
 
-// BenignLabel is the verdict label of a call the guard found ordinary — the
-// guard package builds it as "guard: " + its benign kind, and a test there
-// holds the two together. The gate reads it for one decision only: in auto
-// mode, an ordinary call that merely fell short of the threshold is asked,
-// not denied.
-const BenignLabel = "guard: benign"
-
 // verdictPrefix is what the guard adds to that line: "[guard: 0.12
 // destructive] ". It comes first, so no argument can push it off a phone
-// screen, and the label is a fixed string from the guard's closed set — its
-// own "guard: " prefix is dropped rather than repeated.
+// screen.
 func verdictPrefix(v *Verdict) string {
 	if v == nil {
 		return ""
 	}
-	label := strings.TrimSpace(strings.TrimPrefix(v.Label, "guard: "))
-	if label == "" {
+	if v.Label == "" {
 		return fmt.Sprintf("[guard: %.2f] ", v.Score)
 	}
-	return fmt.Sprintf("[guard: %.2f %s] ", v.Score, label)
+	return fmt.Sprintf("[guard: %.2f %s] ", v.Score, v.Label)
 }
 
 // plainSummary keeps model-chosen text from imitating the verdict: only the
@@ -498,7 +495,8 @@ func Cap(s string, n int) string {
 	return s[:n] + "…"
 }
 
-// stricter returns the stronger of two decisions: Deny > Ask > Allow.
+// stricter returns the stronger of two decisions: Deny > Ask > Guarded >
+// Allow. An Ask is stricter than a Guarded call: it needs a person.
 func stricter(a, b Decision) Decision {
 	if rank(a) >= rank(b) {
 		return a
@@ -510,12 +508,14 @@ func rank(d Decision) int {
 	switch d {
 	case Allow:
 		return 0
-	case Ask:
+	case Guarded:
 		return 1
-	case Deny:
+	case Ask:
 		return 2
+	case Deny:
+		return 3
 	}
-	return 2 // unknown values are treated as Deny
+	return 3 // unknown values are treated as Deny
 }
 
 // execMeta are the shell metacharacters that make a command more than the

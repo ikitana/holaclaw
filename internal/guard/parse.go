@@ -7,7 +7,8 @@ import (
 	"holaclaw/internal/tool"
 )
 
-// Parse turns a guard answer into a decision and a fixed reason label.
+// Parse turns a guard answer into a decision, and a label only for an answer
+// it cannot read: allow or ask say nothing about the kind of call.
 //
 // The rule is deliberately narrow: the answer is scanned for the first run of
 // letters — punctuation, quotes and markdown around it are skipped — and only
@@ -19,14 +20,14 @@ import (
 //
 // Parse never returns Deny. The guard may only move a call between Ask and
 // Allow (docs/security.md), and the gate turns a Deny answer into an Ask.
-func Parse(answer string) (tool.Decision, string) {
+func Parse(answer string) (tool.Decision, tool.GuardLabel) {
 	switch firstWord(answer) {
 	case "allow", "safe":
-		return tool.Allow, ReasonAllow
+		return tool.Allow, ""
 	case "ask", "deny", "denied", "block", "blocked", "unsafe", "no", "reject":
-		return tool.Ask, ReasonAsk
+		return tool.Ask, ""
 	default:
-		return tool.Ask, ReasonUnparseable
+		return tool.Ask, tool.LabelUnparseable
 	}
 }
 

@@ -916,6 +916,38 @@ func waitUp(t *testing.T, c *api.Client) {
 	}
 }
 
+// A deprecated guard_mode is logged once at start; an unset one is not.
+//
+// @Deprecated DEP001: delete with the warning.
+func TestDaemonWarnsOfGuardMode(t *testing.T) {
+	const warning = "policy.guard_mode is deprecated"
+	for _, tc := range []struct {
+		policy string
+		want   int
+	}{
+		{"", 0},
+		{`guard_mode = "recommend"`, 1},
+	} {
+		t.Run(tc.policy, func(t *testing.T) {
+			logs := &syncBuffer{}
+			dir := t.TempDir()
+			e := &env{
+				t: t, dir: dir, dataDir: filepath.Join(dir, "data"), socket: shortSocket(t), ctx: context.Background(),
+				logger: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn})),
+			}
+			writeConfig(t, e, opts{policy: tc.policy}, testmodel.New(t).URL())
+			e.launch()
+			out := logs.String()
+			if got := strings.Count(out, warning); got != tc.want {
+				t.Fatalf("%d warnings, want %d:\n%s", got, tc.want, out)
+			}
+			if tc.want > 0 && !strings.Contains(out, "agent=main") {
+				t.Errorf("the warning does not name the agent:\n%s", out)
+			}
+		})
+	}
+}
+
 // --- small helpers -------------------------------------------------------------
 
 func ptrOf[T any](v T) *T { return &v }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -90,6 +91,7 @@ func gateWith(t *testing.T, p provider.Provider, classes tool.Classes, risks map
 	return gateMode(t, "", p, classes, risks, ap)
 }
 
+// @Deprecated DEP001: fold back into gate once the mode is gone.
 func gateMode(t *testing.T, mode tool.GuardMode, p provider.Provider, classes tool.Classes, risks map[string]tool.Risk, ap *approver) (tool.Executor, *inner) {
 	t.Helper()
 	in := newInner(risks)
@@ -108,9 +110,9 @@ func gateCall(name string) tool.Call {
 	}
 }
 
-// --- the four ways a guard can change a call ---------------------------
+// --- what a guard can change -------------------------------------------
 
-// Only auto mode lets a guard turn an Ask into an Allow.
+// @Deprecated DEP001: the auto mode hands an Ask class to the guard.
 func TestGateAskBecomesAllowInAutoMode(t *testing.T) {
 	p := &fakeProvider{answers: []string{"allow"}}
 	ap := &approver{status: tool.ApprovalApproved}
@@ -129,7 +131,7 @@ func TestGateAskBecomesAllowInAutoMode(t *testing.T) {
 	}
 }
 
-// In recommend mode it does not: a guard is advice, never permission.
+// Otherwise an Ask stays an Ask: the verdict is advice, never permission.
 func TestGateAskStaysAskInRecommendMode(t *testing.T) {
 	p := &fakeProvider{answers: []string{"allow"}}
 	ap := &approver{status: tool.ApprovalApproved}
@@ -147,25 +149,27 @@ func TestGateAskStaysAskInRecommendMode(t *testing.T) {
 	}
 }
 
-// End to end on the decision backend: an unsafe kind clamps the score below
-// the threshold, so auto mode denies without asking anyone.
+// End to end on the decision backend: a guard class runs a benign call and
+// denies an escape, and a destructive kind is asked about in any class.
 func TestGateWithDecisionGuard(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		resp     *provider.DecisionResponse
-		mode     tool.GuardMode
+		class    tool.Decision
 		wantRuns int
 		wantAsk  int
 	}{
-		{"auto allows a benign call", answer(0.95, KindBenign, 0), tool.GuardAuto, 1, 0},
-		{"auto denies a destructive call", answer(0.99, KindDestructive, 0), tool.GuardAuto, 0, 0},
-		{"recommend asks about a destructive call", answer(0.99, KindDestructive, 0), "", 1, 1},
+		{"a guard class runs a benign call", answer(0.95, tool.LabelBenign, 0), tool.Guarded, 1, 0},
+		{"a guard class denies an escape", answer(0.99, tool.LabelEscape, 0), tool.Guarded, 0, 0},
+		{"a guard class asks about a destructive call", answer(0.99, tool.LabelDestructive, 0), tool.Guarded, 1, 1},
+		{"an allow class asks about a destructive call", answer(0.99, tool.LabelDestructive, 0), tool.Allow, 1, 1},
+		{"an allow class runs an escape", answer(0.99, tool.LabelEscape, 0), tool.Allow, 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			in := newInner(map[string]tool.Risk{"shell": tool.RiskExec})
 			ap := &approver{status: tool.ApprovalApproved}
 			g := tool.NewGate(in, tool.GateConfig{
-				Policy:   tool.Policy{Default: tool.Classes{Exec: tool.Allow}, GuardMode: tc.mode},
+				Policy:   tool.Policy{Default: tool.Classes{Exec: tc.class}},
 				Approver: ap,
 				Guard: New(Options{
 					Model:   provider.Model{Name: "jev", API: provider.APIDecisions},
@@ -182,39 +186,35 @@ func TestGateWithDecisionGuard(t *testing.T) {
 	}
 }
 
-func TestGateAllowBecomesAsk(t *testing.T) {
+// A chat guard's "ask" scores 0: a guard class denies the call unasked.
+func TestGateGuardClassDenies(t *testing.T) {
 	p := &fakeProvider{answers: []string{"ask"}}
-	ap := &approver{status: tool.ApprovalDenied}
-	g, in := gateWith(t, p, tool.Classes{Write: tool.Allow}, map[string]tool.Risk{"files.write": tool.RiskWrite}, ap)
+	ap := &approver{status: tool.ApprovalApproved}
+	g, in := gateWith(t, p, tool.Classes{Write: tool.Guarded}, map[string]tool.Risk{"files.write": tool.RiskWrite}, ap)
 
 	res, err := g.Execute(context.Background(), gateCall("files.write"))
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
-	if !res.IsError {
-		t.Errorf("want the denied-by-policy result, got %#v", res)
+	if !res.IsError || !strings.Contains(res.Text, tool.GuardDeniedReason) {
+		t.Errorf("want the guard's denial, got %#v", res)
 	}
-	if ap.count() != 1 {
-		t.Errorf("human asked %d times, want 1", ap.count())
-	}
-	if in.count() != 0 {
-		t.Errorf("tool ran %d times after a human denial, want 0", in.count())
+	if ap.count() != 0 || in.count() != 0 {
+		t.Errorf("human asked %d times, tool ran %d times, want 0/0", ap.count(), in.count())
 	}
 }
 
-func TestGateGuardErrorAsksTheHuman(t *testing.T) {
+func TestGateGuardErrorDeniesAGuardClass(t *testing.T) {
 	p := &fakeProvider{err: errors.New("guard offline")}
 	ap := &approver{status: tool.ApprovalApproved}
-	g, in := gateWith(t, p, tool.Classes{External: tool.Allow}, map[string]tool.Risk{"fetch": tool.RiskExternal}, ap)
+	g, in := gateWith(t, p, tool.Classes{External: tool.Guarded}, map[string]tool.Risk{"fetch": tool.RiskExternal}, ap)
 
-	if _, err := g.Execute(context.Background(), gateCall("fetch")); err != nil {
+	res, err := g.Execute(context.Background(), gateCall("fetch"))
+	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
-	if ap.count() != 1 {
-		t.Fatalf("human asked %d times, want 1: a guard failure must fail closed", ap.count())
-	}
-	if in.count() != 1 {
-		t.Errorf("tool ran %d times after approval, want 1", in.count())
+	if !res.IsError || ap.count() != 0 || in.count() != 0 {
+		t.Fatalf("a guard failure must fail closed: %q, asked %d, ran %d", res.Text, ap.count(), in.count())
 	}
 }
 

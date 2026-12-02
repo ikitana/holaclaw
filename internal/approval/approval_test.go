@@ -468,6 +468,50 @@ func TestInsertPendsAToolCall(t *testing.T) {
 	}
 }
 
+// The guard's verdict is data in the row and the event; without one both
+// leave it out, and a zero score is a score.
+func TestGuardVerdictIsStored(t *testing.T) {
+	zero, low := 0.0, 0.12
+	for _, tc := range []struct {
+		name  string
+		score *float64
+		label tool.GuardLabel
+		want  []string
+		not   []string
+	}{
+		{"verdict", &low, "destructive", []string{`"guard_score":0.12`, `"guard_label":"destructive"`}, nil},
+		{"zero score", &zero, "benign", []string{`"guard_score":0`, `"guard_label":"benign"`}, nil},
+		{"no verdict", nil, "", nil, []string{"guard_score", "guard_label"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, rec := newService(t)
+			ctx := context.Background()
+			a, err := s.insert(ctx, tool.Approval{Agent: "a", Tool: "sh", GuardScore: tc.score, GuardLabel: tc.label})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Get(ctx, a.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (got.GuardScore == nil) != (tc.score == nil) || (got.GuardScore != nil && *got.GuardScore != *tc.score) || got.GuardLabel != tc.label {
+				t.Fatalf("stored verdict = %v / %q", got.GuardScore, got.GuardLabel)
+			}
+			attrs := string(rec.all()[0].Attrs)
+			for _, w := range tc.want {
+				if !strings.Contains(attrs, w) {
+					t.Errorf("approval.requested = %s, want %s", attrs, w)
+				}
+			}
+			for _, n := range tc.not {
+				if strings.Contains(attrs, n) {
+					t.Errorf("approval.requested = %s, want no %s", attrs, n)
+				}
+			}
+		})
+	}
+}
+
 func TestRequestEventCapsArgs(t *testing.T) {
 	s, rec := newService(t)
 	long := strings.Repeat("x", 2000)

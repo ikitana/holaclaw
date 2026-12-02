@@ -24,6 +24,8 @@ warning for a skill folder that does not parse.
 | ACC003 | warning | A `googlechat` channel has `reply = "always"`: Chat only delivers @-mentions in spaces, so it can never fire in a room | set `reply = "mention"` |
 | POL001 | warning | Agent policy has `exec = "allow"` | use `"ask"` plus `policy.exec_allow` |
 | POL002 | info | Agent lists the `exec` tool while `policy.exec = "deny"` | remove `"exec"` from `tools` |
+| POL003 | error | A class (`[policy]`, `[policy.guest]`, `[policy.task]`) or a `policy.tools` override is `"guard"` and the agent has no `models.guard`: every such call is denied. A task class that holds the agent's value is reported once, as the agent's | set `models.guard`, or another value |
+| DEP001 | warning | `policy.guard_mode` is set; it is deprecated (ARCHITECTURE.md §7.1). The daemon also logs it once at start | `"recommend"`: remove it. `"auto"`: set `"guard"` on the `ask` classes and overrides it covers (the finding names them), keep `[policy.task]` at `"ask"`, and remove it |
 | MOD001 | warning | `model.context` is under 4096 | raise it, or use a bigger model |
 | MOD002 | error/info | Configured `context` exceeds what the runtime (Ollama/llama.cpp) actually allocated; needs `Input.Probe` | raise `num_ctx`/`n_ctx`, or lower `models.<name>.context` |
 | MOD003 | error/info | The provider does not serve `models.<name>.id`: it is not in the list the provider answers (`provider.ModelLister`). A provider that cannot list its models and a model with its own `url` are not checked; info when the list cannot be read; needs `Input.Models` | set `models.<name>.id` to an id the finding lists |

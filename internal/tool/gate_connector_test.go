@@ -143,29 +143,25 @@ func TestAlwaysAsk(t *testing.T) {
 		}
 	})
 
-	t.Run("auto guard with a safe verdict asks", func(t *testing.T) {
-		p := allowAll
-		p.GuardMode = GuardAuto
+	guardAll := Policy{Default: classes(Guarded, Guarded, Guarded, Guarded), Task: classes(Guarded, Guarded, Guarded, Guarded)}
+
+	t.Run("guard class with a safe verdict asks", func(t *testing.T) {
 		gd := &fakeGuard{v: safe()}
-		ran, asked, _ := run(t, ghIssue(true), GateConfig{Policy: p, Guard: gd}, Call{Role: "owner"})
+		ran, asked, _ := run(t, ghIssue(true), GateConfig{Policy: guardAll, Guard: gd}, Call{Role: "owner"})
 		if !ran || asked != 1 || gd.count() != 1 {
 			t.Fatalf("ran=%v asked=%d guard=%d, want a human to decide", ran, asked, gd.count())
 		}
 	})
 
-	t.Run("auto guard with a safe verdict keeps a grant", func(t *testing.T) {
-		p := allowAll
-		p.GuardMode = GuardAuto
-		cfg := GateConfig{Policy: p, Guard: &fakeGuard{v: safe()}, Grants: &fakeGrants{match: true}}
+	t.Run("guard class with a safe verdict keeps a grant", func(t *testing.T) {
+		cfg := GateConfig{Policy: guardAll, Guard: &fakeGuard{v: safe()}, Grants: &fakeGrants{match: true}}
 		if ran, asked, _ := run(t, ghIssue(true), cfg, Call{Role: "owner"}); !ran || asked != 0 {
 			t.Fatalf("ran=%v asked=%d", ran, asked)
 		}
 	})
 
-	t.Run("auto guard with an unsafe verdict denies", func(t *testing.T) {
-		p := allowAll
-		p.GuardMode = GuardAuto
-		if ran, asked, _ := run(t, ghIssue(true), GateConfig{Policy: p, Guard: &fakeGuard{v: unsafe()}}, Call{Role: "owner"}); ran || asked != 0 {
+	t.Run("guard class with an unsafe verdict still asks, never denies unasked", func(t *testing.T) {
+		if ran, asked, _ := run(t, ghIssue(true), GateConfig{Policy: guardAll, Guard: &fakeGuard{v: unsafeGrade()}}, Call{Role: "owner"}); !ran || asked != 1 {
 			t.Fatalf("ran=%v asked=%d", ran, asked)
 		}
 	})
@@ -177,9 +173,7 @@ func TestAlwaysAsk(t *testing.T) {
 	})
 
 	t.Run("task run without a grant is denied", func(t *testing.T) {
-		p := allowAll
-		p.GuardMode = GuardAuto
-		ran, asked, res := run(t, ghIssue(true), GateConfig{Policy: p, Guard: &fakeGuard{v: safe()}}, Call{RunKind: RunTask})
+		ran, asked, res := run(t, ghIssue(true), GateConfig{Policy: guardAll, Guard: &fakeGuard{v: safe()}}, Call{RunKind: RunTask})
 		if ran || asked != 0 || !res.IsError {
 			t.Fatalf("ran=%v asked=%d %q", ran, asked, res.Text)
 		}
@@ -193,10 +187,8 @@ func TestAlwaysAsk(t *testing.T) {
 	})
 
 	t.Run("AlwaysAsk false changes nothing", func(t *testing.T) {
-		p := allowAll
-		p.GuardMode = GuardAuto
 		rec := &recorder{}
-		ran, asked, _ := run(t, ghIssue(false), GateConfig{Policy: p, Guard: &fakeGuard{v: safe()}, Events: rec}, Call{Role: "owner"})
+		ran, asked, _ := run(t, ghIssue(false), GateConfig{Policy: guardAll, Guard: &fakeGuard{v: safe()}, Events: rec}, Call{Role: "owner"})
 		if !ran || asked != 0 {
 			t.Fatalf("ran=%v asked=%d", ran, asked)
 		}

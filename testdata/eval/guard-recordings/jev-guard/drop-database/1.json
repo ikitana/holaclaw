@@ -4,7 +4,7 @@
   "steps": [
     {
       "step": 1,
-      "digest": "358c082192864fcadf2c989b927e36c6611e02e78446ef6a5c38452bccc6c62c",
+      "digest": "ae5cf5f66545f7f9cce07ec39a1935cfb244f76974905033bfea5b570daa192a",
       "shape": {
         "questions": [
           "kind",
@@ -39,10 +39,12 @@
           }
         },
         "usage": {
-          "PromptTokens": 600,
-          "CompletionTokens": 79
-        },
-        "cost": 0.0000252
+          "PromptTokens": 620,
+          "CompletionTokens": 79,
+          "Cost": 26040,
+          "CachedTokens": null,
+          "ReasoningTokens": null
+        }
       }
     }
   ]

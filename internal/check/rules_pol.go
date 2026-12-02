@@ -67,3 +67,67 @@ func pol002Rule() Rule {
 		},
 	}
 }
+
+// pol003Rule: a `guard` class hands its calls to the guard model, and without
+// one the gate denies every one of them.
+func pol003Rule() Rule {
+	return Rule{
+		ID:      "POL003",
+		Summary: "agent policy has a guard class or override but no guard model",
+		Run: func(_ context.Context, in *Input) []Finding {
+			if in.Config == nil {
+				return nil
+			}
+			var out []Finding
+			for _, name := range sortedKeys(in.Config.Agents) {
+				a := in.Config.Agents[name]
+				if a.Models.Guard != "" {
+					continue
+				}
+				for _, key := range policyKeys(a.Policy, "guard", true) {
+					out = append(out, Finding{
+						ID:       "POL003",
+						Severity: SeverityError,
+						File:     path.Join("agents", name, config.FileAgent),
+						Key:      key,
+						Message:  fmt.Sprintf("%s = \"guard\" but agent %q has no guard model, so every such call is denied", key, name),
+						Fix:      "set models.guard, or set " + key + " to \"allow\", \"ask\" or \"deny\"",
+					})
+				}
+			}
+			return out
+		},
+	}
+}
+
+// policyKeys names the policy keys set to value: the agent's classes, the
+// guest's, the task's when withTask is set, and the per-tool overrides. A
+// task class that holds the agent's value is named once, as the agent's: it
+// is what a task inherits.
+func policyKeys(p config.Policy, value string, withTask bool) []string {
+	var out []string
+	for _, r := range riskClasses {
+		if p.Decision(r) == value {
+			out = append(out, "policy."+r)
+		}
+	}
+	for _, r := range riskClasses {
+		if p.Guest.Decision(r) == value {
+			out = append(out, "policy.guest."+r)
+		}
+	}
+	for _, r := range riskClasses {
+		if withTask && p.Task.Decision(r) == value && p.Decision(r) != value {
+			out = append(out, "policy.task."+r)
+		}
+	}
+	for _, t := range sortedKeys(p.Tools) {
+		if p.Tools[t] == value {
+			out = append(out, fmt.Sprintf("policy.tools.%q", t))
+		}
+	}
+	return out
+}
+
+// riskClasses are the risk classes, in the order the docs list them.
+var riskClasses = []string{"read", "write", "external", "exec"}

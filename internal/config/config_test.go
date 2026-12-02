@@ -83,7 +83,7 @@ func TestLoadMinimal(t *testing.T) {
 	if a.Limits.MaxSteps != 0 || a.Limits.ReplyReserve != 0 {
 		t.Errorf("limits = %+v, want zero so the library default applies", a.Limits)
 	}
-	if a.Policy.GuardMode != "recommend" || a.Policy.GuardThreshold != 0.7 {
+	if a.Policy.GuardMode != "" || a.Policy.GuardThreshold != 0.7 { // @Deprecated DEP001: drop GuardMode
 		t.Errorf("guard defaults = %q / %v", a.Policy.GuardMode, a.Policy.GuardThreshold)
 	}
 	// images_per_day is the one limit with a non-zero default: 0 is a real
@@ -170,7 +170,7 @@ func TestLoadFull(t *testing.T) {
 	if a.Models.Guard != "jev" || a.Models.Image != "muse" {
 		t.Errorf("roles = %+v", a.Models)
 	}
-	if a.Policy.GuardMode != "auto" || a.Policy.GuardThreshold != 0.9 {
+	if a.Policy.GuardMode != "auto" || a.Policy.GuardThreshold != 0.9 { // @Deprecated DEP001: drop GuardMode
 		t.Errorf("guard knobs = %q / %v", a.Policy.GuardMode, a.Policy.GuardThreshold)
 	}
 	if a.Limits.ImagesPerDay != 5 {
@@ -500,6 +500,7 @@ func TestRoleAPIMismatch(t *testing.T) {
 	}
 }
 
+// @Deprecated DEP001: drop the guard_mode case (and its fixture line).
 // TestGuardModeAndLimits: auto with nothing to decide with is refused, a score
 // outside (0, 1] is a bad value, and a negative image budget is too.
 func TestGuardModeAndLimits(t *testing.T) {
@@ -519,6 +520,34 @@ func TestGuardModeAndLimits(t *testing.T) {
 	}
 	if p, _ := has(ps, CodeMissingRequired); !strings.Contains(p.Message, "auto") {
 		t.Errorf("guard-mode message = %q, want it to name the mode", p.Message)
+	}
+}
+
+// TestGuardPolicyValue: "guard" is a decision in every policy block and in
+// the per-tool overrides.
+func TestGuardPolicyValue(t *testing.T) {
+	d := t.TempDir()
+	copyDir(t, dir("minimal"), d)
+	write(t, filepath.Join(d, "agents", "main", FileAgent), `version = 1
+tools = ["memory"]
+[models]
+chat = "gemma"
+[policy]
+exec = "guard"
+tools = { "memory.save" = "guard" }
+[policy.guest]
+write = "guard"
+[policy.task]
+external = "guard"
+`)
+	cfg, err := Load(d)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	p := cfg.Agents["main"].Policy
+	if p.Exec != "guard" || p.Tools["memory.save"] != "guard" || p.Guest.Write != "guard" ||
+		p.Task.External != "guard" || p.Task.Exec != "guard" {
+		t.Fatalf("policy = %+v", p)
 	}
 }
 

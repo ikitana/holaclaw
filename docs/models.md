@@ -252,8 +252,8 @@ The endpoint HolaClaw is run against is OpenRouter's alpha decisions API. The
 API has no standard path, so the model names its endpoint in `url`, and its
 provider must be `openai-compatible`. The transport
 is experimental: a call is not retried, and every caller has a defined
-behaviour when it fails. The guard asks a person (`recommend`) or denies
-(`auto`); the taint scorer counts the result as steering; the browser treats
+behaviour when it fails. The guard denies a `guard` class's call and
+changes nothing for the others; the taint scorer counts the result as steering; the browser treats
 the answer as unreadable.
 
 ## 8. Usage and cost
