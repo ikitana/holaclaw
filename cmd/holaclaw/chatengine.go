@@ -686,7 +686,7 @@ func (g *runGrants) add(agent, name, pattern string) {
 // MatchGrant implements tool.GrantMatcher. A grant without a pattern covers
 // every call of that tool; one with a pattern covers the commands it prefixes,
 // by the same rule the persisted grants use.
-func (g *runGrants) MatchGrant(_ context.Context, agent, name, _, _, pattern string) (tool.Grant, bool) {
+func (g *runGrants) MatchGrant(_ context.Context, agent, name, _, _, _, pattern string) (tool.Grant, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, gr := range g.list {

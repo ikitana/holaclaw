@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -109,20 +110,21 @@ func (r *recorder) steps() []string {
 }
 
 type fakeGrants struct {
-	grant   *Grant // returned when set; else a session grant
+	grant   *Grant // returned when set and it covers the user; else a session grant
 	match   bool
 	pattern string
+	user    string
 	calls   int
 }
 
-func (f *fakeGrants) MatchGrant(_ context.Context, _, _, _, _, pattern string) (Grant, bool) {
+func (f *fakeGrants) MatchGrant(_ context.Context, _, _, _, _, user, pattern string) (Grant, bool) {
 	f.calls++
-	f.pattern = pattern
+	f.pattern, f.user = pattern, user
 	if !f.match {
 		return Grant{}, false
 	}
 	if f.grant != nil {
-		return *f.grant, true
+		return *f.grant, f.grant.UserID == "" || string(f.grant.UserID) == user
 	}
 	return Grant{ID: "g1", Scope: GrantSession}, true
 }
@@ -882,30 +884,49 @@ func TestTaintedAskIsNotRescuedByAllowList(t *testing.T) {
 	}
 }
 
-// Security review M2: grants never apply to guests, and an "always" grant
-// covers only the user who approved it.
+// Security review M2: grants never apply to guests, and the gate looks one up
+// for the person the turn acts as, so a grant covers only who answered.
 func TestGrantsAreBoundToTheirApprover(t *testing.T) {
 	p := Policy{Default: classes(Allow, Ask, Allow, Deny), Guest: classes(Allow, Ask, Deny, Deny)}
-	always := &Grant{ID: "g", Scope: GrantAlways, CreatedBy: "owner1"}
+	always := &Grant{ID: "g", Scope: GrantAlways, UserID: "user1"}
 	cases := []struct {
 		name string
 		call Call
 		runs int
 	}{
-		{"approver", Call{Name: "w", UserID: "owner1", Role: "owner"}, 1},
-		{"another user", Call{Name: "w", UserID: "user2", Role: "user"}, 0},
-		{"guest", Call{Name: "w", UserID: "owner1", Role: "guest"}, 0},
+		{"approver", Call{Name: "w", UserID: "user1", Role: "user"}, 1},
+		{"another user", Call{Name: "w", UserID: "owner2", Role: "owner"}, 0},
+		{"guest", Call{Name: "w", UserID: "user1", Role: "guest"}, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			inner := newInner(fakeTool{name: "w", risk: RiskWrite})
-			g := NewGate(inner, GateConfig{Policy: p, Grants: &fakeGrants{match: true, grant: always}})
+			gr := &fakeGrants{match: true, grant: always}
+			g := NewGate(inner, GateConfig{Policy: p, Grants: gr})
 			tc.call.Args = json.RawMessage(`{}`)
 			_, _ = g.Execute(context.Background(), tc.call)
 			if inner.count() != tc.runs {
 				t.Fatalf("runs = %d, want %d", inner.count(), tc.runs)
 			}
+			if tc.call.Role != "guest" && gr.user != string(tc.call.UserID) {
+				t.Fatalf("grant looked up for %q, want %q", gr.user, tc.call.UserID)
+			}
 		})
+	}
+}
+
+// An approval goes to the turn's requesters, and only to them.
+func TestApprovalCarriesTheRequesters(t *testing.T) {
+	p := Policy{Default: classes(Allow, Ask, Allow, Deny)}
+	ap := &fakeApprover{status: ApprovalApproved}
+	inner := newInner(fakeTool{name: "w", risk: RiskWrite})
+	g := NewGate(inner, GateConfig{Policy: p, Approver: ap})
+	call := Call{Name: "w", Args: json.RawMessage(`{}`), UserID: "u2", Role: "user", Requesters: []event.ID{"u1", "u2"}}
+	if _, err := g.Execute(context.Background(), call); err != nil {
+		t.Fatal(err)
+	}
+	if ap.calls != 1 || !slices.Equal(ap.last.Requesters, call.Requesters) {
+		t.Fatalf("approval requesters = %q (calls %d), want %q", ap.last.Requesters, ap.calls, call.Requesters)
 	}
 }
 

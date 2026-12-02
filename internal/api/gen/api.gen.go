@@ -16,6 +16,27 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+// Defines values for ApprovalChoice.
+const (
+	ApprovalChoiceAlways  ApprovalChoice = "always"
+	ApprovalChoiceOnce    ApprovalChoice = "once"
+	ApprovalChoiceSession ApprovalChoice = "session"
+)
+
+// Valid indicates whether the value is a known member of the ApprovalChoice enum.
+func (e ApprovalChoice) Valid() bool {
+	switch e {
+	case ApprovalChoiceAlways:
+		return true
+	case ApprovalChoiceOnce:
+		return true
+	case ApprovalChoiceSession:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ApprovalGuardLabel.
 const (
 	Benign       ApprovalGuardLabel = "benign"
@@ -277,6 +298,24 @@ func (e DeviceLoginState) Valid() bool {
 	case DeviceLoginStateNone:
 		return true
 	case DeviceLoginStatePending:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for GrantScope.
+const (
+	GrantScopeAlways  GrantScope = "always"
+	GrantScopeSession GrantScope = "session"
+)
+
+// Valid indicates whether the value is a known member of the GrantScope enum.
+func (e GrantScope) Valid() bool {
+	switch e {
+	case GrantScopeAlways:
+		return true
+	case GrantScopeSession:
 		return true
 	default:
 		return false
@@ -844,6 +883,27 @@ func (e UserStatus) Valid() bool {
 	}
 }
 
+// Defines values for ListApprovalsParamsStatus.
+const (
+	ListApprovalsParamsStatusAll      ListApprovalsParamsStatus = "all"
+	ListApprovalsParamsStatusPending  ListApprovalsParamsStatus = "pending"
+	ListApprovalsParamsStatusResolved ListApprovalsParamsStatus = "resolved"
+)
+
+// Valid indicates whether the value is a known member of the ListApprovalsParamsStatus enum.
+func (e ListApprovalsParamsStatus) Valid() bool {
+	switch e {
+	case ListApprovalsParamsStatusAll:
+		return true
+	case ListApprovalsParamsStatusPending:
+		return true
+	case ListApprovalsParamsStatusResolved:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SearchMemoryParamsLayer.
 const (
 	SearchMemoryParamsLayerNote   SearchMemoryParamsLayer = "note"
@@ -871,22 +931,38 @@ type AgentInfo struct {
 
 // Approval A human decision on a tool call.
 type Approval struct {
-	Agent     *string   `json:"agent,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	ExpiresAt time.Time `json:"expires_at"`
+	Agent *string `json:"agent,omitempty"`
+
+	// ArgsExcerpt The call's arguments as raw JSON
+	ArgsExcerpt *string `json:"args_excerpt,omitempty"`
+
+	// Choice How it was approved; absent when denied or expired.
+	Choice    *ApprovalChoice `json:"choice,omitempty"`
+	CreatedAt time.Time       `json:"created_at"`
+	ExpiresAt time.Time       `json:"expires_at"`
 
 	// GuardLabel What kind of call the guard found; absent when it gave no verdict or no label (a chat guard labels only a destructive call or an answer it could not read)
 	GuardLabel *ApprovalGuardLabel `json:"guard_label,omitempty"`
 
 	// GuardScore The guard's score for the call, 0 to 1; absent when the guard gave no verdict
-	GuardScore *float64       `json:"guard_score,omitempty"`
-	Id         string         `json:"id"`
+	GuardScore *float64 `json:"guard_score,omitempty"`
+	Id         string   `json:"id"`
+
+	// Requesters Identity ids of the people who asked
+	Requesters *[]string  `json:"requesters,omitempty"`
+	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
+
+	// ResolvedBy Who answered, or `system:expired`, `system:cancelled`, `system:restart`.
+	ResolvedBy *string        `json:"resolved_by,omitempty"`
 	SessionId  *string        `json:"session_id,omitempty"`
 	Status     ApprovalStatus `json:"status"`
 	Summary    *string        `json:"summary,omitempty"`
 	Tool       *string        `json:"tool,omitempty"`
 	TraceId    *string        `json:"trace_id,omitempty"`
 }
+
+// ApprovalChoice How it was approved; absent when denied or expired.
+type ApprovalChoice string
 
 // ApprovalGuardLabel What kind of call the guard found; absent when it gave no verdict or no label (a chat guard labels only a destructive call or an answer it could not read)
 type ApprovalGuardLabel string
@@ -1292,6 +1368,28 @@ type Event struct {
 	TraceId    string                  `json:"trace_id"`
 	Type       string                  `json:"type"`
 }
+
+// Grant A standing yes one person left by answering an approval.
+type Grant struct {
+	Agent     string    `json:"agent"`
+	CreatedAt time.Time `json:"created_at"`
+	CreatedBy *string   `json:"created_by,omitempty"`
+	Id        string    `json:"id"`
+
+	// Pattern For exec, the command prefix it covers; absent for any arguments.
+	Pattern *string    `json:"pattern,omitempty"`
+	Scope   GrantScope `json:"scope"`
+
+	// SessionId The conversation a session grant covers.
+	SessionId *string `json:"session_id,omitempty"`
+	Tool      string  `json:"tool"`
+
+	// UserId The identity it covers.
+	UserId string `json:"user_id"`
+}
+
+// GrantScope defines model for Grant.Scope.
+type GrantScope string
 
 // IdentityAssign defines model for IdentityAssign.
 type IdentityAssign struct {
@@ -1795,6 +1893,7 @@ type SkillVersion struct {
 
 // Status defines model for Status.
 type Status struct {
+	// PendingApprovals The pending approvals the caller lists (listApprovals).
 	PendingApprovals *int   `json:"pending_approvals,omitempty"`
 	SessionsActive   int    `json:"sessions_active"`
 	UptimeSeconds    int    `json:"uptime_seconds"`
@@ -2026,6 +2125,15 @@ type Agent = string
 // Id defines model for id.
 type Id = string
 
+// ListApprovalsParams defines parameters for ListApprovals.
+type ListApprovalsParams struct {
+	// Status `resolved` is approved, denied or expired.
+	Status *ListApprovalsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+}
+
+// ListApprovalsParamsStatus defines parameters for ListApprovals.
+type ListApprovalsParamsStatus string
+
 // StreamBrowserParams defines parameters for StreamBrowser.
 type StreamBrowserParams struct {
 	Ticket string `form:"ticket" json:"ticket"`
@@ -2036,6 +2144,21 @@ type StreamEventsParams struct {
 	// Focus Session id
 	Focus       *string `form:"focus,omitempty" json:"focus,omitempty"`
 	LastEventID *string `json:"Last-Event-ID,omitempty"`
+}
+
+// FlushGrantsParams defines parameters for FlushGrants.
+type FlushGrantsParams struct {
+	// User Identity id
+	User *string `form:"user,omitempty" json:"user,omitempty"`
+
+	// All Everyone's grants; admin only, not with user
+	All *bool `form:"all,omitempty" json:"all,omitempty"`
+}
+
+// ListGrantsParams defines parameters for ListGrants.
+type ListGrantsParams struct {
+	// User Identity id
+	User *string `form:"user,omitempty" json:"user,omitempty"`
 }
 
 // ListIdentitiesParams defines parameters for ListIdentities.
@@ -2203,7 +2326,7 @@ type ServerInterface interface {
 	ListAgents(w http.ResponseWriter, r *http.Request)
 
 	// (GET /approvals)
-	ListApprovals(w http.ResponseWriter, r *http.Request)
+	ListApprovals(w http.ResponseWriter, r *http.Request, params ListApprovalsParams)
 
 	// (POST /approvals/{id})
 	ResolveApproval(w http.ResponseWriter, r *http.Request, id Id)
@@ -2303,6 +2426,12 @@ type ServerInterface interface {
 
 	// (GET /events)
 	StreamEvents(w http.ResponseWriter, r *http.Request, params StreamEventsParams)
+
+	// (DELETE /grants)
+	FlushGrants(w http.ResponseWriter, r *http.Request, params FlushGrantsParams)
+
+	// (GET /grants)
+	ListGrants(w http.ResponseWriter, r *http.Request, params ListGrantsParams)
 
 	// (GET /identities)
 	ListIdentities(w http.ResponseWriter, r *http.Request, params ListIdentitiesParams)
@@ -2475,8 +2604,27 @@ func (siw *ServerInterfaceWrapper) ListAgents(w http.ResponseWriter, r *http.Req
 // ListApprovals operation middleware
 func (siw *ServerInterfaceWrapper) ListApprovals(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListApprovalsParams
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListApprovals(w, r)
+		siw.Handler.ListApprovals(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3259,6 +3407,85 @@ func (siw *ServerInterfaceWrapper) StreamEvents(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.StreamEvents(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FlushGrants operation middleware
+func (siw *ServerInterfaceWrapper) FlushGrants(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FlushGrantsParams
+
+	// ------------- Optional query parameter "user" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "user", r.URL.Query(), &params.User, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "user"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "all" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "all", r.URL.Query(), &params.All, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "all"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "all", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FlushGrants(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListGrants operation middleware
+func (siw *ServerInterfaceWrapper) ListGrants(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListGrantsParams
+
+	// ------------- Optional query parameter "user" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "user", r.URL.Query(), &params.User, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "user"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListGrants(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4716,6 +4943,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/events", wrapper.StreamEvents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/approvals", wrapper.ListApprovals)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/approvals/{id}", wrapper.ResolveApproval)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/grants", wrapper.FlushGrants)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/grants", wrapper.ListGrants)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/identities", wrapper.ListIdentities)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/identities", wrapper.CreateIdentity)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/identities/{id}", wrapper.DeleteIdentity)

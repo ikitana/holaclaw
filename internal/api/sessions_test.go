@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -343,37 +344,191 @@ func TestUserIsolation(t *testing.T) {
 	}
 }
 
-func TestApprovalsResolveAndConflict(t *testing.T) {
+// A user lists and answers their own approvals with a client token; an admin
+// token lists everyone's but answers only its own (docs/security.md §5).
+func TestApprovalsBelongToTheirRequesters(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	score := 0.12
-	a := h.ask(tool.Approval{Agent: "main", Tool: "exec", Summary: "run ls", TraceID: event.NewID(),
-		GuardScore: &score, GuardLabel: "destructive"})
+	mine := h.ask(tool.Approval{Agent: "main", Tool: "exec", Summary: "run ls", Args: `{"command":"ls"}`,
+		TraceID: event.NewID(), Requesters: []event.ID{h.other.ID}, GuardScore: &score, GuardLabel: "destructive"})
+	admins := h.ask(tool.Approval{Agent: "main", Tool: "exec", Summary: "run ps",
+		TraceID: event.NewID(), Requesters: []event.ID{h.admin.ID}})
 
-	list := decode[struct {
+	type listing = struct {
 		Approvals []gen.Approval `json:"approvals"`
-	}](t, h.do(http.MethodGet, "/approvals", h.adminToken, nil), http.StatusOK)
-	if len(list.Approvals) != 1 || list.Approvals[0].Id != string(a.ID) {
-		t.Fatalf("pending = %+v", list.Approvals)
 	}
-	if p := list.Approvals[0]; p.GuardScore == nil || *p.GuardScore != score || p.GuardLabel == nil || *p.GuardLabel != "destructive" {
+	ids := func(token, query string) []string {
+		t.Helper()
+		var out []string
+		for _, a := range decode[listing](t, h.do(http.MethodGet, "/approvals"+query, token, nil), http.StatusOK).Approvals {
+			out = append(out, a.Id)
+		}
+		return out
+	}
+	pendingCount := func(token string) int {
+		t.Helper()
+		st := decode[gen.Status](t, h.do(http.MethodGet, "/status", token, nil), http.StatusOK)
+		if st.PendingApprovals == nil {
+			t.Fatal("status has no pending_approvals")
+		}
+		return *st.PendingApprovals
+	}
+	if got := ids(h.otherToken, ""); !slices.Equal(got, []string{string(mine.ID)}) {
+		t.Fatalf("user lists %v, want only their own", got)
+	}
+	if got := ids(h.ownerToken, ""); len(got) != 0 {
+		t.Fatalf("the owner's client token lists %v, want none", got)
+	}
+	if got := ids(h.adminToken, ""); !slices.Equal(got, []string{string(mine.ID), string(admins.ID)}) {
+		t.Fatalf("admin scope lists %v, want everyone's", got)
+	}
+	if n := pendingCount(h.otherToken); n != 1 {
+		t.Fatalf("user's status counts %d pending, want 1", n)
+	}
+	if n := pendingCount(h.adminToken); n != 2 {
+		t.Fatalf("admin's status counts %d pending, want 2", n)
+	}
+	pending := decode[listing](t, h.do(http.MethodGet, "/approvals", h.otherToken, nil), http.StatusOK).Approvals
+	if p := pending[0]; p.GuardScore == nil || *p.GuardScore != score || p.GuardLabel == nil || *p.GuardLabel != "destructive" {
 		t.Fatalf("pending verdict = %v / %v", p.GuardScore, p.GuardLabel)
 	}
 
-	// Resolving is admin only.
-	errorBody(t, h.do(http.MethodPost, "/approvals/"+string(a.ID), h.ownerToken,
-		gen.ApprovalResolve{Approve: true}), http.StatusForbidden, CodeForbidden)
-
-	resolved := decode[gen.Approval](t, h.do(http.MethodPost, "/approvals/"+string(a.ID), h.adminToken,
-		gen.ApprovalResolve{Approve: true}), http.StatusOK)
-	if resolved.Status != gen.ApprovalStatusApproved {
-		t.Fatalf("status = %s", resolved.Status)
+	// Nobody but the requester answers, owner and admins included.
+	for _, token := range []string{h.adminToken, h.ownerAdmin, h.ownerToken} {
+		errorBody(t, h.do(http.MethodPost, "/approvals/"+string(mine.ID), token,
+			gen.ApprovalResolve{Approve: true}), http.StatusForbidden, CodeForbidden)
 	}
+	resolved := decode[gen.Approval](t, h.do(http.MethodPost, "/approvals/"+string(mine.ID), h.otherToken,
+		gen.ApprovalResolve{Approve: true, Choice: ptr(gen.ApprovalResolveChoiceAlways)}), http.StatusOK)
+	if resolved.Status != gen.ApprovalStatusApproved || deref(resolved.ResolvedBy) != string(h.other.ID) ||
+		resolved.Choice == nil || *resolved.Choice != gen.ApprovalChoiceAlways || resolved.ResolvedAt == nil ||
+		resolved.Requesters == nil || !slices.Equal(*resolved.Requesters, []string{string(h.other.ID)}) ||
+		deref(resolved.ArgsExcerpt) != `{"command":"ls"}` {
+		t.Fatalf("resolved = %+v", resolved)
+	}
+	// The always grant is the user's, not anyone else's.
+	if _, ok := h.appr.MatchGrant(context.Background(), "main", "exec", "", "", string(h.other.ID), ""); !ok {
+		t.Fatal("the user's always grant is missing")
+	}
+	if _, ok := h.appr.MatchGrant(context.Background(), "main", "exec", "", "", string(h.admin.ID), ""); ok {
+		t.Fatal("the user's always grant covers the admin")
+	}
+
 	// The first decision stands.
-	errorBody(t, h.do(http.MethodPost, "/approvals/"+string(a.ID), h.adminToken,
+	errorBody(t, h.do(http.MethodPost, "/approvals/"+string(mine.ID), h.otherToken,
 		gen.ApprovalResolve{Approve: false}), http.StatusConflict, CodeConflict)
-	errorBody(t, h.do(http.MethodPost, "/approvals/"+string(event.NewID()), h.adminToken,
+	errorBody(t, h.do(http.MethodPost, "/approvals/"+string(event.NewID()), h.otherToken,
 		gen.ApprovalResolve{Approve: true}), http.StatusNotFound, CodeNotFound)
+
+	// The status filter: pending by default, the history on request.
+	if got := ids(h.otherToken, ""); len(got) != 0 {
+		t.Fatalf("pending after the answer = %v", got)
+	}
+	if got := ids(h.otherToken, "?status=resolved"); !slices.Equal(got, []string{string(mine.ID)}) {
+		t.Fatalf("resolved = %v", got)
+	}
+	if got := ids(h.adminToken, "?status=all"); !slices.Equal(got, []string{string(mine.ID), string(admins.ID)}) {
+		t.Fatalf("all = %v", got)
+	}
+	errorBody(t, h.do(http.MethodGet, "/approvals?status=done", h.otherToken, nil), http.StatusBadRequest, CodeBadRequest)
+}
+
+// A client token lists and flushes its own grants and nobody else's; an admin
+// token, one identity's or everyone's; deleting an identity deletes its grants.
+func TestGrantsBelongToTheirPerson(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := context.Background()
+	grant := func(user event.ID) {
+		t.Helper()
+		if _, err := h.appr.AddGrant(ctx, tool.Grant{Agent: "main", Tool: "exec", Scope: tool.GrantAlways, UserID: user}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	has := func(user event.ID) bool {
+		_, ok := h.appr.MatchGrant(ctx, "main", "exec", "", "", string(user), "")
+		return ok
+	}
+	type flushed = struct {
+		Deleted int `json:"deleted"`
+	}
+	users := func(token, query string) []string {
+		t.Helper()
+		got := decode[struct {
+			Grants []gen.Grant `json:"grants"`
+		}](t, h.do(http.MethodGet, "/grants"+query, token, nil), http.StatusOK)
+		var out []string
+		for _, g := range got.Grants {
+			out = append(out, g.UserId)
+		}
+		slices.Sort(out)
+		return out
+	}
+	grant(h.other.ID)
+	grant(h.admin.ID)
+	grant(h.owner.ID)
+
+	// Listing: a client sees its own, an admin everyone's or one identity's.
+	if got := users(h.otherToken, ""); !slices.Equal(got, []string{string(h.other.ID)}) {
+		t.Fatalf("client lists %v, want only its own", got)
+	}
+	if got := users(h.otherToken, "?user="+string(h.other.ID)); len(got) != 1 {
+		t.Fatalf("client naming itself lists %v", got)
+	}
+	if got := users(h.adminToken, ""); len(got) != 3 {
+		t.Fatalf("admin lists %v, want all 3", got)
+	}
+	if got := users(h.adminToken, "?user="+string(h.owner.ID)); !slices.Equal(got, []string{string(h.owner.ID)}) {
+		t.Fatalf("admin lists %v for the owner", got)
+	}
+	errorBody(t, h.do(http.MethodGet, "/grants?user="+string(h.admin.ID), h.otherToken, nil), http.StatusForbidden, CodeForbidden)
+	errorBody(t, h.do(http.MethodGet, "/grants?user=", h.adminToken, nil), http.StatusBadRequest, CodeBadRequest)
+
+	// Flushing: a client takes only its own, and may neither name anybody
+	// else nor ask for everyone's.
+	errorBody(t, h.do(http.MethodDelete, "/grants?user="+string(h.admin.ID), h.otherToken, nil), http.StatusForbidden, CodeForbidden)
+	errorBody(t, h.do(http.MethodDelete, "/grants?all=true", h.otherToken, nil), http.StatusForbidden, CodeForbidden)
+	errorBody(t, h.do(http.MethodDelete, "/grants?all=true&user="+string(h.other.ID), h.adminToken, nil), http.StatusBadRequest, CodeBadRequest)
+	if !has(h.other.ID) || !has(h.admin.ID) || !has(h.owner.ID) {
+		t.Fatal("a refused flush deleted grants")
+	}
+	if got := decode[flushed](t, h.do(http.MethodDelete, "/grants", h.otherToken, nil), http.StatusOK); got.Deleted != 1 {
+		t.Fatalf("client flush = %d, want 1", got.Deleted)
+	}
+	if has(h.other.ID) || !has(h.admin.ID) || !has(h.owner.ID) {
+		t.Fatal("a client's flush touched someone else's grants")
+	}
+	grant(h.other.ID)
+	if got := decode[flushed](t, h.do(http.MethodDelete, "/grants?user="+string(h.other.ID), h.adminToken, nil), http.StatusOK); got.Deleted != 1 {
+		t.Fatalf("flush one = %d, want 1", got.Deleted)
+	}
+	if has(h.other.ID) || !has(h.admin.ID) || !has(h.owner.ID) {
+		t.Fatal("a flush of one identity touched the wrong grants")
+	}
+	// An admin token with neither flag takes only its own, like anyone's.
+	if got := decode[flushed](t, h.do(http.MethodDelete, "/grants", h.adminToken, nil), http.StatusOK); got.Deleted != 1 {
+		t.Fatalf("admin's own flush = %d, want 1", got.Deleted)
+	}
+	if has(h.admin.ID) || !has(h.owner.ID) {
+		t.Fatal("an admin's flush without all must take only its own grants")
+	}
+	grant(h.other.ID)
+	if got := decode[flushed](t, h.do(http.MethodDelete, "/grants?all=true", h.adminToken, nil), http.StatusOK); got.Deleted != 2 {
+		t.Fatalf("flush all = %d, want 2", got.Deleted)
+	}
+	if has(h.other.ID) || has(h.owner.ID) {
+		t.Fatal("a global flush left grants behind")
+	}
+
+	grant(h.other.ID)
+	grant(h.admin.ID)
+	if resp := h.do(http.MethodDelete, "/identities/"+string(h.other.ID), h.adminToken, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("delete identity: %d", resp.StatusCode)
+	}
+	if has(h.other.ID) || !has(h.admin.ID) {
+		t.Fatal("deleting an identity must delete its grants and only its grants")
+	}
 }
 
 // TestCredentialsAreWriteOnly proves the ARCHITECTURE.md §4 invariant: the API can write a

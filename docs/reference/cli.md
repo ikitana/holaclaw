@@ -183,7 +183,7 @@ usage: holaclaw trace [<trace-id>] [flags]
 
 ### `holaclaw approvals`
 
-list pending approvals
+list your approvals (everyone's with an admin token)
 
 ```
 usage: holaclaw approvals [flags]
@@ -192,7 +192,45 @@ usage: holaclaw approvals [flags]
 | Flag | Default | Description |
 |---|---|---|
 | `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `--status string` | `pending` | pending \| resolved \| all |
 | `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
+
+#### `holaclaw approvals grants`
+
+list or flush the grants your approvals left
+
+```
+usage: holaclaw approvals grants
+```
+
+##### `holaclaw approvals grants list`
+
+list your session and always grants (everyone's with an admin token)
+
+```
+usage: holaclaw approvals grants list [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
+| `--user string` |  | identity id; admin token only (default: yours, or everyone's with an admin token) |
+
+##### `holaclaw approvals grants flush`
+
+delete your session and always grants, admins included
+
+```
+usage: holaclaw approvals grants flush [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `--all` |  | delete everyone's grants; admin token only |
+| `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
+| `--user string` |  | identity id whose grants to delete; admin token only |
 
 ### `holaclaw approve`
 

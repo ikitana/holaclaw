@@ -27,6 +27,9 @@ var (
 	// ErrNotPending reports a second resolution of the same approval: the
 	// first decision stands.
 	ErrNotPending = errors.New("approval: already resolved")
+	// ErrNotRequester reports an answer from someone who did not ask: only a
+	// requester answers an approval, owners and admins included.
+	ErrNotRequester = errors.New("approval: not a requester")
 )
 
 // Service stores grants and approvals in the shared database and wakes the
@@ -88,7 +91,22 @@ func (s *Service) exec(ctx context.Context, q string, args ...any) (sql.Result, 
 	return s.db.ExecContext(ctx, q, args...)
 }
 
-func ms(t time.Time) int64     { return t.UnixMilli() }
+// tx runs fn in one write transaction.
+func (s *Service) tx(ctx context.Context, fn func(*sql.Tx) error) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+func ms(t time.Time) int64    { return t.UnixMilli() }
 func fromMS(v int64) time.Time { return time.UnixMilli(v).UTC() }
 func nullMS(v sql.NullInt64) *time.Time {
 	if !v.Valid {

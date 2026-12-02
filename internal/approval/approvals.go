@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"holaclaw/internal/event"
@@ -15,6 +17,10 @@ import (
 // writes 'tool' (the column stays until the migrations are squashed).
 const approvalColumns = `id, status, trace_id, session_id, agent, tool, summary, args,
 	guard_score, guard_label, choice, resolved_by, created_at, expires_at, resolved_at`
+
+// selectColumns adds the requesters, comma-separated: ids are ULIDs.
+const selectColumns = approvalColumns + `, COALESCE((SELECT group_concat(identity_id, ',')
+	FROM approval_requesters WHERE approval_id = approvals.id), '')`
 
 // requestedAttrs is the attrs object of approval.requested. It never carries
 // the raw arguments: only a capped excerpt, because arguments are model output
@@ -55,12 +61,25 @@ func (s *Service) insert(ctx context.Context, a tool.Approval) (tool.Approval, e
 		a.ExpiresAt = a.CreatedAt.Add(s.timeout)
 	}
 	a.Args = tool.Cap(a.Args, tool.MaxApprovalArgs)
+	a.Requesters = requesters(a.Requesters)
 
-	if _, err := s.exec(ctx, `INSERT INTO approvals (kind, `+approvalColumns+`)
-		VALUES ('tool', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, NULL)`,
-		string(a.ID), string(a.Status), string(a.TraceID), string(a.SessionID),
-		a.Agent, a.Tool, a.Summary, a.Args, a.GuardScore, a.GuardLabel,
-		ms(a.CreatedAt), ms(a.ExpiresAt)); err != nil {
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO approvals (kind, `+approvalColumns+`)
+			VALUES ('tool', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, NULL)`,
+			string(a.ID), string(a.Status), string(a.TraceID), string(a.SessionID),
+			a.Agent, a.Tool, a.Summary, a.Args, a.GuardScore, a.GuardLabel,
+			ms(a.CreatedAt), ms(a.ExpiresAt)); err != nil {
+			return err
+		}
+		for _, id := range a.Requesters {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO approval_requesters (approval_id, identity_id)
+				VALUES (?, ?)`, string(a.ID), string(id)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return tool.Approval{}, fmt.Errorf("approval: insert: %w", err)
 	}
 
@@ -130,10 +149,12 @@ func (s *Service) close(ctx context.Context, a tool.Approval, status tool.Approv
 	return a
 }
 
-// Resolve records a human decision. The UPDATE is the serialisation point: a
-// second call on the same approval returns ErrNotPending and changes nothing.
-// Approving with scope session or always also persists the grant that will
-// answer the next identical call without asking.
+// Resolve records the decision of by, who must be one of the approval's
+// requesters (ErrNotRequester otherwise, whatever their role). The UPDATE is
+// the serialisation point: a second call on the same approval returns
+// ErrNotPending and changes nothing. Approving with scope session or always
+// also persists the grant that will answer by's next identical call without
+// asking.
 func (s *Service) Resolve(ctx context.Context, id event.ID, approve bool, choice tool.GrantScope, by event.ID) (tool.Approval, error) {
 	status := tool.ApprovalDenied
 	if approve {
@@ -143,14 +164,19 @@ func (s *Service) Resolve(ctx context.Context, id event.ID, approve bool, choice
 	}
 	now := s.now()
 	res, err := s.exec(ctx, `UPDATE approvals SET status = ?, choice = ?, resolved_by = ?, resolved_at = ?
-		WHERE id = ? AND status = 'pending'`,
-		string(status), string(choice), string(by), ms(now), string(id))
+		WHERE id = ? AND status = 'pending' AND EXISTS (SELECT 1 FROM approval_requesters
+			WHERE approval_id = approvals.id AND identity_id = ?)`,
+		string(status), string(choice), string(by), ms(now), string(id), string(by))
 	if err != nil {
 		return tool.Approval{}, fmt.Errorf("approval: resolve: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		if _, err := s.Get(ctx, id); err != nil {
+		a, err := s.Get(ctx, id)
+		if err != nil {
 			return tool.Approval{}, err
+		}
+		if !slices.Contains(a.Requesters, by) {
+			return tool.Approval{}, ErrNotRequester
 		}
 		return tool.Approval{}, ErrNotPending
 	}
@@ -166,7 +192,7 @@ func (s *Service) Resolve(ctx context.Context, id event.ID, approve bool, choice
 		}
 		g := tool.Grant{
 			Agent: a.Agent, Tool: a.Tool, Pattern: pattern,
-			Scope: choice, CreatedBy: by, CreatedAt: now,
+			Scope: choice, UserID: by, CreatedBy: by, CreatedAt: now,
 		}
 		if choice == tool.GrantSession {
 			g.SessionID = a.SessionID
@@ -200,7 +226,7 @@ func (s *Service) emitResolved(ctx context.Context, a tool.Approval) {
 
 // Get returns one approval by id.
 func (s *Service) Get(ctx context.Context, id event.ID) (tool.Approval, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+approvalColumns+` FROM approvals WHERE id = ?`, string(id))
+	row := s.db.QueryRowContext(ctx, `SELECT `+selectColumns+` FROM approvals WHERE id = ?`, string(id))
 	a, err := scanApproval(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return tool.Approval{}, ErrNotFound
@@ -211,24 +237,55 @@ func (s *Service) Get(ctx context.Context, id event.ID) (tool.Approval, error) {
 	return a, nil
 }
 
-// ListPending returns every approval still waiting for a human, oldest first.
-func (s *Service) ListPending(ctx context.Context) ([]tool.Approval, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+approvalColumns+` FROM approvals WHERE status = 'pending' ORDER BY created_at, id`)
+// Status is which approvals List returns.
+type Status string
+
+const (
+	Pending  Status = "pending"  // still waiting for an answer
+	Resolved Status = "resolved" // approved, denied or expired
+	All      Status = "all"
+)
+
+// Filter narrows List.
+type Filter struct {
+	// Requester keeps the approvals one person asked for; empty keeps all.
+	Requester event.ID
+	// Status defaults to Pending.
+	Status Status
+}
+
+// List returns the approvals f selects, oldest first.
+func (s *Service) List(ctx context.Context, f Filter) ([]tool.Approval, error) {
+	q := `SELECT ` + selectColumns + ` FROM approvals WHERE 1 = 1`
+	var args []any
+	switch f.Status {
+	case "", Pending:
+		q += ` AND status = 'pending'`
+	case Resolved:
+		q += ` AND status != 'pending'`
+	case All:
+	default:
+		return nil, fmt.Errorf("approval: list: unknown status %q", f.Status)
+	}
+	if f.Requester != "" {
+		q += ` AND id IN (SELECT approval_id FROM approval_requesters WHERE identity_id = ?)`
+		args = append(args, string(f.Requester))
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY created_at, id`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("approval: list pending: %w", err)
+		return nil, fmt.Errorf("approval: list: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var out []tool.Approval
 	for rows.Next() {
 		a, err := scanApproval(rows)
 		if err != nil {
-			return nil, fmt.Errorf("approval: list pending: %w", err)
+			return nil, fmt.Errorf("approval: list: %w", err)
 		}
 		out = append(out, a)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("approval: list pending: %w", err)
+		return nil, fmt.Errorf("approval: list: %w", err)
 	}
 	return out, nil
 }
@@ -245,18 +302,35 @@ func (s *Service) ExpireStale(ctx context.Context) (int, error) {
 	return int(n), nil
 }
 
+// requesters drops empty and repeated ids, keeping the order.
+func requesters(ids []event.ID) []event.ID {
+	var out []event.ID
+	for _, id := range ids {
+		if id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func scanApproval(sc interface{ Scan(...any) error }) (tool.Approval, error) {
 	var a tool.Approval
-	var id, status, trace, session, choice, by string
+	var id, status, trace, session, choice, by, reqs string
 	var created, expires int64
 	var resolved sql.NullInt64
 	var score sql.NullFloat64
 	if err := sc.Scan(&id, &status, &trace, &session, &a.Agent, &a.Tool, &a.Summary, &a.Args,
-		&score, &a.GuardLabel, &choice, &by, &created, &expires, &resolved); err != nil {
+		&score, &a.GuardLabel, &choice, &by, &created, &expires, &resolved, &reqs); err != nil {
 		return tool.Approval{}, err
 	}
 	if score.Valid {
 		a.GuardScore = &score.Float64
+	}
+	if reqs != "" {
+		for _, r := range strings.Split(reqs, ",") {
+			a.Requesters = append(a.Requesters, event.ID(r))
+		}
+		slices.Sort(a.Requesters)
 	}
 	a.ID, a.Status = event.ID(id), tool.ApprovalStatus(status)
 	a.TraceID, a.SessionID = event.ID(trace), event.ID(session)

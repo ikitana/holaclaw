@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -66,6 +67,10 @@ func newService(t *testing.T, opts ...Option) (*Service, *recorder) {
 	return New(newDB(t), rec, opts...), rec
 }
 
+// askers are the requesters of the approvals these tests raise: every person
+// the tests answer as.
+var askers = []event.ID{"u", "u1", "u2", "user1"}
+
 // resolveWhenPending resolves id as soon as the row exists, mimicking a human
 // answering the prompt that was just raised.
 func resolveWhenPending(t *testing.T, s *Service, id event.ID, approve bool, choice tool.GrantScope) {
@@ -87,14 +92,14 @@ func TestGrantsCRUD(t *testing.T) {
 	s, _ := newService(t)
 	ctx := context.Background()
 
-	g, err := s.AddGrant(ctx, tool.Grant{Agent: "a", Tool: "sh", Scope: tool.GrantAlways})
+	g, err := s.AddGrant(ctx, tool.Grant{Agent: "a", Tool: "sh", Scope: tool.GrantAlways, UserID: "u1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if g.ID == "" || g.CreatedAt.IsZero() {
 		t.Fatalf("grant not filled in: %+v", g)
 	}
-	if _, err := s.AddGrant(ctx, tool.Grant{Agent: "b", Tool: "sh", Scope: tool.GrantAlways}); err != nil {
+	if _, err := s.AddGrant(ctx, tool.Grant{Agent: "b", Tool: "sh", Scope: tool.GrantAlways, UserID: "u1"}); err != nil {
 		t.Fatal(err)
 	}
 	list, err := s.ListGrants(ctx, "a")
@@ -137,35 +142,39 @@ func TestMatchGrantScopes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mustGrant(tool.Grant{Agent: "a", Tool: "always", Scope: tool.GrantAlways})
-	mustGrant(tool.Grant{Agent: "a", Tool: "sess", Scope: tool.GrantSession, SessionID: "s1"})
+	mustGrant(tool.Grant{Agent: "a", Tool: "always", Scope: tool.GrantAlways, UserID: "u1"})
+	mustGrant(tool.Grant{Agent: "a", Tool: "sess", Scope: tool.GrantSession, SessionID: "s1", UserID: "u1"})
 	mustGrant(tool.Grant{Agent: "a", Tool: "task", Scope: tool.GrantTask, TaskID: "t1"})
-	mustGrant(tool.Grant{Agent: "a", Tool: "sh", Scope: tool.GrantAlways, Pattern: "git status"})
+	mustGrant(tool.Grant{Agent: "a", Tool: "sh", Scope: tool.GrantAlways, Pattern: "git status", UserID: "u1"})
 
 	cases := []struct {
-		name                            string
-		agent, tn, session, task, patrn string
-		want                            bool
+		name                                  string
+		agent, tn, session, task, user, patrn string
+		want                                  bool
 	}{
-		{"always any session", "a", "always", "sX", "", "", true},
-		{"wrong agent", "b", "always", "sX", "", "", false},
-		{"wrong tool", "a", "other", "sX", "", "", false},
-		{"session match", "a", "sess", "s1", "", "", true},
-		{"session mismatch", "a", "sess", "s2", "", "", false},
-		{"session empty", "a", "sess", "", "", "", false},
-		{"task match", "a", "task", "sX", "t1", "", true},
-		{"task mismatch", "a", "task", "sX", "t2", "", false},
-		{"task empty", "a", "task", "sX", "", "", false},
-		{"pattern prefix", "a", "sh", "sX", "", "git status -s", true},
-		{"pattern exact", "a", "sh", "sX", "", "git status", true},
-		{"pattern word boundary", "a", "sh", "sX", "", "git statusx", false},
-		{"pattern other command", "a", "sh", "sX", "", "rm -rf /", false},
-		{"pattern metacharacter", "a", "sh", "sX", "", "git status; rm -rf /", false},
-		{"pattern empty call", "a", "sh", "sX", "", "", false},
+		{"always any session", "a", "always", "sX", "", "u1", "", true},
+		{"always another person", "a", "always", "sX", "", "u2", "", false},
+		{"always nobody", "a", "always", "sX", "", "", "", false},
+		{"wrong agent", "b", "always", "sX", "", "u1", "", false},
+		{"wrong tool", "a", "other", "sX", "", "u1", "", false},
+		{"session match", "a", "sess", "s1", "", "u1", "", true},
+		{"session another person", "a", "sess", "s1", "", "u2", "", false},
+		{"session mismatch", "a", "sess", "s2", "", "u1", "", false},
+		{"session empty", "a", "sess", "", "", "u1", "", false},
+		{"task match", "a", "task", "sX", "t1", "u2", "", true},
+		{"task match with nobody", "a", "task", "sX", "t1", "", "", true},
+		{"task mismatch", "a", "task", "sX", "t2", "u1", "", false},
+		{"task empty", "a", "task", "sX", "", "u1", "", false},
+		{"pattern prefix", "a", "sh", "sX", "", "u1", "git status -s", true},
+		{"pattern exact", "a", "sh", "sX", "", "u1", "git status", true},
+		{"pattern word boundary", "a", "sh", "sX", "", "u1", "git statusx", false},
+		{"pattern other command", "a", "sh", "sX", "", "u1", "rm -rf /", false},
+		{"pattern metacharacter", "a", "sh", "sX", "", "u1", "git status; rm -rf /", false},
+		{"pattern empty call", "a", "sh", "sX", "", "u1", "", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, ok := s.MatchGrant(ctx, tc.agent, tc.tn, tc.session, tc.task, tc.patrn)
+			_, ok := s.MatchGrant(ctx, tc.agent, tc.tn, tc.session, tc.task, tc.user, tc.patrn)
 			if ok != tc.want {
 				t.Fatalf("MatchGrant = %v, want %v", ok, tc.want)
 			}
@@ -173,14 +182,80 @@ func TestMatchGrantScopes(t *testing.T) {
 	}
 }
 
+// A newer grant of someone else never hides an older one of this person:
+// the person is filtered in the query, not checked on the first row found.
+func TestMatchGrantIsNotShadowedByAnotherPerson(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s, _ := newService(t, WithNow(func() time.Time { now = now.Add(time.Second); return now }))
+	ctx := context.Background()
+	for _, g := range []tool.Grant{
+		{Agent: "a", Tool: "sh", Scope: tool.GrantAlways, UserID: "u1"},
+		{Agent: "a", Tool: "sh", Scope: tool.GrantAlways, UserID: "u2"},
+		{Agent: "a", Tool: "sh", Scope: tool.GrantSession, SessionID: "s1", UserID: "u3"},
+	} {
+		if _, err := s.AddGrant(ctx, g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g, ok := s.MatchGrant(ctx, "a", "sh", "s1", "", "u1", "")
+	if !ok || g.UserID != "u1" {
+		t.Fatalf("MatchGrant = %+v, %v; want u1's grant", g, ok)
+	}
+}
+
+func TestAddGrantNeedsThePersonItCovers(t *testing.T) {
+	s, _ := newService(t)
+	for _, scope := range []tool.GrantScope{tool.GrantSession, tool.GrantAlways} {
+		if _, err := s.AddGrant(context.Background(), tool.Grant{Agent: "a", Tool: "sh", Scope: scope, SessionID: "s1"}); err == nil {
+			t.Fatalf("a %s grant without a person was accepted", scope)
+		}
+	}
+}
+
+func TestFlushGrants(t *testing.T) {
+	s, _ := newService(t)
+	ctx := context.Background()
+	for _, g := range []tool.Grant{
+		{Agent: "a", Tool: "sh", Scope: tool.GrantAlways, UserID: "u1"},
+		{Agent: "a", Tool: "w", Scope: tool.GrantSession, SessionID: "s1", UserID: "u1"},
+		{Agent: "a", Tool: "sh", Scope: tool.GrantAlways, UserID: "u2"},
+		{Agent: "a", Tool: "sh", Scope: tool.GrantTask, TaskID: "t1"},
+	} {
+		if _, err := s.AddGrant(ctx, g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The list is what the flush would delete: never the task grant.
+	gs, err := s.PersonalGrants(ctx, "u1")
+	if err != nil || len(gs) != 2 || gs[0].UserID != "u1" || gs[1].UserID != "u1" {
+		t.Fatalf("u1's grants = %+v, %v; want u1's two", gs, err)
+	}
+	if gs, err := s.PersonalGrants(ctx, ""); err != nil || len(gs) != 3 {
+		t.Fatalf("everyone's grants = %+v, %v; want 3", gs, err)
+	}
+	if n, err := s.FlushGrants(ctx, "u1"); err != nil || n != 2 {
+		t.Fatalf("flush u1 = %d, %v; want 2", n, err)
+	}
+	if _, ok := s.MatchGrant(ctx, "a", "sh", "s1", "", "u2", ""); !ok {
+		t.Fatal("flushing u1 took u2's grant")
+	}
+	if n, err := s.FlushGrants(ctx, ""); err != nil || n != 1 {
+		t.Fatalf("flush all = %d, %v; want 1", n, err)
+	}
+	gs, _ = s.ListGrants(ctx, "a")
+	if len(gs) != 1 || gs[0].Scope != tool.GrantTask {
+		t.Fatalf("left = %+v, want only the task grant", gs)
+	}
+}
+
 func TestMatchGrantFailsClosedOnDBError(t *testing.T) {
 	s, _ := newService(t)
-	if _, err := s.AddGrant(context.Background(), tool.Grant{Agent: "a", Tool: "sh", Scope: tool.GrantAlways}); err != nil {
+	if _, err := s.AddGrant(context.Background(), tool.Grant{Agent: "a", Tool: "sh", Scope: tool.GrantAlways, UserID: "u1"}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, ok := s.MatchGrant(ctx, "a", "sh", "s1", "", ""); ok {
+	if _, ok := s.MatchGrant(ctx, "a", "sh", "s1", "", "u1", ""); ok {
 		t.Fatal("a failed lookup must report no match")
 	}
 }
@@ -192,7 +267,7 @@ func TestRequestApproved(t *testing.T) {
 	id := event.NewID()
 	resolveWhenPending(t, s, id, true, tool.GrantOnce)
 
-	got, err := s.Request(context.Background(), tool.Approval{
+	got, err := s.Request(context.Background(), tool.Approval{Requesters: askers,
 		ID: id, Agent: "a", Tool: "sh",
 		Summary: "sh: ls", Args: `{"command":"ls"}`, SessionID: "s1", TraceID: "tr1",
 	})
@@ -221,7 +296,7 @@ func TestRequestDenied(t *testing.T) {
 	s, _ := newService(t)
 	id := event.NewID()
 	resolveWhenPending(t, s, id, false, tool.GrantAlways)
-	got, err := s.Request(context.Background(), tool.Approval{ID: id, Agent: "a", Tool: "sh"})
+	got, err := s.Request(context.Background(), tool.Approval{ID: id, Requesters: askers, Agent: "a", Tool: "sh"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +313,7 @@ func TestRequestDenied(t *testing.T) {
 
 func TestRequestTimeoutDenies(t *testing.T) {
 	s, rec := newService(t, WithTimeout(40*time.Millisecond))
-	got, err := s.Request(context.Background(), tool.Approval{Agent: "a", Tool: "sh"})
+	got, err := s.Request(context.Background(), tool.Approval{Requesters: askers, Agent: "a", Tool: "sh"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +340,7 @@ func TestRequestContextCancelled(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		cancel()
 	}()
-	got, err := s.Request(ctx, tool.Approval{Agent: "a", Tool: "sh"})
+	got, err := s.Request(ctx, tool.Approval{Requesters: askers, Agent: "a", Tool: "sh"})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
 	}
@@ -281,7 +356,7 @@ func TestRequestContextCancelled(t *testing.T) {
 func TestDoubleResolve(t *testing.T) {
 	s, _ := newService(t)
 	ctx := context.Background()
-	a, err := s.insert(ctx, tool.Approval{Agent: "a", Tool: "sh"})
+	a, err := s.insert(ctx, tool.Approval{Requesters: askers, Agent: "a", Tool: "sh"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,11 +388,11 @@ func TestResolvePersistsGrants(t *testing.T) {
 	}))
 	ctx := context.Background()
 
-	sess, _ := s.insert(ctx, tool.Approval{Agent: "a", Tool: "sh", SessionID: "s1", Args: `{"command":"ls -l"}`})
+	sess, _ := s.insert(ctx, tool.Approval{Requesters: askers, Agent: "a", Tool: "sh", SessionID: "s1", Args: `{"command":"ls -l"}`})
 	if _, err := s.Resolve(ctx, sess.ID, true, tool.GrantSession, "u1"); err != nil {
 		t.Fatal(err)
 	}
-	always, _ := s.insert(ctx, tool.Approval{Agent: "a", Tool: "sh", SessionID: "s1", Args: `{"command":"ls -l"}`})
+	always, _ := s.insert(ctx, tool.Approval{Requesters: askers, Agent: "a", Tool: "sh", SessionID: "s1", Args: `{"command":"ls -l"}`})
 	if _, err := s.Resolve(ctx, always.ID, true, tool.GrantAlways, "u1"); err != nil {
 		t.Fatal(err)
 	}
@@ -329,10 +404,10 @@ func TestResolvePersistsGrants(t *testing.T) {
 	for _, g := range gs {
 		byScope[g.Scope] = g
 	}
-	if g := byScope[tool.GrantSession]; g.SessionID != "s1" || g.Pattern != "ls -l" || g.CreatedBy != "u1" {
+	if g := byScope[tool.GrantSession]; g.SessionID != "s1" || g.Pattern != "ls -l" || g.CreatedBy != "u1" || g.UserID != "u1" {
 		t.Fatalf("session grant = %+v", g)
 	}
-	if g := byScope[tool.GrantAlways]; g.SessionID != "" || g.Pattern != "ls -l" {
+	if g := byScope[tool.GrantAlways]; g.SessionID != "" || g.Pattern != "ls -l" || g.UserID != "u1" {
 		t.Fatalf("always grant = %+v", g)
 	}
 }
@@ -345,11 +420,11 @@ func TestConcurrentApprovalsAreIndependent(t *testing.T) {
 	done1 := make(chan tool.Approval, 1)
 	done2 := make(chan tool.Approval, 1)
 	go func() {
-		a, _ := s.Request(ctx, tool.Approval{ID: id1, Agent: "a", Tool: "sh", SessionID: "s1"})
+		a, _ := s.Request(ctx, tool.Approval{ID: id1, Requesters: askers, Agent: "a", Tool: "sh", SessionID: "s1"})
 		done1 <- a
 	}()
 	go func() {
-		a, _ := s.Request(ctx, tool.Approval{ID: id2, Agent: "a", Tool: "sh", SessionID: "s2"})
+		a, _ := s.Request(ctx, tool.Approval{ID: id2, Requesters: askers, Agent: "a", Tool: "sh", SessionID: "s2"})
 		done2 <- a
 	}()
 
@@ -389,7 +464,7 @@ func waitPending(t *testing.T, s *Service, n int) []tool.Approval {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		p, err := s.ListPending(context.Background())
+		p, err := s.List(context.Background(), Filter{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -405,16 +480,16 @@ func waitPending(t *testing.T, s *Service, n int) []tool.Approval {
 func TestListPending(t *testing.T) {
 	s, _ := newService(t)
 	ctx := context.Background()
-	a, _ := s.insert(ctx, tool.Approval{Agent: "a", Tool: "sh"})
-	b, _ := s.insert(ctx, tool.Approval{Agent: "a", Tool: "sh"})
-	p, err := s.ListPending(ctx)
+	a, _ := s.insert(ctx, tool.Approval{Requesters: askers, Agent: "a", Tool: "sh"})
+	b, _ := s.insert(ctx, tool.Approval{Requesters: askers, Agent: "a", Tool: "sh"})
+	p, err := s.List(ctx, Filter{})
 	if err != nil || len(p) != 2 {
 		t.Fatalf("pending = %d err=%v", len(p), err)
 	}
 	if _, err := s.Resolve(ctx, a.ID, true, tool.GrantOnce, "u"); err != nil {
 		t.Fatal(err)
 	}
-	p, _ = s.ListPending(ctx)
+	p, _ = s.List(ctx, Filter{})
 	if len(p) != 1 || p[0].ID != b.ID {
 		t.Fatalf("pending = %+v", p)
 	}
@@ -423,8 +498,8 @@ func TestListPending(t *testing.T) {
 func TestExpireStale(t *testing.T) {
 	s, _ := newService(t)
 	ctx := context.Background()
-	toolReq, _ := s.insert(ctx, tool.Approval{Agent: "a", Tool: "sh"})
-	done, _ := s.insert(ctx, tool.Approval{Agent: "a", Tool: "sh"})
+	toolReq, _ := s.insert(ctx, tool.Approval{Requesters: askers, Agent: "a", Tool: "sh"})
+	done, _ := s.insert(ctx, tool.Approval{Requesters: askers, Agent: "a", Tool: "sh"})
 	if _, err := s.Resolve(ctx, done.ID, true, tool.GrantOnce, "u1"); err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +524,7 @@ func TestExpireStale(t *testing.T) {
 func TestInsertPendsAToolCall(t *testing.T) {
 	s, rec := newService(t)
 	ctx := context.Background()
-	a, err := s.insert(ctx, tool.Approval{Agent: "a", Tool: "sh"})
+	a, err := s.insert(ctx, tool.Approval{Requesters: askers, Agent: "a", Tool: "sh"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +590,7 @@ func TestGuardVerdictIsStored(t *testing.T) {
 func TestRequestEventCapsArgs(t *testing.T) {
 	s, rec := newService(t)
 	long := strings.Repeat("x", 2000)
-	a, err := s.insert(context.Background(), tool.Approval{Agent: "a", Tool: "sh", Args: long})
+	a, err := s.insert(context.Background(), tool.Approval{Requesters: askers, Agent: "a", Tool: "sh", Args: long})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -545,18 +620,120 @@ func TestRequestEventCapsArgs(t *testing.T) {
 func TestInjectedClock(t *testing.T) {
 	fixed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	s, _ := newService(t, WithNow(func() time.Time { return fixed }))
-	a, err := s.insert(context.Background(), tool.Approval{Agent: "a", Tool: "sh"})
+	a, err := s.insert(context.Background(), tool.Approval{Requesters: askers, Agent: "a", Tool: "sh"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !a.CreatedAt.Equal(fixed) || !a.ExpiresAt.Equal(fixed.Add(DefaultTimeout)) {
 		t.Fatalf("clock not injected: %+v", a)
 	}
-	g, err := s.AddGrant(context.Background(), tool.Grant{Agent: "a", Tool: "sh", Scope: tool.GrantAlways})
+	g, err := s.AddGrant(context.Background(), tool.Grant{Agent: "a", Tool: "sh", Scope: tool.GrantAlways, UserID: "u1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !g.CreatedAt.Equal(fixed) {
 		t.Fatalf("grant clock = %v", g.CreatedAt)
+	}
+}
+
+// Only a requester answers, owners and admins included: the role of whoever
+// answers plays no part here.
+func TestOnlyARequesterResolves(t *testing.T) {
+	s, _ := newService(t)
+	ctx := context.Background()
+	a, err := s.insert(ctx, tool.Approval{Requesters: []event.ID{"alice", "bob", "alice", ""}, Agent: "a", Tool: "sh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored, _ := s.Get(ctx, a.ID); !slices.Equal(stored.Requesters, []event.ID{"alice", "bob"}) {
+		t.Fatalf("requesters = %q, want alice and bob once each", stored.Requesters)
+	}
+	for _, by := range []event.ID{"owner", ""} {
+		if _, err := s.Resolve(ctx, a.ID, true, tool.GrantAlways, by); !errors.Is(err, ErrNotRequester) {
+			t.Fatalf("resolve by %q: err = %v, want ErrNotRequester", by, err)
+		}
+	}
+	if stored, _ := s.Get(ctx, a.ID); stored.Status != tool.ApprovalPending {
+		t.Fatalf("a refused answer changed the approval: %+v", stored)
+	}
+	// Any sender of a coalesced turn answers it.
+	got, err := s.Resolve(ctx, a.ID, true, tool.GrantAlways, "bob")
+	if err != nil || got.ResolvedBy != "bob" {
+		t.Fatalf("resolve by bob = %+v, %v", got, err)
+	}
+	if _, ok := s.MatchGrant(ctx, "a", "sh", "", "", "bob", ""); !ok {
+		t.Fatal("bob's always is not his grant")
+	}
+	if _, ok := s.MatchGrant(ctx, "a", "sh", "", "", "alice", ""); ok {
+		t.Fatal("bob's always covered alice")
+	}
+	// Settled: a requester gets ErrNotPending, anyone else still ErrNotRequester.
+	if _, err := s.Resolve(ctx, a.ID, false, "", "alice"); !errors.Is(err, ErrNotPending) {
+		t.Fatalf("err = %v, want ErrNotPending", err)
+	}
+	if _, err := s.Resolve(ctx, a.ID, false, "", "owner"); !errors.Is(err, ErrNotRequester) {
+		t.Fatalf("err = %v, want ErrNotRequester", err)
+	}
+}
+
+// An approval nobody requested, a guest's, can only expire.
+func TestApprovalWithoutRequestersExpires(t *testing.T) {
+	s, _ := newService(t, WithTimeout(100*time.Millisecond))
+	id := event.NewID()
+	refused := make(chan error, 1)
+	go func() {
+		waitPending(t, s, 1)
+		_, err := s.Resolve(context.Background(), id, true, tool.GrantOnce, "owner")
+		refused <- err
+	}()
+	got, err := s.Request(context.Background(), tool.Approval{ID: id, Agent: "a", Tool: "sh"})
+	if err != nil || got.Status != tool.ApprovalExpired {
+		t.Fatalf("got %+v, %v; want expired", got, err)
+	}
+	if err := <-refused; !errors.Is(err, ErrNotRequester) {
+		t.Fatalf("resolve err = %v, want ErrNotRequester", err)
+	}
+}
+
+func TestListFilters(t *testing.T) {
+	now := time.Now()
+	s, _ := newService(t, WithNow(func() time.Time { now = now.Add(time.Second); return now }))
+	ctx := context.Background()
+	mine, _ := s.insert(ctx, tool.Approval{Requesters: []event.ID{"alice"}, Agent: "a", Tool: "sh"})
+	shared, _ := s.insert(ctx, tool.Approval{Requesters: []event.ID{"alice", "bob"}, Agent: "a", Tool: "sh"})
+	theirs, _ := s.insert(ctx, tool.Approval{Requesters: []event.ID{"bob"}, Agent: "a", Tool: "sh"})
+	if _, err := s.Resolve(ctx, shared.ID, false, "", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	ids := func(f Filter) []event.ID {
+		t.Helper()
+		list, err := s.List(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []event.ID
+		for _, a := range list {
+			out = append(out, a.ID)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name string
+		f    Filter
+		want []event.ID
+	}{
+		{"everyone's pending", Filter{}, []event.ID{mine.ID, theirs.ID}},
+		{"alice's pending", Filter{Requester: "alice"}, []event.ID{mine.ID}},
+		{"alice's resolved", Filter{Requester: "alice", Status: Resolved}, []event.ID{shared.ID}},
+		{"alice's all", Filter{Requester: "alice", Status: All}, []event.ID{mine.ID, shared.ID}},
+		{"everyone's all", Filter{Status: All}, []event.ID{mine.ID, shared.ID, theirs.ID}},
+		{"nobody's", Filter{Requester: "carol", Status: All}, nil},
+	} {
+		if got := ids(tc.f); !slices.Equal(got, tc.want) {
+			t.Errorf("%s = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if _, err := s.List(ctx, Filter{Status: "done"}); err == nil {
+		t.Fatal("an unknown status was accepted")
 	}
 }

@@ -30,8 +30,8 @@ func (h *handlers) GetStatus(w http.ResponseWriter, r *http.Request) {
 	if h.b.Sessions != nil {
 		out.SessionsActive = h.b.Sessions.Active()
 	}
-	if h.b.Approvals != nil {
-		if pending, err := h.b.Approvals.ListPending(r.Context()); err == nil {
+	if f, ok := approvalFilter(r.Context()); h.b.Approvals != nil && ok {
+		if pending, err := h.b.Approvals.List(r.Context(), f); err == nil {
 			out.PendingApprovals = ptr(len(pending))
 		}
 	}

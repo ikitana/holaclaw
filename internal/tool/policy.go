@@ -93,8 +93,8 @@ type GrantScope string
 
 const (
 	GrantOnce    GrantScope = "once"    // not persisted
-	GrantSession GrantScope = "session" // this session only
-	GrantAlways  GrantScope = "always"  // this agent, any session
+	GrantSession GrantScope = "session" // this session only, for one person
+	GrantAlways  GrantScope = "always"  // this agent, any session, for one person
 	GrantTask    GrantScope = "task"    // set at task creation, scoped to that task
 )
 
@@ -107,6 +107,7 @@ type Grant struct {
 	Scope     GrantScope
 	SessionID event.ID // GrantSession
 	TaskID    event.ID // GrantTask
+	UserID    event.ID // GrantSession, GrantAlways: the person it covers
 	CreatedBy event.ID
 	CreatedAt time.Time
 }
@@ -137,6 +138,8 @@ type Approval struct {
 	// without one.
 	GuardScore *float64
 	GuardLabel GuardLabel
+	// Requesters are the people who asked, the only ones who may answer.
+	Requesters []event.ID
 	// Resolution.
 	Choice     GrantScope // once | session | always (approved only)
 	ResolvedBy event.ID

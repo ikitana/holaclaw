@@ -15,10 +15,12 @@ import (
 // GrantMatcher looks up persisted grants. approval.Service implements it; the
 // gate keeps the dependency one-way (approval imports tool, never the reverse).
 type GrantMatcher interface {
-	// MatchGrant reports the first grant of agent for toolName whose scope and
-	// pattern cover this call. A lookup failure reports no match: grants only
-	// ever turn Ask into Allow, so failing closed means asking the human.
-	MatchGrant(ctx context.Context, agent, toolName, sessionID, taskID, pattern string) (Grant, bool)
+	// MatchGrant reports a grant of agent for toolName whose scope and pattern
+	// cover this call: a task grant for its task, a session or always grant
+	// only for userID, the person it covers. A lookup failure reports no
+	// match: grants only ever turn Ask into Allow, so failing closed means
+	// asking the human.
+	MatchGrant(ctx context.Context, agent, toolName, sessionID, taskID, userID, pattern string) (Grant, bool)
 }
 
 // AlwaysAsker is implemented by a tool whose calls a person must approve
@@ -396,14 +398,12 @@ func (g *gate) rules(ctx context.Context, c Call, risk Risk, grantOnly bool) (De
 			}
 		}
 	}
-	// Grants never apply to guests, and an "always" grant covers only the
-	// person who approved it: one owner saying "always" in their own DM must
-	// not turn ask into allow for every other user of the agent.
+	// Grants never apply to guests, and a session or always grant covers only
+	// the person who answered: one person saying "always" must not turn ask
+	// into allow for the rest of a room or every other user of the agent.
 	if g.cfg.Grants != nil && c.Role != RoleGuest {
-		if gr, ok := g.cfg.Grants.MatchGrant(ctx, c.Agent, c.Name, string(c.SessionID), string(c.TaskID), cmd); ok {
-			if gr.Scope != GrantAlways || (gr.CreatedBy != "" && gr.CreatedBy == c.UserID) {
-				return Allow, "grant"
-			}
+		if _, ok := g.cfg.Grants.MatchGrant(ctx, c.Agent, c.Name, string(c.SessionID), string(c.TaskID), string(c.UserID), cmd); ok {
+			return Allow, "grant"
 		}
 	}
 	return Ask, "ask"
@@ -425,6 +425,7 @@ func (g *gate) ask(ctx context.Context, c gateCall, risk Risk, reason string, v 
 	req := Approval{
 		TraceID: c.TraceID, SessionID: c.SessionID,
 		Agent: c.Agent, Tool: c.Name, Summary: verdictPrefix(v) + g.summary(c.Call, risk), Args: string(c.Args),
+		Requesters: c.Requesters,
 	}
 	if v != nil {
 		score := v.Score

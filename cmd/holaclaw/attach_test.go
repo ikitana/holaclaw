@@ -24,6 +24,7 @@ import (
 	"holaclaw/internal/event"
 	"holaclaw/internal/provider"
 	"holaclaw/internal/testmodel"
+	"holaclaw/internal/tool"
 )
 
 // These tests run the CLI against a real daemon with a scripted model: the
@@ -463,6 +464,64 @@ func TestStatusAndApprovalsAgainstTheDaemon(t *testing.T) {
 	code, out, _ = runCLI(t, "", "approvals", "--config", e.dir)
 	if code != 0 || !strings.Contains(out, "no pending approvals") {
 		t.Errorf("approvals: exit = %d, out = %q", code, out)
+	}
+	code, out, _ = runCLI(t, "", "approvals", "--status", "all", "--config", e.dir)
+	if code != 0 || !strings.Contains(out, "no approvals") {
+		t.Errorf("approvals --status all: exit = %d, out = %q", code, out)
+	}
+	if code, _, errOut := runCLI(t, "", "approvals", "--status", "done", "--config", e.dir); code == 0 || !strings.Contains(errOut, "--status") {
+		t.Errorf("approvals --status done: exit = %d, stderr = %q", code, errOut)
+	}
+}
+
+func TestApprovalsGrantsAgainstTheDaemon(t *testing.T) {
+	e := startDaemon(t, "", "")
+	ctx := context.Background()
+	owner, err := e.daemon.Auth.Owner(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := func(user event.ID) {
+		t.Helper()
+		if _, err := e.daemon.Approvals.AddGrant(ctx, tool.Grant{Agent: "main", Tool: "exec", Scope: tool.GrantAlways, UserID: user}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant(owner.ID)
+	grant("someone-else")
+	code, out, errOut := runCLI(t, "", "approvals", "grants", "list", "--config", e.dir)
+	if code != 0 || !strings.Contains(out, string(owner.ID)) || !strings.Contains(out, "someone-else") || !strings.Contains(out, "always") {
+		t.Fatalf("approvals grants list: exit = %d\n%s%s", code, out, errOut)
+	}
+	code, out, errOut = runCLI(t, "", "approvals", "grants", "list", "--user", "someone-else", "--config", e.dir)
+	if code != 0 || strings.Contains(out, string(owner.ID)) || !strings.Contains(out, "someone-else") {
+		t.Fatalf("approvals grants list --user: exit = %d\n%s%s", code, out, errOut)
+	}
+	if code, _, _ = runCLI(t, "", "approvals", "grants", "flush", "--all", "--user", "someone-else", "--config", e.dir); code == 0 {
+		t.Fatal("approvals grants flush took --all and --user together")
+	}
+	// The socket is the owner: without a flag, it flushes only its own.
+	code, out, errOut = runCLI(t, "", "approvals", "grants", "flush", "--config", e.dir)
+	if code != 0 || !strings.Contains(out, "grants deleted: 1") {
+		t.Fatalf("approvals grants flush: exit = %d\n%s%s", code, out, errOut)
+	}
+	code, out, errOut = runCLI(t, "", "approvals", "grants", "list", "--config", e.dir)
+	if code != 0 || strings.Contains(out, string(owner.ID)) || !strings.Contains(out, "someone-else") {
+		t.Fatalf("approvals grants flush took more than its own:\n%s%s", out, errOut)
+	}
+	grant(owner.ID)
+	code, out, errOut = runCLI(t, "", "approvals", "grants", "flush", "--user", "someone-else", "--config", e.dir)
+	if code != 0 || !strings.Contains(out, "grants deleted: 1") {
+		t.Fatalf("approvals grants flush --user: exit = %d\n%s%s", code, out, errOut)
+	}
+	grant("someone-else")
+	code, out, errOut = runCLI(t, "", "approvals", "grants", "flush", "--all", "--config", e.dir)
+	if code != 0 || !strings.Contains(out, "grants deleted: 2") {
+		t.Fatalf("approvals grants flush --all: exit = %d\n%s%s", code, out, errOut)
+	}
+	code, out, errOut = runCLI(t, "", "approvals", "grants", "list", "--config", e.dir)
+	if code != 0 || !strings.Contains(out, "no grants") {
+		t.Fatalf("approvals grants list after the flush: exit = %d\n%s%s", code, out, errOut)
 	}
 }
 

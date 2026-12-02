@@ -132,12 +132,50 @@ func (c *Client) AbortSession(ctx context.Context, sessionID string) error {
 	return c.do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/abort", nil, nil)
 }
 
-func (c *Client) ListApprovals(ctx context.Context) ([]gen.Approval, error) {
+// ListApprovals lists the caller's approvals, everyone's at admin scope.
+// status is pending, resolved or all; "" is pending.
+func (c *Client) ListApprovals(ctx context.Context, status string) ([]gen.Approval, error) {
 	var out struct {
 		Approvals []gen.Approval `json:"approvals"`
 	}
-	err := c.do(ctx, http.MethodGet, "/approvals", nil, &out)
+	path := "/approvals"
+	if status != "" {
+		path += "?status=" + url.QueryEscape(status)
+	}
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
 	return out.Approvals, err
+}
+
+// ListGrants lists the caller's session and always grants; with an admin
+// token, everyone's when user is empty, or one identity's.
+func (c *Client) ListGrants(ctx context.Context, user string) ([]gen.Grant, error) {
+	var out struct {
+		Grants []gen.Grant `json:"grants"`
+	}
+	err := c.do(ctx, http.MethodGet, grantsPath(user), nil, &out)
+	return out.Grants, err
+}
+
+// FlushGrants deletes the caller's session and always grants, or one
+// identity's, or everyone's with all; the last two take an admin token. It
+// reports how many went.
+func (c *Client) FlushGrants(ctx context.Context, user string, all bool) (int, error) {
+	var out struct {
+		Deleted int `json:"deleted"`
+	}
+	path := grantsPath(user)
+	if all {
+		path = "/grants?all=true"
+	}
+	err := c.do(ctx, http.MethodDelete, path, nil, &out)
+	return out.Deleted, err
+}
+
+func grantsPath(user string) string {
+	if user == "" {
+		return "/grants"
+	}
+	return "/grants?user=" + url.QueryEscape(user)
 }
 
 func (c *Client) ResolveApproval(ctx context.Context, id string, in gen.ApprovalResolve) (gen.Approval, error) {

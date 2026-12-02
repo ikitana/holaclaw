@@ -68,6 +68,7 @@ type reactRig struct {
 	ch   *reactChannel
 	sess store.Session
 	ev   *recSink
+	user event.ID // nina, the plain user on fake:2
 }
 
 type recSink struct {
@@ -108,17 +109,23 @@ func newReactRig(t *testing.T, ch channel.Channel, rc *reactChannel) *reactRig {
 		t.Fatal(err)
 	}
 	storetest.Bind(t, st, "fake", []string{"fake:2"}, i.ID, "Nina")
-	return &reactRig{d: d, cs: &channels{d: d, byName: map[string]channel.Channel{"fake": ch}}, ch: rc, sess: sess, ev: ev}
+	return &reactRig{d: d, cs: &channels{d: d, byName: map[string]channel.Channel{"fake": ch}}, ch: rc, sess: sess, ev: ev, user: i.ID}
 }
 
-// ask raises a tool approval in the session and shows its prompt.
+// ask raises a tool approval of the owner in the session and shows its prompt.
 func (rr *reactRig) ask(t *testing.T) tool.Approval {
+	t.Helper()
+	return rr.askFor(t, rr.sess.UserID)
+}
+
+// askFor is ask with the given requesters.
+func (rr *reactRig) askFor(t *testing.T, requesters ...event.ID) tool.Approval {
 	t.Helper()
 	ctx := context.Background()
 	// A suspended tool call, as the policy gate raises it; it gives up when the
 	// test ends.
 	a := tool.Approval{ID: event.NewID(), SessionID: rr.sess.ID, Agent: "main",
-		TraceID: event.NewID(), Tool: "files.write", Summary: "write a.txt"}
+		TraceID: event.NewID(), Tool: "files.write", Summary: "write a.txt", Requesters: requesters}
 	waitCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -188,7 +195,7 @@ func TestApprovalPromptKeepsButtons(t *testing.T) {
 	}
 }
 
-// A non-admin, an unknown emoji, a removal and a stranger change nothing and
+// Someone who did not ask, an unknown emoji, a removal and a stranger change nothing and
 // get no answer. The owner's 👍🏽 approves once and is answered by name as a
 // reply to the prompt; a later change finds it settled.
 func TestApprovalByReactionRules(t *testing.T) {
@@ -196,7 +203,7 @@ func TestApprovalByReactionRules(t *testing.T) {
 	rr := newReactRig(t, rc, rc)
 	a := rr.ask(t)
 
-	rr.reaction("fake:2", "c1:1", "👍", false) // a plain user
+	rr.reaction("fake:2", "c1:1", "👍", false) // a user who did not ask
 	rr.reaction("fake:9", "c1:1", "👍", false) // a stranger
 	rr.reaction("fake:1", "c1:1", "🦄", false) // answers nothing
 	rr.reaction("fake:1", "c1:1", "", true)   // a removal
@@ -232,6 +239,42 @@ func TestApprovalByReactionRules(t *testing.T) {
 	}
 	if n := len(rc.messages()); n != 2 {
 		t.Fatalf("%d messages, a later reaction was answered", n)
+	}
+}
+
+// A plain user's approval is prompted in the chat and answered by that user;
+// the owner's reaction to it changes nothing. The always grant is hers.
+func TestApprovalAnsweredByItsRequester(t *testing.T) {
+	rc := &reactChannel{}
+	rr := newReactRig(t, rc, rc)
+	a := rr.askFor(t, rr.user)
+	if n := len(rc.messages()); n != 1 {
+		t.Fatalf("%d messages, want the prompt", n)
+	}
+	rr.reaction("fake:1", "c1:1", "👍", false) // the owner did not ask
+	if got := rr.status(t, a.ID); got.Status != tool.ApprovalPending {
+		t.Fatalf("the owner answered someone else's approval: %s", got.Status)
+	}
+	rr.reaction("fake:2", "c1:1", "✅", false)
+	if got := rr.status(t, a.ID); got.Status != tool.ApprovalApproved || got.ResolvedBy != rr.user {
+		t.Fatalf("approval = %+v", got)
+	}
+	ctx := context.Background()
+	if _, ok := rr.d.Approvals.MatchGrant(ctx, "main", "files.write", "", "", string(rr.user), ""); !ok {
+		t.Fatal("the always grant is not the user's")
+	}
+	if _, ok := rr.d.Approvals.MatchGrant(ctx, "main", "files.write", "", "", string(rr.sess.UserID), ""); ok {
+		t.Fatal("the user's always grant covers the owner")
+	}
+}
+
+// An approval nobody may answer, a guest's, is never prompted.
+func TestApprovalWithoutRequestersIsNotPrompted(t *testing.T) {
+	rc := &reactChannel{}
+	rr := newReactRig(t, buttonChannel{rc}, rc)
+	rr.askFor(t)
+	if rc.prompts != 0 || len(rc.messages()) != 0 {
+		t.Fatalf("prompted: buttons %d, texts %+v", rc.prompts, rc.messages())
 	}
 }
 

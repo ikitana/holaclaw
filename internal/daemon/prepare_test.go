@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,27 +37,32 @@ func TestActingUserTakesTheStrictestSender(t *testing.T) {
 		return out
 	}
 
+	ids := func(v ...event.ID) []event.ID { return v }
 	for _, tc := range []struct {
 		name     string
 		pending  []event.Message
 		session  event.ID
 		wantID   event.ID
 		wantRole store.Role
+		wantReqs []event.ID
 	}{
-		{"the sender, not the session owner", msg("guest"), "owner", "guest", store.RoleGuest},
-		{"the owner talking in their own session", msg("owner"), "owner", "owner", store.RoleOwner},
-		{"coalesced: the strictest wins", msg("owner", "user", "guest"), "owner", "guest", store.RoleGuest},
-		{"coalesced: order does not matter", msg("guest", "owner"), "owner", "guest", store.RoleGuest},
-		{"coalesced: admin among owners", msg("owner", "admin"), "owner", "admin", store.RoleAdmin},
-		{"no sender: the session user", nil, "admin", "admin", store.RoleAdmin},
-		{"no sender, no session user", nil, "", "", store.RoleGuest},
-		{"a user that no longer exists", msg("deleted"), "owner", "deleted", store.RoleGuest},
-		{"a deleted sender still beats the session owner", msg("owner", "deleted"), "owner", "deleted", store.RoleGuest},
+		{"the sender, not the session owner", msg("guest"), "owner", "guest", store.RoleGuest, nil},
+		{"the owner talking in their own session", msg("owner"), "owner", "owner", store.RoleOwner, ids("owner")},
+		{"coalesced: the strictest wins", msg("owner", "user", "guest"), "owner", "guest", store.RoleGuest, ids("owner", "user")},
+		{"coalesced: order does not matter", msg("guest", "owner"), "owner", "guest", store.RoleGuest, ids("owner")},
+		{"coalesced: admin among owners", msg("owner", "admin"), "owner", "admin", store.RoleAdmin, ids("owner", "admin")},
+		{"no sender: the session user", nil, "admin", "admin", store.RoleAdmin, ids("admin")},
+		{"no sender, no session user", nil, "", "", store.RoleGuest, nil},
+		{"a user that no longer exists", msg("deleted"), "owner", "deleted", store.RoleGuest, nil},
+		{"a deleted sender still beats the session owner", msg("owner", "deleted"), "owner", "deleted", store.RoleGuest, ids("owner")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			id, role := actingIdentity(tc.pending, tc.session, roleOf)
+			id, role, reqs := actingIdentity(tc.pending, tc.session, roleOf)
 			if id != tc.wantID || role != tc.wantRole {
 				t.Fatalf("actingUser = (%q, %q), want (%q, %q)", id, role, tc.wantID, tc.wantRole)
+			}
+			if !slices.Equal(reqs, tc.wantReqs) {
+				t.Fatalf("requesters = %q, want %q", reqs, tc.wantReqs)
 			}
 		})
 	}

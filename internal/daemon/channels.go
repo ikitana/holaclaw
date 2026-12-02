@@ -294,8 +294,8 @@ func (cs *channels) typing(ctx context.Context, target event.Origin) (stop func(
 }
 
 // Emit watches for tool approvals raised in a channel conversation and shows
-// the buttons there when the person talking is an owner or admin. Everyone
-// else's approvals go to the API (GUI / CLI) only.
+// the buttons there, for the turn's requesters to answer. An approval with
+// none, a guest's, is shown nowhere.
 func (cs *channels) Emit(ctx context.Context, e event.Event) {
 	if e.SessionID == "" {
 		return
@@ -324,11 +324,11 @@ func (cs *channels) prompt(ctx context.Context, e event.Event) {
 	ch := cs.byName[sess.Origin.Channel]
 	p, buttons := ch.(channel.ApprovalPrompter)
 	_, reacts := ch.(channel.Reactor)
-	if !buttons && !reacts || !cs.turnIsAdmin(ctx, sess, e.TraceID) {
+	if !buttons && !reacts {
 		return
 	}
 	a, err := cs.d.Approvals.Get(ctx, attrs.ID)
-	if err != nil || a.Status != tool.ApprovalPending {
+	if err != nil || a.Status != tool.ApprovalPending || len(a.Requesters) == 0 {
 		return
 	}
 	target := sess.Origin
@@ -465,7 +465,7 @@ func (cs *channels) React(ctx context.Context, c tool.Call, e string) error {
 }
 
 // turnIsAdmin reports whether the turn behind a trace acts as an owner or admin,
-// so its approvals and takeovers may be shown in its conversation. A room
+// so its takeovers may be shown in its conversation. A room
 // holds no role, so in a room's session the answer comes from who the turn
 // answers: the router.resolved events of its trace, each of them an owner or
 // admin, the strictest sender of a coalesced turn included. No such event means
@@ -504,8 +504,8 @@ func (cs *channels) isAdmin(ctx context.Context, id event.ID) bool {
 }
 
 // resolveApproval handles a button press. The presser is identified from the
-// platform callback, never from the button payload, and must be owner or admin.
-// It reports whether the press resolved the approval.
+// platform callback, never from the button payload, and must be one of the
+// approval's requesters. It reports whether the press resolved the approval.
 func (cs *channels) resolveApproval(ctx context.Context, channelName string, id event.ID, choice string, from []string) bool {
 	_, ok := cs.approve(ctx, channelName, id, choice, from)
 	return ok
@@ -514,9 +514,8 @@ func (cs *channels) resolveApproval(ctx context.Context, channelName string, id 
 // approve is resolveApproval that also names who answered.
 func (cs *channels) approve(ctx context.Context, channelName string, id event.ID, choice string, from []string) (store.Identity, bool) {
 	i, err := cs.d.Auth.Resolve(ctx, channelName, from)
-	if err != nil || !cs.isAdmin(ctx, i.ID) {
-		// Anyone in a room can react to a prompt: routine, not a warning.
-		cs.d.log.Debug("approval answer ignored: not an owner or admin", "channel", channelName)
+	if err != nil || i.Disabled() {
+		cs.d.log.Debug("approval answer ignored: unknown or disabled sender", "channel", channelName)
 		return store.Identity{}, false
 	}
 	var approve bool
@@ -530,10 +529,14 @@ func (cs *channels) approve(ctx context.Context, channelName string, id event.ID
 		return store.Identity{}, false
 	}
 	if _, err := cs.d.Approvals.Resolve(ctx, id, approve, scope, i.ID); err != nil {
-		if errors.Is(err, approval.ErrNotPending) {
+		switch {
+		case errors.Is(err, approval.ErrNotPending):
 			// Settled already: a second press or a later reaction.
 			cs.d.log.Debug("approval already settled", "approval", id)
-		} else {
+		case errors.Is(err, approval.ErrNotRequester):
+			// Anyone in a room can react to a prompt: routine, not a warning.
+			cs.d.log.Debug("approval answer ignored: not a requester", "approval", id)
+		default:
 			cs.d.log.Warn("approval resolve failed", "approval", id, "err", err)
 		}
 		return store.Identity{}, false

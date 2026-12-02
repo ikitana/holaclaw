@@ -337,7 +337,7 @@ func (te *tgEnv) tgSession(conversation string) gen.Session {
 // approvals lists what is pending.
 func (te *tgEnv) approvals() []gen.Approval {
 	te.t.Helper()
-	as, err := te.client.ListApprovals(te.ctx)
+	as, err := te.client.ListApprovals(te.ctx, "")
 	if err != nil {
 		te.t.Fatalf("list approvals: %v", err)
 	}

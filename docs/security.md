@@ -126,7 +126,10 @@ own identity.
 | Traces | of its sessions | any, by id | any, by id | any |
 | Status, agents, models, channels, skills; watching the browser | yes | yes | yes | yes |
 | Rotate its own token | yes | yes | yes | no token |
-| Approvals: list and answer | no | yes | yes | yes |
+| Approvals: list | the ones it requested | everyone's | everyone's | everyone's |
+| Approvals: answer | the ones it requested (§5) | the same | the same | the same |
+| Grants: list | its own | everyone's, or one identity's | the same | the same |
+| Grants: flush | its own | its own; one identity's or everyone's when asked (§5) | the same | the same |
 | Identities, invites and tokens | no | yes, except acting on the owner | yes | yes |
 | Tasks, memory, connectors, credentials, channel and provider logins, skill changes, backups, browser takeover | no | yes | yes | yes |
 
@@ -136,9 +139,9 @@ or revoking one of its tokens (owner tokens, above). Nobody updates, disables
 or deletes the owner.
 
 Inside a conversation, the role decides and the scope plays no part: an
-owner or admin answers approvals in the chat (§5), may save shared memory
-notes and gets `skill.save` and `skill.forget` (§4); a `user` gets none of
-these.
+owner or admin may save shared memory notes and gets `skill.save` and
+`skill.forget` (§4); a `user` gets neither. Everyone but a guest answers
+their own approvals there (§5).
 
 ## 4. Tools and policies
 
@@ -259,15 +262,23 @@ turn the `ask` or `guard` into `allow`.
 ## 5. Approvals and grants
 
 An `ask` suspends only the session it belongs to, and is stored in the
-database as an approval, with who answered it and how.
+database as an approval, with who requested it, who answered and how.
 
-- **Who answers.** An owner or admin. In a channel conversation whose turn was
-  started by an owner or admin, the prompt appears there: buttons where the
-  platform has them (Telegram, Slack, Google Chat), else a text prompt
-  answered by reaction, 👍 once · 🔁 session · ✅ always · 👎 deny. Anyone
-  else's approvals go to the API only: `holaclaw approvals`, `holaclaw
-  approve`, `holaclaw deny`, or the GUI (`admin` scope). The first answer
-  wins.
+- **Who answers.** The requesters: the senders of the turn that raised it, so
+  one person, or several when a turn coalesced messages from more than one.
+  A guest is never a requester. Nobody else answers it, owners and admins
+  included: they can't read the conversation it came from. An approval with
+  no requester, a guest's, is shown nowhere and expires.
+- **Where.** In the channel conversation the turn came from: buttons where
+  the platform has them (Telegram, Slack, Google Chat), else a text prompt
+  answered by reaction, 👍 once · 🔁 session · ✅ always · 👎 deny. In a room
+  everyone sees the prompt, and only a requester's press or reaction counts.
+  Also over the API with any token: `holaclaw approvals`, `holaclaw approve`,
+  `holaclaw deny`, or the GUI. The first answer wins.
+- **History.** `holaclaw approvals` lists pending approvals; `--status
+  resolved` or `all` lists the answered and expired ones too, with who
+  answered and how. A `client` token lists the approvals it requested, an
+  `admin` token everyone's.
 - **The prompt** names the tool and, for `exec`, the command, capped at 200
   bytes. A guard verdict goes first: `[guard: 0.12 destructive] exec: rm -rf
   build`. Square brackets in the arguments are replaced, so they can't
@@ -276,17 +287,28 @@ database as an approval, with who answered it and how.
 - **Timeout.** An approval waits 5 minutes. A timeout is a deny. A restart
   expires every pending approval, since nothing is waiting on it any more.
 
-An approval answered `session` or `always` is kept as a grant:
+An approval answered `session` or `always` is kept as a grant for **the
+person who answered**, the only one it covers:
 
 | Scope | Covers |
 |---|---|
 | `once` | this call only; nothing is kept |
-| `session` | this tool in this session |
-| `always` | this tool in any session of the agent, for **the person who approved it only** |
+| `session` | this tool in this session, for the person who answered |
+| `always` | this tool in any session of the agent, for the person who answered |
 | `task` | this tool in one task, set when the task is created ([tasks.md](tasks.md)) |
+
+So in a room, one person's `session` leaves everyone else in it asked. A
+turn looks grants up for the person it runs as: its sender, or the strictest
+of its senders when it coalesced several (§2).
 
 For `exec`, a grant carries the command as a prefix pattern, matched like
 `exec_allow` (§4). Grants never apply to guests, and never lift a `deny`.
+
+`holaclaw approvals grants list` shows your `session` and `always` grants,
+and `holaclaw approvals grants flush` deletes them, with an admin token too.
+An admin token also covers one identity's with `--user <id>`; the list shows
+everyone's by default, and the flush deletes everyone's only with `--all`.
+Task grants stay with their task. Deleting an identity deletes its grants.
 
 ## 6. The guard model
 
@@ -572,7 +594,8 @@ The events are listed in [events.md](reference/events.md).
 - **The guard sees arguments.** A cloud guard sends up to 1500 bytes of every
   non-read call's arguments to its provider. There is no switch to send only
   metadata.
-- **Approvals wait for an owner or admin.** A user's call waits on someone
-  else; nobody answering in 5 minutes is a deny.
+- **People approve their own calls.** An `ask` is a question to the person
+  who asked for the call, a `user` included, not a check by an admin. What a
+  user must not do is a `deny` in the policy, not an `ask`.
 - **The taint score is a model's opinion.** It is short-circuited to 1 on any
   failure, but a steering text that scores low still runs unescalated.

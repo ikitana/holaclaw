@@ -64,7 +64,10 @@ type Call struct {
 	Agent     string
 	UserID    event.ID
 	Role      string       // owner | admin | user | guest
-	Origin    event.Origin // trusted envelope origin; delivery targets derive from it
+	// Requesters are who may answer an approval this call raises: the turn's
+	// senders, guests left out.
+	Requesters []event.ID
+	Origin   event.Origin // trusted envelope origin; delivery targets derive from it
 	RunKind   RunKind
 	TaskID    event.ID // set for task runs, used to look up scoped grants
 	Tainted   bool     // untrusted content entered this turn
