@@ -509,7 +509,7 @@ func TestGuardEventAttrs(t *testing.T) {
 	if !found {
 		t.Fatal("no guard.decision event")
 	}
-	if a.Mode != GuardAuto || a.Score != 0.93 || a.UsageAttrs == nil || a.Cost == nil || *a.Cost != 20000 ||
+	if a.Mode != GuardAuto || a.Score != 0.93 || a.Label != LabelBenign || a.UsageAttrs == nil || a.Cost == nil || *a.Cost != 20000 ||
 		a.PromptTokens != 120 || a.CompletionTokens != 4 {
 		t.Errorf("attrs = %+v", a)
 	}
@@ -560,6 +560,9 @@ func TestGuardReasonSaysBelowThreshold(t *testing.T) {
 			}
 			if a.Reason != tc.want || a.Decision != tc.final {
 				t.Errorf("reason = %q, decision = %s; want %q, %s", a.Reason, a.Decision, tc.want, tc.final)
+			}
+			if a.Label != tc.v.Label {
+				t.Errorf("label = %q, want %q", a.Label, tc.v.Label)
 			}
 		})
 	}

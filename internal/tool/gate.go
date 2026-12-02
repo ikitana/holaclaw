@@ -118,8 +118,9 @@ type decisionAttrs struct {
 // never counted as a call (event.UsageTypes).
 type guardAttrs struct {
 	decisionAttrs
-	Mode  GuardMode `json:"mode"` // @Deprecated DEP001: its own type once GuardMode goes
-	Score float64   `json:"score"`
+	Mode  GuardMode  `json:"mode"` // @Deprecated DEP001: its own type once GuardMode goes
+	Score float64    `json:"score"`
+	Label GuardLabel `json:"label,omitempty"` // absent when the guard gave none
 	*event.UsageAttrs
 }
 
@@ -143,7 +144,7 @@ func (g *gate) emitGuard(ctx context.Context, c gateCall, risk Risk, d Decision,
 		decisionAttrs: decisionAttrs{
 			Tool: c.Name, Risk: risk, Step: "guard", Decision: d, Reason: reason, Connector: c.connector,
 		},
-		Mode: mode, Score: v.Score,
+		Mode: mode, Score: v.Score, Label: v.Label,
 	}
 	if v.Usage != nil {
 		attrs.UsageAttrs = event.Call(*v.Usage).Attrs()

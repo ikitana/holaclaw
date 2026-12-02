@@ -223,7 +223,7 @@ holaclaw trace <id>
 
 | Event | What to look for |
 |---|---|
-| `guard.decision` | one per guarded call: `tool`, `mode`, `score`, `decision`, the label in `reason`, the call's tokens and cost |
+| `guard.decision` | one per guarded call: `tool`, `mode`, `score`, `decision`, `label` (when the guard gave one), the call's tokens and cost |
 | `tool.result` | `taint_score` on an untrusted result, with the scorer's tokens and cost |
 | `browser.task.started` | `decider` is `decision`, not `chat` |
 | `browser.task.finished` | `decision_calls`, and the usage of the whole run |

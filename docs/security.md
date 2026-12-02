@@ -554,7 +554,7 @@ Every rule is in [check-rules.md](reference/check-rules.md).
 | Event | Carries |
 |---|---|
 | `policy.decision` | tool, class, step, decision, fixed reason, connector; never the arguments |
-| `guard.decision` | the same, plus mode (`auto` when the verdict decided a `guard` call, `recommend` when it was advice), score, duration and the call's usage |
+| `guard.decision` | the same, plus mode (`auto` when the verdict decided a `guard` call, `recommend` when it was advice), score, label (when the guard gave one), duration and the call's usage |
 | `approval.requested`, `approval.resolved` | the approval, the guard's `guard_score` and `guard_label`, who answered and how |
 | `tool.result` | `taint_score` of an untrusted result |
 
