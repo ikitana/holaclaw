@@ -149,7 +149,7 @@ func (a *App) Policy(agentName string) tool.Policy {
 		Tools:           map[string]tool.Decision{},
 		ExecAllow:       p.ExecAllow,
 		TaintEscalates:  p.TaintEscalates,
-		GuardMode:       tool.GuardMode(p.GuardMode),
+		GuardMode:       tool.GuardMode(p.GuardMode), // @Deprecated DEP001
 		GuardThreshold:  p.GuardThreshold,
 		TaintDecayCalls: p.TaintDecayCalls,
 	}

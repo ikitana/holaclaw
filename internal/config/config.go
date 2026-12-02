@@ -196,9 +196,13 @@ type Policy struct {
 	Task           Classes
 	ExecAllow      []string
 	TaintEscalates bool
-	// GuardMode is "recommend" (default) or "auto"; GuardThreshold is the
-	// score at or above which the guard calls a tool call safe (docs/security.md).
-	GuardMode      string
+	// GuardMode is `guard_mode`: "recommend", "auto", or "" when unset,
+	// which reads as "recommend".
+	//
+	// Deprecated: DEP001, set "guard" on the classes instead.
+	GuardMode string
+	// GuardThreshold is the score at or above which the guard calls a tool
+	// call safe (docs/security.md).
 	GuardThreshold float64
 	// TaintDecayCalls is how many tool calls after untrusted content entered
 	// the turn still count as tainted (docs/security.md); 0 means the built-in default.
@@ -884,6 +888,7 @@ func checkRoles(cfg *Config, ps *Problems) {
 					"this role needs a model with api "+quoted(want))
 			}
 		}
+		// @Deprecated DEP001: remove with policy.guard_mode.
 		if a.Policy.GuardMode == "auto" && a.Models.Guard == "" {
 			c.add(CodeMissingRequired, "models.guard", `guard_mode = "auto" without a guard role`,
 				`set models.guard, or use guard_mode = "recommend"`)
@@ -1180,7 +1185,7 @@ func loadAgentFile(name string, m map[string]any) Agent {
 			},
 			ExecAllow:       strList(pol, "exec_allow"),
 			TaintEscalates:  boolean(pol, "taint_escalates"),
-			GuardMode:       or(str(pol, "guard_mode"), "recommend"),
+			GuardMode:       str(pol, "guard_mode"), // @Deprecated DEP001
 			GuardThreshold:  floating(pol, "guard_threshold", 0.7),
 			TaintDecayCalls: integerOr(pol, "taint_decay_calls", 3),
 			TaintThreshold:  floating(pol, "taint_threshold", 0.5),

@@ -1,7 +1,7 @@
 // Package guard is the optional guard model of the policy pipeline
 // (docs/models.md, docs/security.md): a classifier that scores how safe one tool call is
 // to run unasked. It never sees a Deny, and what its verdict may change is
-// decided by the gate from Policy.GuardMode, never here.
+// decided by the gate from the policy, never here.
 //
 // Two backends, same verdict. A **chat** guard is one short, tool-less model
 // request with a fixed system prompt and a compact record of the call; the
@@ -14,9 +14,10 @@
 //
 // The model's own text never leaves this package in either backend. A verdict
 // label reaches a trace event and an approval prompt, and free text there
-// could carry instructions injected through the arguments: every label is a
-// fixed string from this package's closed set, and a `kind` that is not one of
-// the constants below is reported as unparseable rather than passed through.
+// could carry instructions injected through the arguments: every label is one
+// of tool.GuardLabel's closed set, and a `kind` outside it is reported as
+// unparseable rather than passed through. A chat guard's one word is the
+// score, and labels only a destructive call or an answer it cannot read.
 //
 // # Privacy
 //
@@ -49,24 +50,14 @@ const (
 	DefaultTimeout = 8 * time.Second
 	// DefaultDecideTimeout bounds one classification on a decision model. It is
 	// short on purpose: the guard sits on the path of every tool call, the
-	// measured round trip is ~0.4 s, and docs/security.md makes a timeout a deny in auto
-	// mode — waiting longer only delays that.
+	// measured round trip is ~0.4 s, and docs/security.md makes a timeout a deny
+	// for a `guard` class — waiting longer only delays that.
 	DefaultDecideTimeout = 2 * time.Second
 	DefaultMaxExcerpt    = 1500 // bytes of arguments sent to the classifier
 	// MaxAnswerTokens is the chat reply reserve. The answer is one word, but
 	// reasoning models spend hidden tokens before it: with 16 every answer came
 	// back empty (finish=length) and was read as "ask" (measured in the evals).
 	MaxAnswerTokens = 512
-)
-
-// Reasons are the only strings a chat guard ever reports, and
-// ReasonUnparseable is what either backend reports for an answer it cannot
-// read. They are fixed labels, never model text: a reason reaches the trace,
-// and model text could carry instructions read out of untrusted content.
-const (
-	ReasonAllow       = "guard: allow"
-	ReasonAsk         = "guard: ask"
-	ReasonUnparseable = "guard: unparseable"
 )
 
 // Options configures a guard. Model plus exactly one backend are required:
@@ -121,8 +112,8 @@ type guard struct {
 var _ tool.Guard = (*guard)(nil)
 
 // Classify scores one call. A provider or timeout error is returned as is and
-// never cached; what an error means is the gate's decision (docs/security.md: an ask in
-// recommend mode, a deny in auto mode).
+// never cached; what an error means is the gate's decision (docs/security.md:
+// a deny for a `guard` class, nothing for the others).
 func (g *guard) Classify(ctx context.Context, c tool.Call, t tool.Tool) (tool.Verdict, error) {
 	key := g.cacheKey(c, t)
 	if v, ok := g.cache.get(key); ok {
@@ -164,9 +155,9 @@ func (g *guard) chat(ctx context.Context, c tool.Call, t tool.Tool) (tool.Verdic
 	if err != nil {
 		return tool.Verdict{}, err
 	}
-	d, reason := Parse(resp.Text)
+	d, label := Parse(resp.Text)
 	u := resp.Usage
-	v := tool.Verdict{Label: reason, Usage: &u}
+	v := tool.Verdict{Label: label, Usage: &u}
 	if d == tool.Allow {
 		v.Score = 1
 	}

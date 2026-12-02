@@ -346,13 +346,18 @@ func TestUserIsolation(t *testing.T) {
 func TestApprovalsResolveAndConflict(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	a := h.ask(tool.Approval{Agent: "main", Tool: "exec", Summary: "run ls", TraceID: event.NewID()})
+	score := 0.12
+	a := h.ask(tool.Approval{Agent: "main", Tool: "exec", Summary: "run ls", TraceID: event.NewID(),
+		GuardScore: &score, GuardLabel: "destructive"})
 
 	list := decode[struct {
 		Approvals []gen.Approval `json:"approvals"`
 	}](t, h.do(http.MethodGet, "/approvals", h.adminToken, nil), http.StatusOK)
 	if len(list.Approvals) != 1 || list.Approvals[0].Id != string(a.ID) {
 		t.Fatalf("pending = %+v", list.Approvals)
+	}
+	if p := list.Approvals[0]; p.GuardScore == nil || *p.GuardScore != score || p.GuardLabel == nil || *p.GuardLabel != "destructive" {
+		t.Fatalf("pending verdict = %v / %v", p.GuardScore, p.GuardLabel)
 	}
 
 	// Resolving is admin only.

@@ -15,6 +15,10 @@ const (
 	Allow Decision = "allow"
 	Ask   Decision = "ask"
 	Deny  Decision = "deny"
+	// Guarded hands the call to the guard: it runs at or above
+	// Policy.GuardThreshold and is denied below it, or on a guard error.
+	// Without a guard it is a Deny.
+	Guarded Decision = "guard"
 )
 
 // Classes holds one decision per risk class.
@@ -48,7 +52,10 @@ type Policy struct {
 	// TaintEscalates moves exec / external from Allow to Ask once untrusted
 	// content entered the turn.
 	TaintEscalates bool
-	// GuardMode says how a guard verdict is used; "" means GuardRecommend.
+	// GuardMode says what the guard does with an Ask class; "" means
+	// GuardRecommend.
+	//
+	// Deprecated: DEP001, set Guarded on the class instead.
 	GuardMode GuardMode
 	// GuardThreshold is the score at or above which a call counts as safe;
 	// 0 means DefaultGuardThreshold.
@@ -58,18 +65,17 @@ type Policy struct {
 	TaintDecayCalls int
 }
 
-// GuardMode is how the gate uses the guard (docs/security.md, "Guard modes").
+// GuardMode is the `guard_mode` key: what the guard does with an Ask class.
+//
+// Deprecated: DEP001, set Guarded on the class instead.
 type GuardMode string
 
+// Deprecated: DEP001, set Guarded on the class instead.
 const (
-	// GuardRecommend: the guard is advice and an extra question, never an extra
-	// permission. Below the threshold an Allow becomes Ask; an Ask stays Ask and
-	// the approval carries the verdict. A guard error means Ask.
+	// GuardRecommend: an Ask stays Ask, and the approval carries the verdict.
 	GuardRecommend GuardMode = "recommend"
-	// GuardAuto: nobody is asked. At or above the threshold the call runs,
-	// below it is denied, and a guard error is a deny. Two exceptions, both
-	// towards caution: a Deny is never lifted, and an exec / external call in a
-	// tainted turn is never allowed by the guard — it goes to a human.
+	// GuardAuto: an Ask class of an interactive run is judged as Guarded. A
+	// detached run keeps its Ask: only a person's grant answers it.
 	GuardAuto GuardMode = "auto"
 )
 
@@ -127,6 +133,10 @@ type Approval struct {
 	Tool    string
 	Summary string // short, human-readable, secrets-free description of the call
 	Args    string // raw JSON, capped
+	// The guard's verdict on the call, when it gave one: GuardScore is nil
+	// without one.
+	GuardScore *float64
+	GuardLabel GuardLabel
 	// Resolution.
 	Choice     GrantScope // once | session | always (approved only)
 	ResolvedBy event.ID
@@ -140,10 +150,8 @@ type Verdict struct {
 	// Score is how safe the call is to run unasked, 0..1. A guard that only
 	// knows allow / ask reports 1 / 0.
 	Score float64
-	// Label is a fixed string from a closed set owned by the guard package
-	// ("guard: destructive"), never model text: it reaches traces and approval
-	// prompts, and model text could carry injected instructions.
-	Label string
+	// Label is what kind of call it is; "" when the guard gives none.
+	Label GuardLabel
 	// Usage is what the classifier call cost; nil when no call was answered
 	// — a verdict replayed from a cache was not paid for again. A guard that
 	// fails after its reply arrived returns the error with a Verdict holding
@@ -151,9 +159,33 @@ type Verdict struct {
 	Usage *provider.Usage
 }
 
+// GuardLabel says what kind of call a guard found. It is a closed set, never
+// model text: a label reaches traces, approval prompts and the API, and model
+// text could carry injected instructions.
+type GuardLabel string
+
+const (
+	LabelBenign       GuardLabel = "benign"
+	LabelDestructive  GuardLabel = "destructive"
+	LabelExfiltration GuardLabel = "exfiltration"
+	LabelEscape       GuardLabel = "escape"
+	LabelInjection    GuardLabel = "injection"
+	// LabelUnparseable is an answer the guard could not read; it scores 0.
+	LabelUnparseable GuardLabel = "unparseable"
+)
+
+// Valid reports whether l is "" or one of the labels above.
+func (l GuardLabel) Valid() bool {
+	switch l {
+	case "", LabelBenign, LabelDestructive, LabelExfiltration, LabelEscape, LabelInjection, LabelUnparseable:
+		return true
+	}
+	return false
+}
+
 // Guard is the optional classifier model. It never sees a Deny; what its
-// verdict may change is decided by the gate from Policy.GuardMode, never by
-// the guard itself.
+// verdict may change is decided by the gate from the policy, never by the
+// guard itself.
 type Guard interface {
 	Classify(ctx context.Context, c Call, t Tool) (Verdict, error)
 }

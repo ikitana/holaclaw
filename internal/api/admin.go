@@ -75,16 +75,23 @@ func (h *handlers) ResolveApproval(w http.ResponseWriter, r *http.Request, id ge
 }
 
 func toGenApproval(a tool.Approval) gen.Approval {
+	var label *gen.ApprovalGuardLabel
+	if a.GuardLabel != "" {
+		l := gen.ApprovalGuardLabel(a.GuardLabel)
+		label = &l
+	}
 	return gen.Approval{
-		Id:        string(a.ID),
-		Status:    gen.ApprovalStatus(a.Status),
-		TraceId:   optID(a.TraceID),
-		SessionId: optID(a.SessionID),
-		Agent:     optString(a.Agent),
-		Tool:      optString(a.Tool),
-		Summary:   optString(a.Summary),
-		CreatedAt: a.CreatedAt,
-		ExpiresAt: a.ExpiresAt,
+		Id:         string(a.ID),
+		Status:     gen.ApprovalStatus(a.Status),
+		TraceId:    optID(a.TraceID),
+		SessionId:  optID(a.SessionID),
+		Agent:      optString(a.Agent),
+		Tool:       optString(a.Tool),
+		Summary:    optString(a.Summary),
+		GuardScore: a.GuardScore,
+		GuardLabel: label,
+		CreatedAt:  a.CreatedAt,
+		ExpiresAt:  a.ExpiresAt,
 	}
 }
 

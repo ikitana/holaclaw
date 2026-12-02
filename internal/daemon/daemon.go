@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"path/filepath"
 	"slices"
@@ -113,6 +114,13 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 	// behind (a crash mid-fetch or mid-stage, an unused upload) goes.
 	if err := skill.CleanTmp(a.SkillTmp()); err != nil {
 		d.log.Warn("skill install leftovers", "error", err)
+	}
+	// @Deprecated DEP001: remove with policy.guard_mode (and the maps and
+	// slices imports, if nothing else uses them).
+	for _, name := range slices.Sorted(maps.Keys(a.Config.Agents)) {
+		if m := a.Config.Agents[name].Policy.GuardMode; m != "" {
+			d.log.Warn("policy.guard_mode is deprecated: run `holaclaw check` (DEP001)", "agent", name, "guard_mode", m)
+		}
 	}
 
 	// Event fan-out: the store first, so every streamed event has its stored id.

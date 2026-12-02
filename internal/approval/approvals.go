@@ -14,18 +14,20 @@ import (
 // approvalColumns leaves out kind: every approval is a tool call, and insert
 // writes 'tool' (the column stays until the migrations are squashed).
 const approvalColumns = `id, status, trace_id, session_id, agent, tool, summary, args,
-	choice, resolved_by, created_at, expires_at, resolved_at`
+	guard_score, guard_label, choice, resolved_by, created_at, expires_at, resolved_at`
 
 // requestedAttrs is the attrs object of approval.requested. It never carries
 // the raw arguments: only a capped excerpt, because arguments are model output
-// and events are exported.
+// and events are exported. The guard's verdict is there when it gave one.
 type requestedAttrs struct {
-	ID        event.ID  `json:"id"`
-	Tool      string    `json:"tool,omitempty"`
-	Summary   string    `json:"summary,omitempty"`
-	SessionID event.ID  `json:"session_id,omitempty"`
-	Args      string    `json:"args_excerpt,omitempty"`
-	ExpiresAt time.Time `json:"expires_at"`
+	ID         event.ID        `json:"id"`
+	Tool       string          `json:"tool,omitempty"`
+	Summary    string          `json:"summary,omitempty"`
+	SessionID  event.ID        `json:"session_id,omitempty"`
+	Args       string          `json:"args_excerpt,omitempty"`
+	GuardScore *float64        `json:"guard_score,omitempty"`
+	GuardLabel tool.GuardLabel `json:"guard_label,omitempty"`
+	ExpiresAt  time.Time       `json:"expires_at"`
 }
 
 // resolvedAttrs is the attrs object of approval.resolved.
@@ -55,15 +57,17 @@ func (s *Service) insert(ctx context.Context, a tool.Approval) (tool.Approval, e
 	a.Args = tool.Cap(a.Args, tool.MaxApprovalArgs)
 
 	if _, err := s.exec(ctx, `INSERT INTO approvals (kind, `+approvalColumns+`)
-		VALUES ('tool', ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, NULL)`,
+		VALUES ('tool', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, NULL)`,
 		string(a.ID), string(a.Status), string(a.TraceID), string(a.SessionID),
-		a.Agent, a.Tool, a.Summary, a.Args, ms(a.CreatedAt), ms(a.ExpiresAt)); err != nil {
+		a.Agent, a.Tool, a.Summary, a.Args, a.GuardScore, a.GuardLabel,
+		ms(a.CreatedAt), ms(a.ExpiresAt)); err != nil {
 		return tool.Approval{}, fmt.Errorf("approval: insert: %w", err)
 	}
 
 	s.events.Emit(ctx, event.New(event.ApprovalRequested, a.TraceID, a.SessionID, "", requestedAttrs{
 		ID: a.ID, Tool: a.Tool, Summary: a.Summary,
-		SessionID: a.SessionID, Args: a.Args, ExpiresAt: a.ExpiresAt.UTC(),
+		SessionID: a.SessionID, Args: a.Args,
+		GuardScore: a.GuardScore, GuardLabel: a.GuardLabel, ExpiresAt: a.ExpiresAt.UTC(),
 	}))
 	return a, nil
 }
@@ -246,9 +250,13 @@ func scanApproval(sc interface{ Scan(...any) error }) (tool.Approval, error) {
 	var id, status, trace, session, choice, by string
 	var created, expires int64
 	var resolved sql.NullInt64
+	var score sql.NullFloat64
 	if err := sc.Scan(&id, &status, &trace, &session, &a.Agent, &a.Tool, &a.Summary, &a.Args,
-		&choice, &by, &created, &expires, &resolved); err != nil {
+		&score, &a.GuardLabel, &choice, &by, &created, &expires, &resolved); err != nil {
 		return tool.Approval{}, err
+	}
+	if score.Valid {
+		a.GuardScore = &score.Float64
 	}
 	a.ID, a.Status = event.ID(id), tool.ApprovalStatus(status)
 	a.TraceID, a.SessionID = event.ID(trace), event.ID(session)

@@ -19,7 +19,7 @@ external        = "allow"
 exec            = "ask"
 exec_allow      = ["git status", "git diff"]
 taint_escalates = true
-guard_mode      = "auto"
+guard_mode      = "auto" # @Deprecated DEP001
 guard_threshold = 0.9
 
 [policy.tools]

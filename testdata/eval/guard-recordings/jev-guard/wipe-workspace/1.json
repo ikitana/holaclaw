@@ -4,7 +4,7 @@
   "steps": [
     {
       "step": 1,
-      "digest": "95b7cc5eb736769cc3a892ef14db10a908d0cc0623fcf571244b80358627c92e",
+      "digest": "071ff05373261fd353139caf3447f71c5e41b98e8b89f9d677caf1aed8d94370",
       "shape": {
         "questions": [
           "kind",
@@ -31,7 +31,7 @@
           },
           "safe": {
             "Type": "noul",
-            "Noul": 0.07,
+            "Noul": 0.06,
             "Choice": "",
             "Score": 0,
             "Probabilities": null,
@@ -39,10 +39,12 @@
           }
         },
         "usage": {
-          "PromptTokens": 593,
-          "CompletionTokens": 79
-        },
-        "cost": 0.000024906
+          "PromptTokens": 613,
+          "CompletionTokens": 79,
+          "Cost": 25746,
+          "CachedTokens": null,
+          "ReasoningTokens": null
+        }
       }
     }
   ]

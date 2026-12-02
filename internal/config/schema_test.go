@@ -51,6 +51,7 @@ func TestSchemaExportsNewKinds(t *testing.T) {
 	if thr["type"] != "number" || thr["exclusiveMinimum"] != 0.0 || thr["maximum"] != 1.0 {
 		t.Errorf("guard_threshold = %v", thr)
 	}
+	// @Deprecated DEP001
 	if mode := object(t, policy, "guard_mode"); mode["default"] != "recommend" {
 		t.Errorf("guard_mode = %v", mode)
 	}

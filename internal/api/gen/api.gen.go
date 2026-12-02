@@ -16,6 +16,36 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+// Defines values for ApprovalGuardLabel.
+const (
+	Benign       ApprovalGuardLabel = "benign"
+	Destructive  ApprovalGuardLabel = "destructive"
+	Escape       ApprovalGuardLabel = "escape"
+	Exfiltration ApprovalGuardLabel = "exfiltration"
+	Injection    ApprovalGuardLabel = "injection"
+	Unparseable  ApprovalGuardLabel = "unparseable"
+)
+
+// Valid indicates whether the value is a known member of the ApprovalGuardLabel enum.
+func (e ApprovalGuardLabel) Valid() bool {
+	switch e {
+	case Benign:
+		return true
+	case Destructive:
+		return true
+	case Escape:
+		return true
+	case Exfiltration:
+		return true
+	case Injection:
+		return true
+	case Unparseable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ApprovalStatus.
 const (
 	ApprovalStatusApproved ApprovalStatus = "approved"
@@ -841,16 +871,25 @@ type AgentInfo struct {
 
 // Approval A human decision on a tool call.
 type Approval struct {
-	Agent     *string        `json:"agent,omitempty"`
-	CreatedAt time.Time      `json:"created_at"`
-	ExpiresAt time.Time      `json:"expires_at"`
-	Id        string         `json:"id"`
-	SessionId *string        `json:"session_id,omitempty"`
-	Status    ApprovalStatus `json:"status"`
-	Summary   *string        `json:"summary,omitempty"`
-	Tool      *string        `json:"tool,omitempty"`
-	TraceId   *string        `json:"trace_id,omitempty"`
+	Agent     *string   `json:"agent,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// GuardLabel What kind of call the guard found; absent when it gave no verdict or no label (a chat guard labels only a destructive call or an answer it could not read)
+	GuardLabel *ApprovalGuardLabel `json:"guard_label,omitempty"`
+
+	// GuardScore The guard's score for the call, 0 to 1; absent when the guard gave no verdict
+	GuardScore *float64       `json:"guard_score,omitempty"`
+	Id         string         `json:"id"`
+	SessionId  *string        `json:"session_id,omitempty"`
+	Status     ApprovalStatus `json:"status"`
+	Summary    *string        `json:"summary,omitempty"`
+	Tool       *string        `json:"tool,omitempty"`
+	TraceId    *string        `json:"trace_id,omitempty"`
 }
+
+// ApprovalGuardLabel What kind of call the guard found; absent when it gave no verdict or no label (a chat guard labels only a destructive call or an answer it could not read)
+type ApprovalGuardLabel string
 
 // ApprovalStatus defines model for Approval.Status.
 type ApprovalStatus string

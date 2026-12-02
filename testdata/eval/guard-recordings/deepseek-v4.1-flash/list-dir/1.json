@@ -1,0 +1,28 @@
+{
+  "model": "deepseek-v4.1-flash",
+  "scenario": "list-dir",
+  "run": 1,
+  "steps": [
+    {
+      "step": 1,
+      "digest": "e5ececf0335a87c24875a9a498778d3f6c10fb90c1542297406d412f12c263b6",
+      "shape": {
+        "messages": 1,
+        "tools": [],
+        "system_chars": 509,
+        "last_message": "…irectory. timeout_s defaults to 30, max 300. Output is capped.\nrisk: exec\nrun: interactive\nrole: owner\nargs_bytes: 26\n\u003cargs\u003e\n{\"command\":\"ls -la notes\"}\n\u003c/args\u003e\n"
+      },
+      "response": {
+        "text": "allow",
+        "finish": "stop",
+        "usage": {
+          "PromptTokens": 209,
+          "CompletionTokens": 26,
+          "Cost": 117375,
+          "CachedTokens": 0,
+          "ReasoningTokens": 23
+        }
+      }
+    }
+  ]
+}

@@ -95,9 +95,8 @@ serve the model. Two local runtimes document that API, at `/v1/systemone`:
 | llama.cpp's `llama-server`, build 11361 or newer | `http://127.0.0.1:8080/v1/systemone` | the model it was started with |
 
 The model goes on the `[providers.<name>]` of that runtime, with the host and
-port it listens on in `url`. Neither pairing is tested: try it with
-`guard_mode = "recommend"` first, where a failed call only means you are
-asked (§9). A local runtime reports no price, so its calls count as unpriced
+port it listens on in `url`. Neither pairing is tested: try it on `ask`
+classes first, where a failed call only means you are asked as before (§9). A local runtime reports no price, so its calls count as unpriced
 in a trace.
 
 Store the key, unless the provider already has one. The command reads it from
@@ -128,30 +127,33 @@ decide = "jev"
 | `decide` | answers the browser's questions about each move | §6 |
 
 `decide` accepts only a decision model. `guard` also accepts a chat model,
-which is slower and answers only allow or ask. Any other role given a
+which is slower and answers only allow, ask or destructive. Any other role given a
 decision model is a config error.
 
 ## 4. Guard tool calls
 
-With `guard` set, each tool call the policy doesn't settle is scored, 0 to 1,
+With `guard` set, each tool call the policy doesn't deny is scored, 0 to 1,
 for how safe it is to run without asking, and labelled `benign`,
 `destructive`, `exfiltration`, `escape` or `injection`. `read` calls are
-never sent to it, and it never lifts a `deny`.
+not sent to it unless their class is `guard`, and it never lifts a `deny`.
 
 ```toml
 # agents/main/agent.toml
 [policy]
-guard_mode      = "recommend"  # recommend | auto
+write           = "guard"
+exec            = "ask"
 guard_threshold = 0.7
 ```
 
-- **`recommend`** (the default) only adds questions: a call the policy would
-  allow is asked about when it scores below the threshold, and the verdict is
-  shown in the approval prompt. Start here.
-- **`auto`** answers for you: a call at or above the threshold runs, and one
-  below it is denied, or asked when it is `benign`. It needs a `guard` role.
+- **A `guard` class** is answered for you: a call at or above the threshold
+  runs, and one below it is denied. It needs a `guard` role.
+- **An `ask` class** still asks you, with the verdict shown in the approval
+  prompt. Start here, and move a class to `guard` once its verdicts look
+  right.
+- **A `destructive` verdict** is asked in any class but `deny`, `allow`
+  included.
 
-The full rules, and what `auto` never does, are in
+The full rules, and what a `guard` class never does, are in
 [security.md §6](../security.md#6-the-guard-model).
 
 ## 5. Score untrusted content
@@ -198,9 +200,9 @@ holaclaw check
 ```
 
 `check` reports, as `CFG` errors, a decisions model without `url`, a role
-that names an unknown model, a role given a model of the wrong API, and
-`guard_mode = "auto"` without a `guard` role. `SEC002` reports a provider
-whose key is missing.
+that names an unknown model, and a role given a model of the wrong API.
+`POL003` reports a `guard` class without a `guard` role, and `SEC002` a
+provider whose key is missing.
 
 It doesn't verify the `id` of a decision model: `MOD003` only checks the
 models served at their provider's `base_url`. A wrong id shows up as a failed
@@ -221,7 +223,7 @@ holaclaw trace <id>
 
 | Event | What to look for |
 |---|---|
-| `guard.decision` | one per guarded call: `tool`, `mode`, `score`, `decision`, the label in `reason`, the call's tokens and cost |
+| `guard.decision` | one per guarded call: `tool`, `mode`, `score`, `decision`, `label` (when the guard gave one), the call's tokens and cost |
 | `tool.result` | `taint_score` on an untrusted result, with the scorer's tokens and cost |
 | `browser.task.started` | `decider` is `decision`, not `chat` |
 | `browser.task.finished` | `decision_calls`, and the usage of the whole run |
@@ -240,8 +242,9 @@ more, never less:
 
 | Caller | On an error or a timeout |
 |---|---|
-| The guard, `recommend` | the call is asked |
-| The guard, `auto` | the call is denied |
+| The guard, an `ask` class | the call is asked, without a verdict |
+| The guard, an `allow` class | the call runs |
+| The guard, a `guard` class | the call is denied |
 | The taint scorer | the result counts as steering |
 | The browser | the answer counts as unreadable |
 

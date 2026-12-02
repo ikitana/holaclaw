@@ -91,7 +91,7 @@ type fileSchema struct {
 }
 
 // decisions are the policy verdicts of docs/security.md.
-var decisions = []string{"allow", "ask", "deny"}
+var decisions = []string{"allow", "ask", "deny", "guard"}
 
 // The wire APIs a model can speak (docs/models.md). A model that says nothing
 // speaks "chat"; loadConfigFile fills that in, so Model.API is never empty.
@@ -124,7 +124,9 @@ var roleAPIs = map[string][]string{
 	"plan":       {apiChat},
 }
 
-// The guard modes of docs/security.md.
+// guardModes are the values of guard_mode (docs/guides/operator.md, "Deprecations").
+//
+// @Deprecated DEP001: remove with the key.
 var guardModes = []string{"recommend", "auto"}
 
 // classFields are the four risk classes a policy table decides on. Used for
@@ -250,7 +252,8 @@ var schemas = []fileSchema{
 				field{name: "task", kind: kTable, desc: "policy for detached task runs", fields: classFields("allow", "allow", "allow", "deny")},
 				field{name: "exec_allow", kind: kStringList, desc: "exec command allow-list, e.g. \"git status\""},
 				field{name: "taint_escalates", kind: kBool, desc: "untrusted content moves exec/external from allow to ask"},
-				field{name: "guard_mode", kind: kString, enum: guardModes, def: "recommend", desc: "how a guard verdict is used; \"auto\" needs a guard role"},
+				// @Deprecated DEP001: remove with the key, by a migration step (ARCHITECTURE.md §7.1).
+				field{name: "guard_mode", kind: kString, enum: guardModes, def: "recommend", desc: "deprecated (check DEP001): set \"guard\" on the classes instead; \"auto\" judges ask classes as guard and needs a guard role"},
 				field{name: "guard_threshold", kind: kFloat, def: "0.7", desc: "score at or above which the guard calls a tool call safe"},
 				field{name: "taint_decay_calls", kind: kInt, nonNeg: true, def: "3", desc: "tool calls after untrusted content enters the turn that still count as tainted"},
 				field{name: "taint_threshold", kind: kFloat, def: "0.5", desc: "taint score at or above which untrusted content escalates policy"},

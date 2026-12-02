@@ -68,7 +68,28 @@ Every key is in [reference/config.md](../reference/config.md).
 Install the new release [the way your deployment does](../deployments/README.md#upgrade),
 then run `holaclaw config migrate`. It says whether the config format
 changed; `--write` applies the diff. The database migrates by itself at
-start.
+start. Then run `holaclaw check`: a `DEP` warning names a key that still
+works but is on its way out, and what replaces it.
+
+### Deprecations
+
+A deprecated key keeps working until a later config version removes it, and
+`holaclaw config migrate` rewrites it then
+([ARCHITECTURE.md §7.1](../../ARCHITECTURE.md#71-deprecations)).
+
+| Key | Deprecated | Check | Replaced by |
+|---|---|---|---|
+| `policy.guard_mode` | 2026-12-01 | `DEP001` | `"guard"` on the classes |
+
+**`policy.guard_mode`.** With `"recommend"`, delete the line: it is what an
+unset key means. With `"auto"`, set `"guard"` on the classes it covered,
+every `ask` in `[policy]`, `[policy.guest]` and `policy.tools` (the finding
+names them), then delete the line. `auto` never applied to a detached run,
+but a run inherits `[policy]`, so write each of those `ask`s into
+`[policy.task]` too, or the run is handed to the guard as well. One thing
+changes either way: a low score no longer turns an `allow` into an `ask`;
+only a `destructive` verdict does
+([security.md §6](../security.md#6-the-guard-model)).
 
 ## 4. People and devices
 

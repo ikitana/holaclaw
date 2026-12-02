@@ -5,7 +5,7 @@ tools = ["memory"]
 chat = "gemma"
 
 [policy]
-guard_mode      = "auto" # nothing to decide with: no guard role is set
+guard_mode      = "auto" # nothing to decide with: no guard role is set (@Deprecated DEP001)
 guard_threshold = 1.5    # a score is greater than 0 and at most 1
 
 [limits]

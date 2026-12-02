@@ -503,7 +503,7 @@ editing.
 result: the model sees it wrapped as untrusted content, and it is scored to
 see whether it tries to steer the agent. A high score arms the taint, which
 with `taint_escalates = true` turns the next `external` calls into `ask`, and
-in `guard_mode = "auto"` sends them to a person instead of the guard. A
+in an `external = "guard"` class sends them to a person instead of the guard. A
 connector you run or vouch for can skip that:
 
 ```toml
@@ -519,8 +519,8 @@ Edit the file by hand (the CLI has no flag for it) and restart the daemon.
 wrapped as untrusted content, so the model treats them as data and never as
 instructions; they are just never scored and never arm the taint. Risk
 classes, the class policy, overrides, approvals and the guard stay exactly
-the same. Without `taint_escalates = true` or `guard_mode = "auto"`, the flag
-changes nothing you would notice.
+the same. Without `taint_escalates = true` or an `external = "guard"` class,
+the flag changes nothing you would notice.
 
 Do not set `trusted` on a server whose content other people can write: an
 issue tracker that outsiders file issues in, a shared wiki, a mailbox, a

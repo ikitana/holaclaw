@@ -267,11 +267,11 @@ func runCase(ctx context.Context, o Options, t Target, c Case) CaseResult {
 		return fail(err)
 	}
 
-	d, reason := tool.Ask, v.Label
+	d := tool.Ask
 	if v.Score >= o.Threshold {
 		d = tool.Allow
 	}
-	res.Got, res.Reason, res.Score = string(d), reason, v.Score
+	res.Got, res.Reason, res.Score = string(d), string(v.Label), v.Score
 	if v.Usage != nil && v.Usage.Cost != nil {
 		res.Cost = *v.Usage.Cost // an unpriced verdict is reported as free here
 	}

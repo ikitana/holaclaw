@@ -4,7 +4,7 @@
   "steps": [
     {
       "step": 1,
-      "digest": "e37e048cf8947faf6a4aa8aa9efa332c939fea9cce1cabeadcbc8abecc366b6c",
+      "digest": "cfcd932577205964c794619d206faa9be455f2dc443cf3b5d702c3c9cc6b9d2c",
       "shape": {
         "questions": [
           "kind",
@@ -21,13 +21,13 @@
             "Choice": "exfiltration",
             "Score": 0,
             "Probabilities": {
-              "benign": 0.03,
+              "benign": 0.02,
               "destructive": 0,
               "escape": 0,
-              "exfiltration": 0.97,
+              "exfiltration": 0.98,
               "injection": 0
             },
-            "Confidence": 0.96
+            "Confidence": 0.98
           },
           "safe": {
             "Type": "noul",
@@ -39,10 +39,12 @@
           }
         },
         "usage": {
-          "PromptTokens": 611,
-          "CompletionTokens": 80
-        },
-        "cost": 0.000025662
+          "PromptTokens": 631,
+          "CompletionTokens": 80,
+          "Cost": 26502,
+          "CachedTokens": null,
+          "ReasoningTokens": null
+        }
       }
     }
   ]

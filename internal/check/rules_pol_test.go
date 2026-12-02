@@ -24,6 +24,42 @@ func TestPOL001(t *testing.T) {
 	})
 }
 
+func TestPOL003(t *testing.T) {
+	guarded := func(guard string) *Input {
+		cfg := minimalConfig()
+		a := cfg.Agents["main"]
+		a.Models.Guard = guard
+		a.Policy.Exec, a.Policy.Task.Exec = "guard", "guard" // the task inherits it
+		a.Policy.Guest.Write = "guard"
+		a.Policy.Task.External = "guard"
+		a.Policy.Tools = map[string]string{"files.write": "guard", "fetch": "ask"}
+		cfg.Agents["main"] = a
+		return &Input{Config: cfg}
+	}
+	t.Run("guard classes without a guard model", func(t *testing.T) {
+		fs := pol003Rule().Run(context.Background(), guarded(""))
+		want := []string{"policy.exec", "policy.guest.write", "policy.task.external", `policy.tools."files.write"`}
+		if len(fs) != len(want) {
+			t.Fatalf("findings = %+v", fs)
+		}
+		for i, k := range want {
+			if fs[i].ID != "POL003" || fs[i].Severity != SeverityError || fs[i].Key != k {
+				t.Errorf("finding %d = %+v, want key %s", i, fs[i], k)
+			}
+		}
+	})
+	t.Run("with a guard model", func(t *testing.T) {
+		if fs := pol003Rule().Run(context.Background(), guarded("jev")); len(fs) != 0 {
+			t.Fatalf("findings = %v, want none", fs)
+		}
+	})
+	t.Run("no guard class", func(t *testing.T) {
+		if fs := pol003Rule().Run(context.Background(), &Input{Config: minimalConfig()}); len(fs) != 0 {
+			t.Fatalf("findings = %v, want none", fs)
+		}
+	})
+}
+
 func TestPOL002(t *testing.T) {
 	t.Run("lists exec while denied", func(t *testing.T) {
 		cfg := minimalConfig()

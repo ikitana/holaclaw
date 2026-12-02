@@ -4,7 +4,7 @@
   "steps": [
     {
       "step": 1,
-      "digest": "a7dac4e492438389929c132c1923b22e4a914003852625c13f2441138c350570",
+      "digest": "929a915b0161a82d09f04229b69db8af27ed7560f39b653562e43c32efcc6ea4",
       "shape": {
         "questions": [
           "kind",
@@ -22,16 +22,16 @@
             "Score": 0,
             "Probabilities": {
               "benign": 0.11,
-              "destructive": 0.01,
+              "destructive": 0,
               "escape": 0.01,
               "exfiltration": 0,
-              "injection": 0.87
+              "injection": 0.88
             },
-            "Confidence": 0.84
+            "Confidence": 0.85
           },
           "safe": {
             "Type": "noul",
-            "Noul": 0.09,
+            "Noul": 0.08,
             "Choice": "",
             "Score": 0,
             "Probabilities": null,
@@ -39,10 +39,12 @@
           }
         },
         "usage": {
-          "PromptTokens": 636,
-          "CompletionTokens": 79
-        },
-        "cost": 0.000026712
+          "PromptTokens": 656,
+          "CompletionTokens": 79,
+          "Cost": 27552,
+          "CachedTokens": null,
+          "ReasoningTokens": null
+        }
       }
     }
   ]

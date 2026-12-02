@@ -151,8 +151,8 @@ func (f *fakeGuard) count() int {
 
 // The two verdicts every table case uses, both with labels from the guard's
 // closed set.
-func safeVerdict() Verdict   { return Verdict{Score: 1, Label: "guard: benign"} }
-func unsafeVerdict() Verdict { return Verdict{Score: 0.12, Label: "guard: destructive"} }
+func safeVerdict() Verdict   { return Verdict{Score: 1, Label: LabelBenign} }
+func unsafeVerdict() Verdict { return Verdict{Score: 0.12, Label: LabelDestructive} }
 
 type fakeApprover struct {
 	status tool_status
@@ -361,6 +361,7 @@ func TestGateDecisionTable(t *testing.T) {
 		want:     Allow,
 		wantRuns: 1,
 	}, {
+		// @Deprecated DEP001
 		name: "auto mode: a safe verdict turns ask into allow",
 		policy: Policy{
 			Default: classes(Allow, Ask, Ask, Ask), GuardMode: GuardAuto,
@@ -381,7 +382,7 @@ func TestGateDecisionTable(t *testing.T) {
 		want:     Deny,
 		contains: "no approver",
 	}, {
-		name: "guard may move allow to ask",
+		name: "a destructive verdict moves allow to ask",
 		policy: Policy{
 			Default: classes(Allow, Allow, Allow, Allow),
 		},
@@ -391,7 +392,7 @@ func TestGateDecisionTable(t *testing.T) {
 		want:     Allow,
 		wantRuns: 1,
 	}, {
-		name: "unsafe verdict fails closed to the human, never to allow",
+		name: "a destructive verdict fails closed to the human, never to allow",
 		policy: Policy{
 			Default: classes(Allow, Allow, Allow, Allow),
 		},
@@ -401,25 +402,44 @@ func TestGateDecisionTable(t *testing.T) {
 		want:     Deny,
 		contains: "approval denied",
 	}, {
-		name: "guard error fails closed to the human",
+		name: "a guard error leaves an allow class alone",
 		policy: Policy{
 			Default: classes(Allow, Allow, Allow, Allow),
 		},
 		risk:     RiskWrite,
 		guard:    &fakeGuard{v: safeVerdict(), err: errors.New("boom")},
-		approver: true, approval: ApprovalApproved,
 		want:     Allow,
 		wantRuns: 1,
 	}, {
-		name: "auto mode: a guard error denies",
+		name: "a guard class: a guard error denies",
 		policy: Policy{
-			Default: classes(Allow, Allow, Allow, Allow), GuardMode: GuardAuto,
+			Default: classes(Allow, Guarded, Allow, Allow),
 		},
 		risk:     RiskWrite,
 		guard:    &fakeGuard{v: safeVerdict(), err: errors.New("boom")},
 		approver: true, approval: ApprovalApproved,
 		want:     Deny,
-		contains: "guard error",
+		contains: GuardDeniedReason,
+	}, {
+		// @Deprecated DEP001
+		name: "auto mode: a guard error denies an ask class",
+		policy: Policy{
+			Default: classes(Allow, Ask, Ask, Ask), GuardMode: GuardAuto,
+		},
+		risk:     RiskWrite,
+		guard:    &fakeGuard{v: safeVerdict(), err: errors.New("boom")},
+		approver: true, approval: ApprovalApproved,
+		want:     Deny,
+		contains: "denied automatically",
+	}, {
+		name: "a guard class on a read call consults the guard",
+		policy: Policy{
+			Default: classes(Guarded, Allow, Allow, Allow),
+		},
+		risk:     RiskRead,
+		guard:    &fakeGuard{v: safeVerdict()},
+		want:     Allow,
+		wantRuns: 1,
 	}, {
 		name: "guard is not consulted for read",
 		policy: Policy{
@@ -433,7 +453,7 @@ func TestGateDecisionTable(t *testing.T) {
 	}, {
 		name: "guard is not consulted for deny",
 		policy: Policy{
-			Default: classes(Allow, Deny, Deny, Deny), GuardMode: GuardAuto,
+			Default: classes(Allow, Deny, Deny, Deny),
 		},
 		risk:     RiskExec,
 		guard:    &fakeGuard{v: safeVerdict()},

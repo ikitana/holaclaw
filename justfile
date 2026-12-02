@@ -63,7 +63,7 @@ docs-check:
 
 # Replay the recorded guard evals offline (no network, no key).
 eval-guard:
-    go run ./tools/eval guard --model deepseek-v4-flash-free
+    go run ./tools/eval guard --model deepseek-v4.1-flash --paid
     go run ./tools/eval guard --api decisions --model jev-guard --paid
 
 # Replay the recorded taint-scorer evals offline (no network, no key).
