@@ -789,36 +789,6 @@ func (h *handlers) GetTask(w http.ResponseWriter, r *http.Request, id gen.Id) {
 	writeJSON(w, http.StatusOK, t)
 }
 
-func (h *handlers) CreateTask(w http.ResponseWriter, r *http.Request) {
-	if h.b.Tasks == nil {
-		notImplemented(w, "tasks")
-		return
-	}
-	var in gen.TaskCreate
-	if !decodeJSON(w, r, &in) {
-		return
-	}
-	p, _ := PrincipalFrom(r.Context())
-	t, err := h.b.Tasks.CreateTask(r.Context(), in, p.UserID)
-	if err != nil {
-		h.b.fail(w, "create task", err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, t)
-}
-
-func (h *handlers) DeleteTask(w http.ResponseWriter, r *http.Request, id gen.Id) {
-	if h.b.Tasks == nil {
-		notImplemented(w, "tasks")
-		return
-	}
-	if err := h.b.Tasks.DeleteTask(r.Context(), id); err != nil {
-		h.b.fail(w, "delete task", err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
 // --- channels -----------------------------------------------------------------
 
 func (h *handlers) ListChannels(w http.ResponseWriter, _ *http.Request) {

@@ -3,11 +3,12 @@ package daemon
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"holaclaw/internal/agent"
-	"holaclaw/internal/api/gen"
 	"holaclaw/internal/event"
 	"holaclaw/internal/testmodel"
+	"holaclaw/internal/tool"
 )
 
 // A task that reports to a chat hands its reply to that chat as data: the
@@ -21,13 +22,12 @@ func TestTaskResultIsRelayedByTheChatTurn(t *testing.T) {
 	chat := e.session("t-task")
 	evs := e.watch(chat.Id)
 
-	in := gen.TaskCreate{Name: ptrOf("digest"), Prompt: "Summarise my unread notifications."}
-	in.Schedule.Kind = "now"
-	in.Delivery = &struct {
-		Kind      gen.TaskCreateDeliveryKind `json:"kind"`
-		SessionId *string                    `json:"session_id,omitempty"`
-	}{Kind: "session", SessionId: &chat.Id}
-	task, err := e.daemon.Backend.Tasks.CreateTask(e.ctx, in, event.ID(e.ownerID()))
+	// The task comes from the chat's agent, so the test calls what its tool calls.
+	call := tool.Call{
+		Agent: chat.Agent, SessionID: event.ID(chat.Id), UserID: event.ID(e.ownerID()),
+		Role: "owner", RunKind: tool.RunInteractive,
+	}
+	taskID, _, err := e.daemon.App.Tasks.CreateFromTool(e.ctx, call, "digest", "Summarise my unread notifications.", "", time.Time{})
 	if err != nil {
 		t.Fatalf("create task: %v", err)
 	}
@@ -45,8 +45,8 @@ func TestTaskResultIsRelayedByTheChatTurn(t *testing.T) {
 		t.Fatalf("history roles = %v", got)
 	}
 	result := msgs[0]
-	if result.Task == nil || result.Task.Id != task.Id || result.Task.Name == nil || *result.Task.Name != "digest" {
-		t.Fatalf("result message task = %+v, want %s (digest)", result.Task, task.Id)
+	if result.Task == nil || result.Task.Id != taskID || result.Task.Name == nil || *result.Task.Name != "digest" {
+		t.Fatalf("result message task = %+v, want %s (digest)", result.Task, taskID)
 	}
 	if got := text(result); got != "3 unread: two reviews, one mention" {
 		t.Errorf("result text = %q", got)

@@ -156,7 +156,8 @@ their own approvals there (§5).
 | `react` | read | offered only on a channel with reactions; the target is the turn's own message |
 | `skill.load` | read | the agent's skills ([skills.md](skills.md)) |
 | `skill.save`, `skill.forget` | write | offered only to an owner or admin, never in a task |
-| `task.create` | write | [tasks.md](tasks.md) |
+| `task.list` | read | the caller's own tasks; refused for guests ([tasks.md](tasks.md)) |
+| `task.create`, `task.cancel` | write | [tasks.md](tasks.md) |
 | `fetch` | external | GET over `http` or `https`; private, loopback, link-local, CGNAT, reserved and NAT64 addresses refused at dial time, on every redirect too; at most 5 redirects; no proxy from the environment, no cookies; 256 KiB by default, 2 MiB at most |
 | `image.generate` | external | present only when the `image` role is set; `limits.images_per_day` (20 per agent and UTC day) |
 | `browser.do` | external | the sidecar ([browser.md](browser.md)); refused for guests |
@@ -299,7 +300,7 @@ person who answered**, the only one it covers:
 | `once` | this call only; nothing is kept |
 | `session` | this tool in this session, for the person who answered |
 | `always` | this tool in any session of the agent, for the person who answered |
-| `task` | this tool in one task, set when the task is created ([tasks.md](tasks.md)) |
+| `task` | this tool in one task; no tool or endpoint sets one ([tasks.md](tasks.md)) |
 
 So in a room, one person's `session` leaves everyone else in it asked. A
 turn looks grants up for the person it runs as: its sender, or the strictest

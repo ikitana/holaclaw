@@ -5,11 +5,11 @@
 // lane, keeps it out of recall (docs/sessions.md) and makes the policy gate treat `ask` as
 // `deny` unless the task carries a grant (docs/security.md).
 //
-// Two creation paths share one validator. Through the API a client may pick
-// the agent, the delivery target and a grant set. Through the `task.create`
-// tool the model may pick nothing that points at a person or a capability:
-// agent, delivery and user come from the trusted Call, and a task created by
-// an agent carries no grants at all (docs/security.md, origin-derived targets).
+// Tasks are created, listed and cancelled by an agent, through the
+// `task.create`, `task.list` and `task.cancel` tools; the API only reads them. The model may pick nothing
+// that points at a person or a capability: agent, delivery and user come from
+// the trusted Call, and a task carries no grants at all (docs/security.md,
+// origin-derived targets).
 package task
 
 import (
@@ -24,22 +24,19 @@ import (
 	"holaclaw/internal/tool"
 )
 
-// ErrInvalid wraps every rejected input, so the API layer can tell a bad
-// request from an internal failure.
+// ErrInvalid wraps every rejected input, so a refusal can be told from an
+// internal failure.
 var ErrInvalid = errors.New("task: invalid")
 
 // Limits on what one task may be.
 const (
 	MaxPrompt = 8000
-	// MaxSteps caps the per-task step limit a client may set.
-	MaxSteps = 50
 	// MaxAhead is how far in the future a one-shot task may be scheduled.
 	MaxAhead = 365 * 24 * time.Hour
 	// MaxPerUser is how many active tasks one user may have through the
 	// `task.create` tool.
 	MaxPerUser = 20
-	// MinToolInterval is the shortest recurrence a model-created task may ask
-	// for. Clients are trusted with anything cron can express.
+	// MinToolInterval is the shortest recurrence a task may ask for.
 	MinToolInterval = 5 * time.Minute
 )
 
@@ -69,9 +66,9 @@ const (
 	// TargetSession appends the reply to the chat session the task came from
 	// and pushes it through that session's channel.
 	TargetSession TargetKind = "session"
-	// TargetChannel is reserved: v1 refuses it through the API, because a
-	// target that is not derived from a session row is a target the creator
-	// chose freely (docs/security.md).
+	// TargetChannel is reserved: nothing creates it, because a target that is
+	// not derived from a session row is a target the creator chose freely
+	// (docs/security.md).
 	TargetChannel TargetKind = "channel"
 	// TargetStore keeps the result in the task session only.
 	TargetStore TargetKind = "store"
@@ -126,9 +123,8 @@ type Task struct {
 }
 
 // GrantStore is the slice of approval.Service the task service needs: task
-// grants are written at creation and revoked when the task is cancelled.
+// grants are reported with the task and revoked when it is cancelled.
 type GrantStore interface {
-	AddGrant(ctx context.Context, g tool.Grant) (tool.Grant, error)
 	ListGrants(ctx context.Context, agent string) ([]tool.Grant, error)
 	RevokeGrant(ctx context.Context, id event.ID) error
 }
@@ -144,7 +140,7 @@ type Deps struct {
 	// a task-kind session, and its result one submitted to the chat session
 	// the task reports to.
 	Submit func(ctx context.Context, sess store.Session, msg event.Message) (bool, error)
-	// Grants persists the scoped grant set of a task (approval.Service).
+	// Grants holds the scoped grant set of a task (approval.Service).
 	Grants GrantStore
 	// Busy reports whether a session is mid-turn; a task whose previous run is
 	// still going skips this occurrence.
@@ -152,10 +148,7 @@ type Deps struct {
 	// Agents reports whether an agent name is configured. Nil accepts any
 	// non-empty name.
 	Agents func(name string) bool
-	// KnownTools lists the tools an agent may use, for validating grants. Nil
-	// refuses every grant.
-	KnownTools func(agent string) []string
-	Events     event.Sink
+	Events event.Sink
 	// Now is the clock; Location is the zone cron expressions are read in.
 	Now      func() time.Time
 	Location *time.Location

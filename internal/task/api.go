@@ -2,78 +2,15 @@ package task
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"time"
 
 	"holaclaw/internal/api/gen"
 	"holaclaw/internal/event"
+	"holaclaw/internal/store"
 	"holaclaw/internal/tool"
 )
-
-// CreateTask schedules a task for a client (POST /v1/tasks). Unlike the tool
-// path, a client may pick the agent, the delivery session and a grant set —
-// but a session delivery still copies its origin from the session row, and
-// the `channel` kind is refused: v1 has no way to check that a freely chosen
-// channel target is one the creator may write to (docs/security.md).
-func (s *Service) CreateTask(ctx context.Context, in gen.TaskCreate, by event.ID) (gen.Task, error) {
-	now := s.now()
-	agent, err := s.validateAgent(deref(in.Agent))
-	if err != nil {
-		return gen.Task{}, err
-	}
-	prompt, err := validatePrompt(in.Prompt)
-	if err != nil {
-		return gen.Task{}, err
-	}
-	name, err := validateName(deref(in.Name))
-	if err != nil {
-		return gen.Task{}, err
-	}
-	sch := Schedule{Kind: ScheduleKind(in.Schedule.Kind), Cron: deref(in.Schedule.Cron)}
-	if in.Schedule.At != nil {
-		sch.At = *in.Schedule.At
-	}
-	sch, next, err := s.validateSchedule(sch, now)
-	if err != nil {
-		return gen.Task{}, err
-	}
-	target := Target{Kind: TargetStore}
-	if in.Delivery != nil {
-		switch TargetKind(in.Delivery.Kind) {
-		case TargetSession:
-			id := event.ID(deref(in.Delivery.SessionId))
-			if target, err = s.sessionTarget(ctx, id); err != nil {
-				return gen.Task{}, err
-			}
-		case TargetStore:
-			target = Target{Kind: TargetStore}
-		case TargetChannel:
-			return gen.Task{}, invalid("delivery kind channel is not available in v1: " +
-				"use kind session, whose target is derived from the session row")
-		default:
-			return gen.Task{}, invalid("delivery kind must be session or store")
-		}
-	}
-	grants, err := s.validateGrants(agent, derefSlice(in.Grants))
-	if err != nil {
-		return gen.Task{}, err
-	}
-	missed, err := validateMissed(MissedPolicy(deref((*string)(in.Missed))))
-	if err != nil {
-		return gen.Task{}, err
-	}
-	maxSteps, err := validateMaxSteps(deref(in.MaxSteps))
-	if err != nil {
-		return gen.Task{}, err
-	}
-	t, err := s.create(ctx, draft{
-		agent: agent, name: name, prompt: prompt, schedule: sch, target: target,
-		grants: grants, missed: missed, maxSteps: maxSteps, createdBy: by,
-	}, next)
-	if err != nil {
-		return gen.Task{}, err
-	}
-	return toWire(t), nil
-}
 
 // ListTasks returns every task, newest first.
 func (s *Service) ListTasks(ctx context.Context) ([]gen.Task, error) {
@@ -104,7 +41,8 @@ func (s *Service) GetTask(ctx context.Context, id string) (gen.Task, error) {
 }
 
 // DeleteTask cancels a task and revokes its grants. The row stays: the trace
-// of its past runs refers to it (docs/traceability.md).
+// of its past runs refers to it (docs/traceability.md). It doesn't check who
+// asks: CancelFromTool does.
 func (s *Service) DeleteTask(ctx context.Context, id string) error {
 	t, err := s.get(ctx, event.ID(id))
 	if err != nil {
@@ -200,21 +138,6 @@ func utcPtr(t *time.Time) *time.Time {
 	return &u
 }
 
-func deref[T any](p *T) T {
-	if p == nil {
-		var zero T
-		return zero
-	}
-	return *p
-}
-
-func derefSlice(p *[]string) []string {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
 // CancelByUser cancels every active task a user created and revokes their
 // grants. The daemon calls it when the user is deleted: a task must not keep
 // firing, with live grants, on behalf of someone who no longer exists.
@@ -251,4 +174,47 @@ func (s *Service) MaxSteps(ctx context.Context, id event.ID) int {
 		return 0
 	}
 	return t.MaxSteps
+}
+
+// ListFromTool returns the active tasks the calling user created, oldest
+// first, for a running agent: the ids `task.cancel` takes. Nobody sees another
+// user's tasks, and a call without a user sees none.
+func (s *Service) ListFromTool(ctx context.Context, c tool.Call) ([]Task, error) {
+	switch {
+	case c.Role == "guest":
+		return nil, invalid("guests cannot list tasks")
+	case c.RunKind == tool.RunTask:
+		return nil, invalid("a task cannot list tasks")
+	case c.UserID == "":
+		return nil, nil
+	}
+	return s.query(ctx, `WHERE status = 'active' AND created_by = ? ORDER BY created_at, id`, string(c.UserID))
+}
+
+// CancelFromTool cancels a task on behalf of a running agent. A user cancels
+// only the tasks they created, and another user's task is reported as
+// unknown, so a task id tells the model nothing about other people.
+//
+// The signature is the one internal/tool/tools declares in Tasks.
+func (s *Service) CancelFromTool(ctx context.Context, c tool.Call, id string) error {
+	switch {
+	case c.Role == "guest":
+		return invalid("guests cannot cancel tasks")
+	case c.RunKind == tool.RunTask:
+		return invalid("a task cannot cancel a task")
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return invalid("id is required")
+	}
+	t, err := s.get(ctx, event.ID(id))
+	switch {
+	case errors.Is(err, store.ErrNotFound) || err == nil && (c.UserID == "" || t.CreatedBy != c.UserID):
+		return invalid("unknown task %s", id)
+	case err != nil:
+		return err
+	case t.Status != StatusActive:
+		return invalid("task %s is already %s", id, t.Status)
+	}
+	return s.DeleteTask(ctx, id)
 }

@@ -85,8 +85,6 @@ Generated from `api/openapi.yaml`. Every operation below declares an
 | POST | `/skills/{id}/revert` | `revertSkill` | admin | Makes an earlier version of a live agent skill the current one. The |
 | GET | `/status` | `getStatus` | client |  |
 | GET | `/tasks` | `listTasks` | admin |  |
-| POST | `/tasks` | `createTask` | admin |  |
-| DELETE | `/tasks/{id}` | `deleteTask` | admin |  |
 | GET | `/tasks/{id}` | `getTask` | admin |  |
 | GET | `/tokens` | `listTokens` | admin | Active tokens, oldest first; `all=true` adds the revoked ones, which |
 | POST | `/tokens` | `createToken` | admin | Mints a token: on a new `holaclaw` binding of `user_id`, named after |

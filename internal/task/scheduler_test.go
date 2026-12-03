@@ -8,37 +8,46 @@ import (
 	"testing"
 	"time"
 
-	"holaclaw/internal/api/gen"
 	"holaclaw/internal/event"
 	"holaclaw/internal/session"
 	"holaclaw/internal/store"
 )
 
-// newTask creates a task through the API path and returns the row.
-func (f *fixture) newTask(t *testing.T, mut func(*gen.TaskCreate)) Task {
+// newTask persists a task of u1 and returns the row. Unless the case changes
+// it, the task runs every day at 09:00 and keeps its result in its session.
+func (f *fixture) newTask(t *testing.T, mut func(*draft)) Task {
 	t.Helper()
-	out, err := f.svc.CreateTask(t.Context(), taskCreate(mut), "u1")
-	if err != nil {
-		t.Fatalf("CreateTask: %v", err)
+	d := draft{
+		agent: "main", prompt: "check the build", missed: MissedSkip, createdBy: "u1",
+		schedule: Schedule{Kind: ScheduleCron, Cron: "0 9 * * *"}, target: Target{Kind: TargetStore},
 	}
-	return f.get(t, event.ID(out.Id))
+	if mut != nil {
+		mut(&d)
+	}
+	sch, next, err := f.svc.validateSchedule(d.schedule, f.svc.now())
+	if err != nil {
+		t.Fatalf("validateSchedule: %v", err)
+	}
+	d.schedule = sch
+	out, err := f.svc.create(t.Context(), d, next)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	return f.get(t, out.ID)
 }
 
-func deliverToSession(sess store.Session) func(*gen.TaskCreate) {
-	return func(c *gen.TaskCreate) {
-		c.Delivery = &struct {
-			Kind      gen.TaskCreateDeliveryKind `json:"kind"`
-			SessionId *string                    `json:"session_id,omitempty"`
-		}{Kind: "session", SessionId: ptr(string(sess.ID))}
+func deliverToSession(sess store.Session) func(*draft) {
+	return func(d *draft) {
+		d.target = Target{Kind: TargetSession, SessionID: sess.ID, Origin: sess.Origin}
 	}
 }
 
 func TestTickRunsANowTask(t *testing.T) {
 	f := newFixture(t)
 	f.user(t, "u1")
-	task := f.newTask(t, func(c *gen.TaskCreate) {
-		c.Schedule.Kind, c.Schedule.Cron = "now", nil
-		c.Prompt = "water the plants"
+	task := f.newTask(t, func(d *draft) {
+		d.schedule = Schedule{Kind: ScheduleNow}
+		d.prompt = "water the plants"
 	})
 	f.svc.tick(t.Context())
 
@@ -86,8 +95,8 @@ func TestAtTaskRunsAtItsTime(t *testing.T) {
 	f := newFixture(t)
 	f.user(t, "u1")
 	when := baseTime.Add(30 * time.Minute)
-	task := f.newTask(t, func(c *gen.TaskCreate) {
-		c.Schedule.Kind, c.Schedule.Cron, c.Schedule.At = "at", nil, &when
+	task := f.newTask(t, func(d *draft) {
+		d.schedule = Schedule{Kind: ScheduleAt, At: when}
 	})
 	f.svc.tick(t.Context())
 	if n := f.runs.count(); n != 0 {
@@ -212,7 +221,7 @@ func TestOverlapSkipsTheOccurrence(t *testing.T) {
 func TestRecoverSkipsMissedOccurrences(t *testing.T) {
 	f := newFixture(t)
 	f.user(t, "u1")
-	task := f.newTask(t, func(c *gen.TaskCreate) { c.Schedule.Cron = ptr("0 * * * *") })
+	task := f.newTask(t, func(d *draft) { d.schedule.Cron = "0 * * * *" })
 	// Three days pass with the daemon down.
 	f.clock.Add(72 * time.Hour)
 	if err := f.svc.Recover(t.Context()); err != nil {
@@ -242,9 +251,9 @@ func TestRecoverSkipsMissedOccurrences(t *testing.T) {
 func TestRecoverRunsOnceWithoutABurst(t *testing.T) {
 	f := newFixture(t)
 	f.user(t, "u1")
-	task := f.newTask(t, func(c *gen.TaskCreate) {
-		c.Schedule.Cron = ptr("0 * * * *")
-		c.Missed = ptr(gen.TaskCreateMissed(MissedRunOnce))
+	task := f.newTask(t, func(d *draft) {
+		d.schedule.Cron = "0 * * * *"
+		d.missed = MissedRunOnce
 	})
 	f.clock.Add(10 * time.Hour)
 	if err := f.svc.Recover(t.Context()); err != nil {
@@ -265,8 +274,8 @@ func TestRecoverFailsAMissedOneShot(t *testing.T) {
 	f := newFixture(t)
 	f.user(t, "u1")
 	when := baseTime.Add(time.Hour)
-	task := f.newTask(t, func(c *gen.TaskCreate) {
-		c.Schedule.Kind, c.Schedule.Cron, c.Schedule.At = "at", nil, &when
+	task := f.newTask(t, func(d *draft) {
+		d.schedule = Schedule{Kind: ScheduleAt, At: when}
 	})
 	f.clock.Add(5 * time.Hour)
 	if err := f.svc.Recover(t.Context()); err != nil {
@@ -285,9 +294,9 @@ func TestRecoverRunsAMissedOneShotWithRunOnce(t *testing.T) {
 	f := newFixture(t)
 	f.user(t, "u1")
 	when := baseTime.Add(time.Hour)
-	task := f.newTask(t, func(c *gen.TaskCreate) {
-		c.Schedule.Kind, c.Schedule.Cron, c.Schedule.At = "at", nil, &when
-		c.Missed = ptr(gen.TaskCreateMissed(MissedRunOnce))
+	task := f.newTask(t, func(d *draft) {
+		d.schedule = Schedule{Kind: ScheduleAt, At: when}
+		d.missed = MissedRunOnce
 	})
 	f.clock.Add(5 * time.Hour)
 	if err := f.svc.Recover(t.Context()); err != nil {
@@ -306,10 +315,10 @@ func TestRecoverRunsAMissedOneShotWithRunOnce(t *testing.T) {
 func TestOnRunFinishedDeliversToTheOriginSession(t *testing.T) {
 	f := newFixture(t)
 	chat := f.chatSession(t, "u1")
-	task := f.newTask(t, func(c *gen.TaskCreate) {
-		deliverToSession(chat)(c)
-		c.Schedule.Kind, c.Schedule.Cron = "now", nil
-		c.Name = ptr("digest")
+	task := f.newTask(t, func(d *draft) {
+		deliverToSession(chat)(d)
+		d.schedule = Schedule{Kind: ScheduleNow}
+		d.name = "digest"
 	})
 	f.svc.tick(t.Context())
 	run := f.runs.all()[0]
@@ -357,8 +366,8 @@ func TestOnRunFinishedDeliversToTheOriginSession(t *testing.T) {
 func TestOnRunFinishedStoreDeliveryAndFailure(t *testing.T) {
 	f := newFixture(t)
 	f.user(t, "u1")
-	task := f.newTask(t, func(c *gen.TaskCreate) {
-		c.Schedule.Kind, c.Schedule.Cron = "now", nil
+	task := f.newTask(t, func(d *draft) {
+		d.schedule = Schedule{Kind: ScheduleNow}
 	})
 	f.svc.tick(t.Context())
 	run := f.runs.all()[0]
@@ -402,9 +411,9 @@ func TestOnRunFinishedIgnoresAChatSession(t *testing.T) {
 func TestOnRunFinishedEmptyReplyAndSubmitFailure(t *testing.T) {
 	f := newFixture(t)
 	chat := f.chatSession(t, "u1")
-	f.newTask(t, func(c *gen.TaskCreate) {
-		deliverToSession(chat)(c)
-		c.Schedule.Kind, c.Schedule.Cron = "now", nil
+	f.newTask(t, func(d *draft) {
+		deliverToSession(chat)(d)
+		d.schedule = Schedule{Kind: ScheduleNow}
 	})
 	f.svc.tick(t.Context())
 	run := f.runs.all()[0]
@@ -480,8 +489,8 @@ func TestRunLoop(t *testing.T) {
 	}
 	// A run inside the next minute is slept for exactly.
 	soon := baseTime.Add(30 * time.Second)
-	f.newTask(t, func(c *gen.TaskCreate) {
-		c.Schedule.Kind, c.Schedule.Cron, c.Schedule.At = "at", nil, &soon
+	f.newTask(t, func(d *draft) {
+		d.schedule = Schedule{Kind: ScheduleAt, At: soon}
 	})
 	svc.Wake()
 	if d := <-waits; d != 30*time.Second {

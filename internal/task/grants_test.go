@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"holaclaw/internal/api/gen"
 	"holaclaw/internal/event"
 	"holaclaw/internal/provider"
 	"holaclaw/internal/tool"
@@ -33,7 +32,8 @@ func (w *writeTool) Run(context.Context, tool.Call) (tool.Result, error) {
 func TestTaskGrantsUnlockOnlyThatTask(t *testing.T) {
 	f := newFixture(t)
 	f.user(t, "u1")
-	granted := f.newTask(t, func(c *gen.TaskCreate) { c.Grants = &[]string{"files.write"} })
+	granted := f.newTask(t, nil)
+	f.grant(t, granted, "files.write")
 	plain := f.newTask(t, nil)
 
 	w := &writeTool{}
@@ -78,5 +78,18 @@ func TestTaskGrantsUnlockOnlyThatTask(t *testing.T) {
 	}
 	if res := call(string(granted.ID)); !res.IsError || w.ran {
 		t.Fatalf("a cancelled task kept its grant: %+v", res)
+	}
+}
+
+// grant gives a task a scoped grant. Nothing creates one any more; the gate
+// and the service still honour the ones a database holds.
+func (f *fixture) grant(t *testing.T, task Task, name string) {
+	t.Helper()
+	_, err := f.grants.AddGrant(t.Context(), tool.Grant{
+		Agent: task.Agent, Tool: name, Scope: tool.GrantTask, TaskID: task.ID,
+		CreatedBy: task.CreatedBy, CreatedAt: f.clock.Now(),
+	})
+	if err != nil {
+		t.Fatalf("AddGrant: %v", err)
 	}
 }

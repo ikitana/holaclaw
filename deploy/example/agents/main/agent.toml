@@ -1,5 +1,5 @@
 version = 1
-tools = ["memory", "files", "fetch", "attach", "task.create"]
+tools = ["memory", "files", "fetch", "attach", "task"]
 
 [models]
 chat = "local"

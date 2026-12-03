@@ -118,8 +118,8 @@ type App struct {
 	// emit. Open sets both (Events defaults to the store).
 	Memory *memsqlite.Store
 	Events event.Sink
-	// Tasks is set by the daemon; task.create reaches it through a proxy.
-	Tasks tools.TaskCreator
+	// Tasks is set by the daemon; the task tools reach it through a proxy.
+	Tasks tools.Tasks
 	// Connectors is set by the daemon; nil means no connector tools, as in
 	// the Static apps of prompt-size, check and the CLI chat.
 	Connectors *connector.Manager

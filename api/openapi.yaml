@@ -648,18 +648,6 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, required: [tasks], properties: { tasks: { type: array, items: { $ref: '#/components/schemas/Task' } } } } } } }
         default: { $ref: '#/components/responses/Error' }
-    post:
-      tags: [tasks]
-      operationId: createTask
-      x-scope: admin
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/TaskCreate' }
-      responses:
-        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Task' } } } }
-        default: { $ref: '#/components/responses/Error' }
   /tasks/{id}:
     parameters: [{ $ref: '#/components/parameters/id' }]
     get:
@@ -668,13 +656,6 @@ paths:
       x-scope: admin
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Task' } } } }
-        default: { $ref: '#/components/responses/Error' }
-    delete:
-      tags: [tasks]
-      operationId: deleteTask
-      x-scope: admin
-      responses:
-        '204': { description: Deleted }
         default: { $ref: '#/components/responses/Error' }
 
   /channels:
@@ -1936,29 +1917,6 @@ components:
         code: { type: string, description: 'The code of a `holaclaw` invite, as the pairing link carries it.' }
         device: { type: string, description: 'The device name; it names the new binding and its token.' }
         platform: { type: string, description: 'A lower-case word of at most 32 characters, such as `ios` or `macos`.' }
-    TaskCreate:
-      type: object
-      required: [prompt, schedule]
-      properties:
-        agent: { type: string }
-        name: { type: string }
-        prompt: { type: string }
-        schedule:
-          type: object
-          required: [kind]
-          properties:
-            kind: { type: string, enum: [cron, at, now] }
-            cron: { type: string }
-            at: { type: string, format: date-time }
-        delivery:
-          type: object
-          required: [kind]
-          properties:
-            kind: { type: string, enum: [session, channel, store] }
-            session_id: { type: string }
-        grants: { type: array, items: { type: string }, description: Tool names the task may use without asking }
-        missed: { type: string, enum: [skip, run_once], description: Defaults to skip }
-        max_steps: { type: integer }
     Task:
       type: object
       required: [id, agent, prompt, schedule, status, created_at]
