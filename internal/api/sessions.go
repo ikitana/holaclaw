@@ -77,8 +77,12 @@ func (h *handlers) CreateSession(w http.ResponseWriter, r *http.Request) {
 }
 
 // ListSessions returns the sessions the caller may see: its identity's for a
-// token, all of them for the socket.
-func (h *handlers) ListSessions(w http.ResponseWriter, r *http.Request) {
+// token, all of them for the socket. params.Kind narrows them to one kind.
+func (h *handlers) ListSessions(w http.ResponseWriter, r *http.Request, params gen.ListSessionsParams) {
+	if params.Kind != nil && !params.Kind.Valid() {
+		badRequest(w, "kind must be chat or task")
+		return
+	}
 	p, _ := PrincipalFrom(r.Context())
 	all, err := h.b.Store.ListSessions(r.Context())
 	if err != nil {
@@ -95,6 +99,9 @@ func (h *handlers) ListSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]gen.Session, 0, len(all))
 	for _, s := range all {
+		if params.Kind != nil && string(s.Kind) != string(*params.Kind) {
+			continue
+		}
 		if visible(p, s) {
 			out = append(out, withUsage(h.session(s), usage, s.ID))
 		}

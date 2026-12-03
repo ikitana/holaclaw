@@ -54,9 +54,12 @@ paths:
       tags: [sessions]
       operationId: listSessions
       x-scope: client
-      description: The sessions of the caller's identity, admin tokens included, without rooms.
+      description: The sessions of the caller's identity, admin tokens included, without rooms. `kind` keeps only the conversations (`chat`) or only the task sessions (`task`).
+      parameters:
+        - { name: kind, in: query, schema: { type: string, enum: [chat, task] } }
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, required: [sessions], properties: { sessions: { type: array, items: { $ref: '#/components/schemas/Session' } } } } } } }
+        '400': { $ref: '#/components/responses/Error', description: "`kind` is not one of the session kinds." }
         default: { $ref: '#/components/responses/Error' }
   /sessions/{id}:
     parameters: [{ $ref: '#/components/parameters/id' }]

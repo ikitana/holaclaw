@@ -235,6 +235,50 @@ func TestSocketSeesEverySession(t *testing.T) {
 	}
 }
 
+// kind narrows the list to the conversations or to the task sessions, and
+// without it both are listed. A kind that is neither is a bad request.
+func TestListSessionsFiltersByKind(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx := context.Background()
+	chat := h.session(t, event.ChannelHolaclaw, h.owner.ID)
+	task, _, err := h.st.EnsureSession(ctx, store.Session{
+		Key: "main/task/x", Agent: "main", Kind: store.SessionTask, UserID: h.owner.ID,
+		Origin: event.Origin{Channel: "task", ChannelType: "task", Conversation: "x", ConversationKind: event.ConversationDM},
+	})
+	if err != nil {
+		t.Fatalf("ensure session: %v", err)
+	}
+	c, err := Dial(h.srv.URL, h.ownerToken)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	for _, tc := range []struct {
+		name   string
+		params gen.ListSessionsParams
+		want   []string
+	}{
+		{"every kind", gen.ListSessionsParams{}, []string{string(chat.ID), string(task.ID)}},
+		{"chat", gen.ListSessionsParams{Kind: ptr(gen.ListSessionsParamsKindChat)}, []string{string(chat.ID)}},
+		{"task", gen.ListSessionsParams{Kind: ptr(gen.ListSessionsParamsKindTask)}, []string{string(task.ID)}},
+	} {
+		list, err := c.ListSessions(ctx, tc.params)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		got := make([]string, 0, len(list))
+		for _, s := range list {
+			got = append(got, s.Id)
+		}
+		slices.Sort(got)
+		slices.Sort(tc.want)
+		if !slices.Equal(got, tc.want) {
+			t.Fatalf("%s: listed %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	errorBody(t, h.do(http.MethodGet, "/sessions?kind=room", h.ownerToken, nil), http.StatusBadRequest, CodeBadRequest)
+}
+
 // The event stream follows the same rule: an admin token gets its identity's
 // sessions' events, not another identity's, and still the events of no
 // session.

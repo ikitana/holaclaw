@@ -91,11 +91,17 @@ func (c *Client) SendMessage(ctx context.Context, sessionID string, in gen.Messa
 	return out, err
 }
 
-func (c *Client) ListSessions(ctx context.Context) ([]gen.Session, error) {
+// ListSessions lists the caller's sessions, of every kind when params names
+// none.
+func (c *Client) ListSessions(ctx context.Context, params gen.ListSessionsParams) ([]gen.Session, error) {
 	var out struct {
 		Sessions []gen.Session `json:"sessions"`
 	}
-	err := c.do(ctx, http.MethodGet, "/sessions", nil, &out)
+	path := "/sessions"
+	if params.Kind != nil {
+		path += "?" + url.Values{"kind": {string(*params.Kind)}}.Encode()
+	}
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
 	return out.Sessions, err
 }
 

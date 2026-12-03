@@ -39,7 +39,7 @@ import (
 // model can be driven in a test without a server; nothing else here reaches
 // the network.
 type traceAPI interface {
-	ListSessions(ctx context.Context) ([]gen.Session, error)
+	ListSessions(ctx context.Context, params gen.ListSessionsParams) ([]gen.Session, error)
 	ListTraces(ctx context.Context, sessionID string) ([]gen.TraceSummary, error)
 	GetTrace(ctx context.Context, id string) (gen.Trace, error)
 }
@@ -157,7 +157,7 @@ func (m *traceUI) Init() tea.Cmd { return m.loadSessions() }
 func (m *traceUI) loadSessions() tea.Cmd {
 	ctx, tapi := m.ctx, m.api
 	return func() tea.Msg {
-		sessions, err := tapi.ListSessions(ctx)
+		sessions, err := tapi.ListSessions(ctx, gen.ListSessionsParams{})
 		return trSessionsMsg{sessions: sessions, err: err}
 	}
 }

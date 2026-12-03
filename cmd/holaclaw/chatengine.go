@@ -865,14 +865,13 @@ const firstMessages = 20
 // API, which is where every attached chat lives, oldest first. The daemon
 // moves updated_at on every turn.
 func attachedConversations(ctx context.Context, client *api.Client, agent string) ([]conversationInfo, error) {
-	sessions, err := client.ListSessions(ctx)
+	sessions, err := client.ListSessions(ctx, gen.ListSessionsParams{Kind: ptrOf(gen.ListSessionsParamsKindChat)})
 	if err != nil {
 		return nil, err
 	}
 	var out []conversationInfo
 	for _, s := range sessions {
-		if s.Agent != agent || s.Kind != gen.SessionKindChat ||
-			s.Origin.Channel != event.ChannelHolaclaw || s.Origin.Conversation == "" {
+		if s.Agent != agent || s.Origin.Channel != event.ChannelHolaclaw || s.Origin.Conversation == "" {
 			continue
 		}
 		id := s.Id
