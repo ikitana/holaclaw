@@ -156,6 +156,7 @@ their own approvals there (§5).
 | `react` | read | offered only on a channel with reactions; the target is the turn's own message |
 | `skill.load` | read | the agent's skills ([skills.md](skills.md)) |
 | `skill.save`, `skill.forget` | write | offered only to an owner or admin, never in a task |
+| `task.list` | read | the caller's own tasks; refused for guests ([tasks.md](tasks.md)) |
 | `task.create`, `task.cancel` | write | [tasks.md](tasks.md) |
 | `fetch` | external | GET over `http` or `https`; private, loopback, link-local, CGNAT, reserved and NAT64 addresses refused at dial time, on every redirect too; at most 5 redirects; no proxy from the environment, no cookies; 256 KiB by default, 2 MiB at most |
 | `image.generate` | external | present only when the `image` role is set; `limits.images_per_day` (20 per agent and UTC day) |

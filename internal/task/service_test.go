@@ -228,6 +228,63 @@ func TestCreateFromToolPerUserCap(t *testing.T) {
 	}
 }
 
+func TestListFromTool(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	sess := f.chatSession(t, "u1")
+	f.user(t, "u2")
+	first := f.newTask(t, func(d *draft) { d.name = "digest" })
+	f.clock.Add(time.Second)
+	second := f.newTask(t, func(d *draft) {
+		d.schedule = Schedule{Kind: ScheduleAt, At: f.clock.Now().Add(time.Hour)}
+	})
+	cancelled := f.newTask(t, nil)
+	if err := f.svc.DeleteTask(ctx, string(cancelled.ID)); err != nil {
+		t.Fatalf("DeleteTask: %v", err)
+	}
+	f.newTask(t, func(d *draft) { d.createdBy = "u2" })
+	f.newTask(t, func(d *draft) { d.createdBy = "" })
+
+	// The caller's active tasks, oldest first: not a cancelled one, not
+	// another user's, not one nobody created.
+	got, err := f.svc.ListFromTool(ctx, toolCall(f, sess))
+	if err != nil {
+		t.Fatalf("ListFromTool: %v", err)
+	}
+	if len(got) != 2 || got[0].ID != first.ID || got[1].ID != second.ID {
+		t.Fatalf("listed %+v, want %s then %s", got, first.ID, second.ID)
+	}
+	if got[0].Name != "digest" || got[0].Schedule.Cron != "0 9 * * *" || got[0].NextRun == nil {
+		t.Fatalf("first = %+v", got[0])
+	}
+
+	c := toolCall(f, sess)
+	c.UserID = ""
+	if got, err := f.svc.ListFromTool(ctx, c); err != nil || len(got) != 0 {
+		t.Fatalf("a call without a user listed %+v, %v", got, err)
+	}
+
+	refused := map[string]func(*tool.Call){
+		"guests cannot list": func(c *tool.Call) { c.Role = "guest" },
+		"a task cannot list": func(c *tool.Call) { c.RunKind = tool.RunTask },
+	}
+	for want, mut := range refused {
+		c := toolCall(f, sess)
+		mut(&c)
+		_, err := f.svc.ListFromTool(ctx, c)
+		mustContain(t, err, want)
+		if !errors.Is(err, ErrInvalid) {
+			t.Fatalf("error %v does not wrap ErrInvalid", err)
+		}
+	}
+
+	// A store failure is an error, not an empty list.
+	_ = f.store.Close()
+	if _, err := f.svc.ListFromTool(ctx, toolCall(f, sess)); err == nil || errors.Is(err, ErrInvalid) {
+		t.Fatalf("ListFromTool on a closed store: %v", err)
+	}
+}
+
 func TestCancelFromTool(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()

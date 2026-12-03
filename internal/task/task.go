@@ -5,8 +5,8 @@
 // lane, keeps it out of recall (docs/sessions.md) and makes the policy gate treat `ask` as
 // `deny` unless the task carries a grant (docs/security.md).
 //
-// Tasks are created and cancelled by an agent, through the `task.create` and
-// `task.cancel` tools; the API only reads them. The model may pick nothing
+// Tasks are created, listed and cancelled by an agent, through the
+// `task.create`, `task.list` and `task.cancel` tools; the API only reads them. The model may pick nothing
 // that points at a person or a capability: agent, delivery and user come from
 // the trusted Call, and a task carries no grants at all (docs/security.md,
 // origin-derived targets).

@@ -31,9 +31,9 @@ the rest of HolaClaw: [ARCHITECTURE.md](../ARCHITECTURE.md#2-the-big-picture).
 
 ## 2. Creating and cancelling a task
 
-An agent creates and cancels tasks with two tools. The API only reads them
-(§7), and nothing in the config declares one: every task is a row created at
-runtime.
+An agent creates, lists and cancels tasks with three tools. The API only
+reads them (§7), and nothing in the config declares one: every task is a row
+created at runtime.
 
 **`task.create`** takes `prompt` (required), `name`, and at most one of
 `cron`, `at` and `in_minutes` (1 to 525600). None means now. `at` is a time
@@ -52,12 +52,16 @@ offset the turn's `now` line shows. The model supplies text and a time only:
 
 The reply tells the model the task id and its next run.
 
+**`task.list`** takes nothing and lists the active tasks the user created,
+oldest first: each with its id, name, cron expression, next run and the first
+80 bytes of its prompt. It never shows another user's tasks.
+
 **`task.cancel`** takes the task `id`. A user cancels only the tasks they
 created: another user's task is reported as unknown, as a missing one is. A
 task that is no longer `active` is refused. Cancelling doesn't abort a run
 already going; abort that run through its session.
 
-Both tools are refused for guests and inside a task run.
+The three tools are refused for guests and inside a task run.
 
 ## 3. Schedules
 
@@ -107,7 +111,7 @@ never takes a chat's slot.
 | History | the task session: a recurring task's runs see the earlier runs, bounded by [compaction](context.md#4-compaction) |
 | Skills | `skill.load`; `skill.save` and `skill.forget` are not offered |
 | `react` | not offered: a run answers no message |
-| `task.create`, `task.cancel` | refused: a task can't create or cancel a task |
+| `task.create`, `task.list`, `task.cancel` | refused: a task can't create, list or cancel a task |
 | `browser.do` | runs detached ([browser.md](browser.md)) |
 | Steps | the agent's limit |
 | A note | every run's prompt says it is a scheduled task: nobody is reading and nobody can answer, so it reports a result and doesn't greet or ask |

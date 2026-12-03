@@ -49,6 +49,21 @@ func TestTasksList(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// What `task.list` shows: the active task only, and nothing to a guest.
+	listed, err := tasks.ListFromTool(ctx, call)
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("ListFromTool = %+v, %v", listed, err)
+	}
+	if l := listed[0]; l.ID != recurring || l.Name != "notifications" || l.Cron != "0 8 * * MON-FRI" ||
+		l.Prompt != "Summarise my\nunread notifications." || l.Next.IsZero() {
+		t.Fatalf("listed task = %+v", l)
+	}
+	guest := call
+	guest.Role = "guest"
+	if _, err := tasks.ListFromTool(ctx, guest); err == nil {
+		t.Fatal("a guest listed tasks")
+	}
+
 	code, out, errOut = runCLI(t, "", "tasks", "list", "--config", e.dir)
 	if code != 0 {
 		t.Fatalf("tasks list: exit = %d\n%s", code, errOut)

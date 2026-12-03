@@ -176,6 +176,21 @@ func (s *Service) MaxSteps(ctx context.Context, id event.ID) int {
 	return t.MaxSteps
 }
 
+// ListFromTool returns the active tasks the calling user created, oldest
+// first, for a running agent: the ids `task.cancel` takes. Nobody sees another
+// user's tasks, and a call without a user sees none.
+func (s *Service) ListFromTool(ctx context.Context, c tool.Call) ([]Task, error) {
+	switch {
+	case c.Role == "guest":
+		return nil, invalid("guests cannot list tasks")
+	case c.RunKind == tool.RunTask:
+		return nil, invalid("a task cannot list tasks")
+	case c.UserID == "":
+		return nil, nil
+	}
+	return s.query(ctx, `WHERE status = 'active' AND created_by = ? ORDER BY created_at, id`, string(c.UserID))
+}
+
 // CancelFromTool cancels a task on behalf of a running agent. A user cancels
 // only the tasks they created, and another user's task is reported as
 // unknown, so a task id tells the model nothing about other people.
