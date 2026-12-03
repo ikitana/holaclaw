@@ -155,7 +155,8 @@ config at start and never changes it on its own, `connectors.toml` aside. An
 admin changes a key of `config.toml`, `channels.toml` or an `agent.toml`
 over the API (`holaclaw config set`): the daemon validates the whole
 directory with the change in place, writes the file, and uses it from its
-next start. `server.config_api = false` turns that off, and the files are
+next start. The `[server]` table is only changed in the file, and its
+`config_api = false` turns the API off: the files are
 then the only way ([operator manual §2](docs/guides/operator.md#2-config-changes)).
 The database migrates itself at start. Every key:
 [reference/config.md](docs/reference/config.md). Secrets:

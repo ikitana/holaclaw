@@ -67,10 +67,10 @@ func TestEditConfig(t *testing.T) {
 		return string(b)
 	}
 
-	in := gen.ConfigEdit{File: "config.toml", Set: &map[string]any{"retention.events_days": 7}, Unset: &[]string{"server.tls_cert", "server.tls_key"}}
+	in := gen.ConfigEdit{File: "config.toml", Set: &map[string]any{"retention.events_days": 7}, Unset: &[]string{"backups.keep"}}
 	out := decode[gen.ConfigEdited](t, h.do(http.MethodPatch, "/config", h.adminToken, in), http.StatusOK)
 	cfg, err := config.Load(dir)
-	if !out.RestartRequired || err != nil || cfg.Retention.EventsDays != 7 || cfg.Server.TLSCert != "" {
+	if !out.RestartRequired || err != nil || cfg.Retention.EventsDays != 7 {
 		t.Fatalf("restart_required = %v, load = %v, config = %+v", out.RestartRequired, err, cfg)
 	}
 	// The daemon keeps the config it started on.
@@ -98,7 +98,7 @@ func TestEditConfig(t *testing.T) {
 
 	// A change that does not validate: every problem, and nothing written.
 	before := read("config.toml")
-	in = gen.ConfigEdit{File: "config.toml", Set: &map[string]any{"retention.events_days": "seven", "server.lissen": ":1"}}
+	in = gen.ConfigEdit{File: "config.toml", Set: &map[string]any{"retention.events_days": "seven", "retention.event_days": 7}}
 	bad := decode[gen.ConfigError](t, h.do(http.MethodPatch, "/config", h.adminToken, in), http.StatusBadRequest)
 	if bad.Code != CodeBadRequest || bad.Problems == nil || len(*bad.Problems) != 2 {
 		t.Fatalf("answer = %+v", bad)
@@ -106,7 +106,7 @@ func TestEditConfig(t *testing.T) {
 	for _, p := range *bad.Problems {
 		switch {
 		case p.Code == config.CodeWrongType && p.File == "config.toml" && *p.Key == "retention.events_days":
-		case p.Code == config.CodeUnknownKey && *p.Key == "server.lissen" && strings.Contains(*p.Hint, "listen"):
+		case p.Code == config.CodeUnknownKey && *p.Key == "retention.event_days" && strings.Contains(*p.Hint, "events_days"):
 		default:
 			t.Errorf("unexpected problem %+v", p)
 		}
@@ -120,6 +120,8 @@ func TestEditConfig(t *testing.T) {
 		{File: "config.toml", Set: &map[string]any{"version": 2}},
 		{File: "config.toml", Set: &map[string]any{"server.config_api": false}},
 		{File: "config.toml", Set: &map[string]any{"server": map[string]any{"config_api": false}}},
+		{File: "config.toml", Set: &map[string]any{"server.secrets_dir": "/tmp/secrets"}},
+		{File: "config.toml", Unset: &[]string{"server.tls_cert"}},
 		{File: "connectors.toml", Unset: &[]string{"connectors"}},
 		{File: "../config.toml", Unset: &[]string{"server"}},
 		{},

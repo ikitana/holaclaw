@@ -403,7 +403,10 @@ refresh_token = "…"
   them over the API (`holaclaw config set`,
   [operator manual §2](guides/operator.md#2-config-changes)). The daemon
   refuses to show a directory where a literal secret was written anyway.
-  `server.config_api = false` turns the config API off.
+  It never changes the `[server]` table, so a token cannot move the socket,
+  the listener, its TLS files, the data directory or `secrets_dir`: those
+  take someone who can edit the file. `server.config_api = false` turns the
+  config API off.
 - **WhatsApp** keeps its device keys in its own session database,
   `<data_dir>/whatsapp/<name>.db`, not in `auth.toml`. It is not in backups:
   a restored host links WhatsApp again (SEC006).

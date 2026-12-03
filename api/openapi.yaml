@@ -728,8 +728,10 @@ paths:
         valid; a rewritten file loses its comments and formatting. The
         daemon reads its config at start: when `restart_required` is true
         the change is on disk and takes effect after `POST /restart`.
-        `version` and `server.config_api` are never changed here. Recorded
-        as a `config.changed` event, which carries the keys and no value.
+        `version` and the `[server]` table of `config.toml`, which says how
+        the daemon is reached and where its data and secrets are, are never
+        changed here. Recorded as a `config.changed` event, which carries
+        the keys and no value.
       requestBody:
         required: true
         content:

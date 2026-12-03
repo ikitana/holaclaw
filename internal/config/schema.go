@@ -145,7 +145,7 @@ var schemas = []fileSchema{
 		desc: "Server, providers and models.",
 		fields: []field{
 			{name: "version", kind: kInt, required: true, desc: "config directory version"},
-			{name: "server", kind: kTable, desc: "control API and storage locations", fields: []field{
+			{name: "server", kind: kTable, desc: "control API and storage locations; only ever changed in the file, never over the API", fields: []field{
 				{name: "socket", kind: kString, desc: "unix socket path for the control API"},
 				{name: "listen", kind: kString, desc: "optional TCP address; off-loopback needs a token and TLS; $HOLACLAW_LISTEN wins"},
 				{name: "tls_cert", kind: kString, desc: "TLS certificate file for listen"},
@@ -154,7 +154,7 @@ var schemas = []fileSchema{
 				{name: "public_url", kind: kURL, desc: "the address devices reach the control API at, for pairing links; unset, they use listen unless it is loopback or a wildcard; $HOLACLAW_PUBLIC_URL wins"},
 				{name: "data_dir", kind: kString, desc: "directory holding the SQLite file and the blob store; relative to the config directory, which holds it by default"},
 				{name: "secrets_dir", kind: kPath, def: "/etc/holaclaw-secrets", desc: "absolute path of the directory holding auth.toml"},
-				{name: "config_api", kind: kBool, def: "true", desc: "let an admin read and change the config files over the API (`holaclaw config set`); false leaves editing the files as the only way, and this key is only ever changed in the file"},
+				{name: "config_api", kind: kBool, def: "true", desc: "let an admin read and change the config files over the API (`holaclaw config set`); false leaves editing the files as the only way"},
 			}},
 			{name: "providers", kind: kMapTable, desc: "named provider connections", fields: []field{
 				{name: "type", kind: kString, enum: []string{"openai-compatible", "codex"}, required: true, desc: "compiled-in provider type"},

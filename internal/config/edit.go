@@ -50,9 +50,10 @@ var (
 const editHeader = "# Written by the holaclaw daemon over the API (`holaclaw config set`).\n" +
 	"# Comments and formatting are not preserved on rewrite.\n\n"
 
-// keyConfigAPI is the one key of config.toml no edit touches: the switch of
-// the API that carries the edits.
-const keyConfigAPI = "server.config_api"
+// tableServer is the one table of config.toml no edit touches. It says how
+// the daemon is reached and where it keeps its data and its secrets, and it
+// holds `config_api`, the switch of the API that carries the edits.
+const tableServer = "server"
 
 // Apply makes one edit to the config directory and reports whether a file
 // changed. Under an exclusive lock on the directory it re-reads the file,
@@ -88,9 +89,6 @@ func Apply(dir string, e Edit, knownTools []string) (bool, error) {
 	after, _ := fileTree(target)
 	if err := e.apply(after, fieldsOf(baseName(rel))); err != nil {
 		return false, err
-	}
-	if rel == FileConfig && !reflect.DeepEqual(configAPI(before), configAPI(after)) {
-		return false, fmt.Errorf("%w: %s is only changed in %s itself", ErrBadEdit, keyConfigAPI, FileConfig)
 	}
 	if reflect.DeepEqual(before, after) {
 		return false, nil
@@ -310,16 +308,10 @@ func (e Edit) apply(tree map[string]any, fs []field) error {
 	return nil
 }
 
-// configAPI is what tree says of keyConfigAPI: nil when it does not set it.
-func configAPI(tree map[string]any) any {
-	server, _ := tree["server"].(map[string]any)
-	return server["config_api"]
-}
-
 func isTable(k kind) bool { return k == kTable || k == kMapTable || k == kMapEnum }
 
-// key splits one key of the edit, and refuses the two no edit may name.
-// Apply also refuses an edit of the table around keyConfigAPI that changes it.
+// key splits one key of the edit, and refuses what no edit may name:
+// `version`, and tableServer with every key under it.
 func (e Edit) key(key string) ([]string, error) {
 	segs, err := splitKey(key)
 	if err != nil {
@@ -328,8 +320,8 @@ func (e Edit) key(key string) ([]string, error) {
 	switch {
 	case len(segs) == 1 && segs[0] == "version":
 		return nil, fmt.Errorf("%w: version is changed by `holaclaw config migrate`", ErrBadEdit)
-	case e.File == FileConfig && strings.Join(segs, ".") == keyConfigAPI:
-		return nil, fmt.Errorf("%w: %s is only changed in %s itself", ErrBadEdit, keyConfigAPI, FileConfig)
+	case e.File == FileConfig && segs[0] == tableServer:
+		return nil, fmt.Errorf("%w: [%s] is only changed in %s itself", ErrBadEdit, tableServer, FileConfig)
 	}
 	return segs, nil
 }

@@ -45,7 +45,7 @@ func TestApplySetAndUnset(t *testing.T) {
 
 	for _, e := range []Edit{
 		// JSON has one number type: a whole float is an integer here.
-		{File: FileConfig, Set: map[string]any{"retention.events_days": float64(7), "server.public_url": "https://claw.example.com"}},
+		{File: FileConfig, Set: map[string]any{"retention.events_days": float64(7), "backups.keep": float64(3)}},
 		{File: FileConfig, Set: map[string]any{"models.extra.provider": before.Models[model].Provider, "models.extra.id": "m", "models.extra.context": 4096}},
 		{File: FileChannels, Set: map[string]any{"channels.tg-main.access.dm": "open"}},
 		{File: agentFile, Set: map[string]any{"limits.max_steps": int64(9), `policy.tools."files.write"`: "deny", "policy.guard_threshold": float64(1)}},
@@ -61,7 +61,7 @@ func TestApplySetAndUnset(t *testing.T) {
 		t.Fatalf("load after the edits: %v", err)
 	}
 	a := cfg.Agents["main"]
-	if cfg.Retention.EventsDays != 7 || cfg.Server.PublicURL != "https://claw.example.com" || cfg.Models["extra"].Context != 4096 ||
+	if cfg.Retention.EventsDays != 7 || cfg.Backups.Keep != 3 || cfg.Models["extra"].Context != 4096 ||
 		cfg.Channels["tg-main"].Access.DM != "open" || a.Limits.MaxSteps != 9 || a.Policy.Tools["files.write"] != "deny" ||
 		a.Policy.GuardThreshold != 1 || !reflect.DeepEqual(a.Skills.Disabled, []string{"one", "two"}) {
 		t.Fatalf("edits not all read back: %+v, %+v", cfg, a)
@@ -76,7 +76,7 @@ func TestApplySetAndUnset(t *testing.T) {
 
 	// Unset: a key, a whole table, and a key that is not there.
 	for _, e := range []Edit{
-		{File: FileConfig, Unset: []string{"server.public_url", "models.extra", "retention.events_days"}},
+		{File: FileConfig, Unset: []string{"backups.keep", "models.extra", "retention.events_days"}},
 		{File: FileChannels, Unset: []string{"channels.tg-main.access.dm"}},
 		{File: agentFile, Unset: []string{`policy.tools."files.write"`, "limits"}},
 	} {
@@ -89,7 +89,7 @@ func TestApplySetAndUnset(t *testing.T) {
 		t.Fatal(err)
 	}
 	a = cfg.Agents["main"]
-	if _, ok := cfg.Models["extra"]; ok || cfg.Server.PublicURL != "" || cfg.Retention.EventsDays != 30 ||
+	if _, ok := cfg.Models["extra"]; ok || cfg.Backups.Keep != DefaultBackupsKeep || cfg.Retention.EventsDays != 30 ||
 		cfg.Channels["tg-main"].Access.DM != "invite" || a.Limits.MaxSteps != 0 {
 		t.Fatalf("unsets not all read back: %+v, %+v", cfg, a)
 	}
@@ -108,7 +108,7 @@ func TestApplyNoop(t *testing.T) {
 	before := content(t, d, FileConfig)
 	for _, e := range []Edit{
 		{File: FileConfig},
-		{File: FileConfig, Unset: []string{"server.public_url"}},
+		{File: FileConfig, Unset: []string{"models.absent"}},
 		{File: FileConfig, Set: map[string]any{"retention.events_days": cfg.Retention.EventsDays}},
 	} {
 		if changed, err := Apply(d, e, fullTools); err != nil || changed {
@@ -132,7 +132,7 @@ func TestApplyProblems(t *testing.T) {
 		e    Edit
 		code string
 	}{
-		"unknown key":      {Edit{File: FileConfig, Set: map[string]any{"server.lissen": ":1"}}, CodeUnknownKey},
+		"unknown key":      {Edit{File: FileConfig, Set: map[string]any{"retention.event_days": 7}}, CodeUnknownKey},
 		"wrong type":       {Edit{File: FileConfig, Set: map[string]any{"retention.events_days": "seven"}}, CodeWrongType},
 		"float for an int": {Edit{File: FileConfig, Set: map[string]any{"retention.events_days": 1.5}}, CodeWrongType},
 		"bad enum":         {Edit{File: FileChannels, Set: map[string]any{"channels.tg-main.access.dm": "anyone"}}, CodeBadEnum},
@@ -214,7 +214,7 @@ func TestApplySetsATable(t *testing.T) {
 		"half a model":   {Edit{File: FileConfig, Set: map[string]any{"models.half": map[string]any{"id": "m"}}}, CodeMissingRequired},
 		"unknown key":    {Edit{File: FileConfig, Set: map[string]any{"models.extra": map[string]any{"provider": provider, "id": "m", "context": 1024, "contxt": 1}}}, CodeUnknownKey},
 		"bad enum":       {Edit{File: agentFile, Set: map[string]any{"policy.tools": map[string]any{"files.write": "never"}}}, CodeBadEnum},
-		"under a value":  {Edit{File: FileConfig, Set: map[string]any{"server.listen": map[string]any{"a": 1}}}, CodeWrongType},
+		"under a value":  {Edit{File: FileConfig, Set: map[string]any{"retention.events_days": map[string]any{"a": 1}}}, CodeWrongType},
 		"float in table": {Edit{File: FileConfig, Set: map[string]any{"retention": map[string]any{"events_days": 1.5}}}, CodeWrongType},
 	} {
 		before := content(t, d, tc.e.File)
@@ -233,30 +233,34 @@ func TestApplySetsATable(t *testing.T) {
 func TestApplyBadEdit(t *testing.T) {
 	d := editDir(t)
 	for name, e := range map[string]Edit{
-		"version":               {File: FileConfig, Set: map[string]any{"version": 2}},
-		"version unset":         {File: agentFile, Unset: []string{"version"}},
-		"config_api":            {File: FileConfig, Set: map[string]any{"server.config_api": false}},
-		"config_api unset":      {File: FileConfig, Unset: []string{"server.config_api"}},
-		"connectors.toml":       {File: FileConnectors, Set: map[string]any{"connectors.x.url": "https://x.example"}},
-		"auth.toml":             {File: FileAuth, Set: map[string]any{"providers.x.api_key": "k"}},
-		"another file":          {File: "agents/main/prompt.md", Set: map[string]any{"a": "b"}},
-		"path escape":           {File: "agents/../agent.toml", Set: map[string]any{"a": "b"}},
-		"no such agent":         {File: "agents/ghost/agent.toml", Set: map[string]any{"limits.max_steps": 1}},
-		"a table":               {File: FileConfig, Set: map[string]any{"server": "x"}},
-		"a named table":         {File: FileConfig, Set: map[string]any{"models.extra": "x"}},
-		"config_api in a table": {File: FileConfig, Set: map[string]any{"server": map[string]any{"listen": "127.0.0.1:1", "config_api": false}}},
-		"null in a table":       {File: FileConfig, Set: map[string]any{"models.extra": map[string]any{"id": nil}}},
-		"numbers in a table":    {File: agentFile, Set: map[string]any{"skills": map[string]any{"disabled": []any{1.0}}}},
-		"empty key in a table":  {File: FileConfig, Set: map[string]any{"models.extra": map[string]any{"": "x"}}},
-		"null":                  {File: FileConfig, Set: map[string]any{"server.listen": nil}},
-		"a list of numbers":     {File: agentFile, Set: map[string]any{"tools": []any{1.0}}},
-		"under a value":         {File: FileConfig, Set: map[string]any{"version.x": 1}},
-		"empty key":             {File: FileConfig, Set: map[string]any{"": 1}},
-		"empty part":            {File: FileConfig, Unset: []string{"server..listen"}},
-		"open quote":            {File: FileConfig, Unset: []string{`models."a`}},
-		"junk after a quote":    {File: FileConfig, Unset: []string{`models."a"b`}},
-		"a space":               {File: FileConfig, Unset: []string{"server listen"}},
-		"unknown unset":         {File: FileConfig, Unset: []string{"server.lissen"}},
+		"version":              {File: FileConfig, Set: map[string]any{"version": 2}},
+		"version unset":        {File: agentFile, Unset: []string{"version"}},
+		"config_api":           {File: FileConfig, Set: map[string]any{"server.config_api": false}},
+		"config_api unset":     {File: FileConfig, Unset: []string{"server.config_api"}},
+		"server key":           {File: FileConfig, Set: map[string]any{"server.secrets_dir": "/tmp/secrets"}},
+		"server key unset":     {File: FileConfig, Unset: []string{"server.tls_cert"}},
+		"server unset":         {File: FileConfig, Unset: []string{"server"}},
+		"server, quoted":       {File: FileConfig, Set: map[string]any{`"server".listen`: "0.0.0.0:1"}},
+		"connectors.toml":      {File: FileConnectors, Set: map[string]any{"connectors.x.url": "https://x.example"}},
+		"auth.toml":            {File: FileAuth, Set: map[string]any{"providers.x.api_key": "k"}},
+		"another file":         {File: "agents/main/prompt.md", Set: map[string]any{"a": "b"}},
+		"path escape":          {File: "agents/../agent.toml", Set: map[string]any{"a": "b"}},
+		"no such agent":        {File: "agents/ghost/agent.toml", Set: map[string]any{"limits.max_steps": 1}},
+		"a table":              {File: FileConfig, Set: map[string]any{"retention": "x"}},
+		"a named table":        {File: FileConfig, Set: map[string]any{"models.extra": "x"}},
+		"server as a table":    {File: FileConfig, Set: map[string]any{"server": map[string]any{"listen": "127.0.0.1:1"}}},
+		"null in a table":      {File: FileConfig, Set: map[string]any{"models.extra": map[string]any{"id": nil}}},
+		"numbers in a table":   {File: agentFile, Set: map[string]any{"skills": map[string]any{"disabled": []any{1.0}}}},
+		"empty key in a table": {File: FileConfig, Set: map[string]any{"models.extra": map[string]any{"": "x"}}},
+		"null":                 {File: FileConfig, Set: map[string]any{"retention.events_days": nil}},
+		"a list of numbers":    {File: agentFile, Set: map[string]any{"tools": []any{1.0}}},
+		"under a value":        {File: FileConfig, Set: map[string]any{"version.x": 1}},
+		"empty key":            {File: FileConfig, Set: map[string]any{"": 1}},
+		"empty part":           {File: FileConfig, Unset: []string{"retention..events_days"}},
+		"open quote":           {File: FileConfig, Unset: []string{`models."a`}},
+		"junk after a quote":   {File: FileConfig, Unset: []string{`models."a"b`}},
+		"a space":              {File: FileConfig, Unset: []string{"retention events_days"}},
+		"unknown unset":        {File: FileConfig, Unset: []string{"retention.event_days"}},
 	} {
 		before := content(t, d, FileConfig)
 		if changed, err := Apply(d, e, fullTools); changed || !errors.Is(err, ErrBadEdit) {
@@ -494,7 +498,7 @@ func TestConfigAPIDefault(t *testing.T) {
 		t.Fatalf("config_api = %v (%v), want true by default", cfg.Server.ConfigAPI, err)
 	}
 	d := editDir(t)
-	if _, err := Apply(d, Edit{File: FileConfig, Set: map[string]any{"server.listen": "127.0.0.1:1"}}, fullTools); err != nil {
+	if _, err := Apply(d, Edit{File: FileConfig, Set: map[string]any{"retention.events_days": 7}}, fullTools); err != nil {
 		t.Fatal(err)
 	}
 	p := filepath.Join(d, FileConfig)

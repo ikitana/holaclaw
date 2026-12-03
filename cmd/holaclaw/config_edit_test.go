@@ -137,10 +137,11 @@ func TestConfigSetRefused(t *testing.T) {
 		// The CLI knows the key takes an integer: the daemon is not asked.
 		"not an integer":    {[]string{"set", "retention.events_days", "seven"}, "takes an integer"},
 		"dangling ref":      {[]string{"set", "models.m.provider", "nobody"}, config.CodeDanglingRef},
-		"unknown key":       {[]string{"set", "server.lissen", ":1"}, `did you mean "listen"`},
+		"unknown key":       {[]string{"set", "retention.event_days", "7"}, `did you mean "events_days"`},
 		"required":          {[]string{"unset", "models.m.id"}, config.CodeMissingRequired},
 		"version":           {[]string{"set", "version", "2"}, "holaclaw config migrate"},
 		"config_api":        {[]string{"set", "server.config_api", "false"}, "only changed in config.toml"},
+		"server key":        {[]string{"set", "server.listen", "0.0.0.0:1"}, "only changed in config.toml"},
 		"no such agent":     {[]string{"set", "limits.max_steps", "3", "--agent", "ghost"}, `no agent "ghost"`},
 		"not a config file": {[]string{"unset", "connectors", "--file", "connectors.toml"}, "its own commands"},
 	} {
