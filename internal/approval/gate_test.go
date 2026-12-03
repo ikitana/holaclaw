@@ -229,6 +229,34 @@ func TestGateApprovalTimeout(t *testing.T) {
 }
 
 // A detached task never prompts: ask = deny unless the task carries a grant.
+// A guest's ask is denied before it becomes an approval: none is filed.
+func TestGateGuestAskFilesNoApproval(t *testing.T) {
+	svc, _ := newService(t)
+	inner := &innerExec{}
+	inner.t = shTool{runs: &inner.runs}
+	g := tool.NewGate(inner, tool.GateConfig{
+		Policy: tool.Policy{
+			Default: tool.Classes{Read: tool.Allow, Exec: tool.Allow},
+			Guest:   tool.Classes{Read: tool.Deny, Exec: tool.Ask},
+		},
+		Grants: svc, Approver: svc, ExecCommand: execCommand,
+	})
+	ctx := context.Background()
+	c := call("s1", "ls -l")
+	c.Role = tool.RoleGuest
+
+	res, _ := g.Execute(ctx, c)
+	if !res.IsError || !strings.Contains(res.Text, "guest ask") {
+		t.Fatalf("got %q", res.Text)
+	}
+	if got := atomic.LoadInt32(&inner.runs); got != 0 {
+		t.Fatalf("runs = %d", got)
+	}
+	if n, err := svc.Count(ctx, Filter{}); err != nil || n != 0 {
+		t.Fatalf("approvals filed = %d (%v), want none", n, err)
+	}
+}
+
 func TestGateDetachedTask(t *testing.T) {
 	svc, _ := newService(t)
 	inner := &innerExec{}

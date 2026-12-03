@@ -172,6 +172,79 @@ func TestAssign(t *testing.T) {
 		}
 	})
 
+	t.Run("moves the approvals the guest requested", func(t *testing.T) {
+		s, _ := newService(t)
+		target, err := s.CreateIdentity(ctx, "Ana", store.RoleUser, EmptyEventID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := pending(t, s, "77")
+		requested := map[string][]string{
+			"a1": {string(g.ID)},                    // the guest's alone
+			"a2": {string(g.ID), string(target.ID)}, // both: one row stays
+			"a3": {"other"},                         // someone else's
+		}
+		for id, by := range requested {
+			if _, err := s.db.Exec(`INSERT INTO approvals (id, kind, status, created_at, expires_at)
+				VALUES (?, 'tool', 'denied', 1, 2)`, id); err != nil {
+				t.Fatal(err)
+			}
+			for _, who := range by {
+				if _, err := s.db.Exec(`INSERT INTO approval_requesters (approval_id, identity_id) VALUES (?, ?)`, id, who); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		requesters := func(id string) []string {
+			rows, err := s.db.Query(`SELECT identity_id FROM approval_requesters WHERE approval_id = ? ORDER BY identity_id`, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = rows.Close() }()
+			var out []string
+			for rows.Next() {
+				var who string
+				if err := rows.Scan(&who); err != nil {
+					t.Fatal(err)
+				}
+				out = append(out, who)
+			}
+			return out
+		}
+
+		// A refused assign leaves them where they were.
+		off, err := s.CreateIdentity(ctx, "Bo", store.RoleUser, EmptyEventID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Disable(ctx, off.ID, "admin1"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Assign(ctx, g.ID, off.ID, asOwner); !errors.Is(err, ErrDisabled) {
+			t.Fatalf("assign onto a disabled user: %v", err)
+		}
+		if got := requesters("a1"); len(got) != 1 || got[0] != string(g.ID) {
+			t.Fatalf("a refused assign moved a1 to %v", got)
+		}
+
+		if _, err := s.Assign(ctx, g.ID, target.ID, asOwner); err != nil {
+			t.Fatal(err)
+		}
+		for id, want := range map[string]string{"a1": string(target.ID), "a2": string(target.ID), "a3": "other"} {
+			if got := requesters(id); len(got) != 1 || got[0] != want {
+				t.Errorf("%s requesters = %v, want [%s]", id, got, want)
+			}
+		}
+		// The guest is gone; its approvals are not.
+		if _, err := s.st.GetIdentity(ctx, g.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("guest still there: %v", err)
+		}
+		var n int
+		if err := s.db.QueryRow(`SELECT count(*) FROM approvals`).Scan(&n); err != nil || n != 3 {
+			t.Fatalf("approvals = %d, %v, want 3", n, err)
+		}
+	})
+
 	t.Run("guards", func(t *testing.T) {
 		s, _ := newService(t)
 		owner, err := initOwner(ctx, s)

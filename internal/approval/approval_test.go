@@ -676,7 +676,7 @@ func TestOnlyARequesterResolves(t *testing.T) {
 	}
 }
 
-// An approval nobody requested, a guest's, is denied at once instead of
+// An approval nobody requested, one whose user is gone, is denied at once instead of
 // holding its turn for the whole timeout, and stays on record.
 func TestApprovalWithoutRequestersIsDeniedAtOnce(t *testing.T) {
 	s, _ := newService(t, WithTimeout(time.Hour))

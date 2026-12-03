@@ -115,7 +115,7 @@ func (s *Service) Request(ctx context.Context, a tool.Approval) (tool.Approval, 
 	if err != nil {
 		return tool.Approval{}, err
 	}
-	// Nobody may answer it (a guest's call, a session whose user is gone):
+	// Nobody may answer it (a session whose user is gone):
 	// waiting out the timeout would only hold the turn. It stays on record.
 	if len(a.Requesters) == 0 {
 		return s.close(context.WithoutCancel(ctx), a, tool.ApprovalDenied, NoRequester), nil

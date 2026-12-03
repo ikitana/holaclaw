@@ -29,6 +29,7 @@ warning for a skill folder that does not parse.
 | POL001 | warning | Agent policy has `exec = "allow"` | use `"ask"` plus `policy.exec_allow` |
 | POL002 | info | Agent lists the `exec` tool while `policy.exec = "deny"` | remove `"exec"` from `tools` |
 | POL003 | error | A class (`[policy]`, `[policy.guest]`, `[policy.task]`) or a `policy.tools` override is `"guard"` and the agent has no `models.guard`: every such call is denied. A task class that holds the agent's value is reported once, as the agent's | set `models.guard`, or another value |
+| POL004 | warning | A `[policy.guest]` class is not `"deny"`: a pending sender is a stranger, given every tool of that class | set it to `"deny"`; confirm or assign the people who need tools |
 | DEP001 | warning | `policy.guard_mode` is set; it is deprecated (ARCHITECTURE.md §7.1). The daemon also logs it once at start | `"recommend"`: remove it. `"auto"`: set `"guard"` on the `ask` classes and overrides it covers (the finding names them), keep `[policy.task]` at `"ask"`, and remove it |
 | MOD001 | warning | `model.context` is under 4096 | raise it, or use a bigger model |
 | MOD002 | error/info | Configured `context` exceeds what the runtime (Ollama/llama.cpp) actually allocated; needs `Input.Probe` | raise `num_ctx`/`n_ctx`, or lower `models.<name>.context` |

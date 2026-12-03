@@ -1189,10 +1189,11 @@ func loadAgentFile(name string, m map[string]any) Agent {
 		Policy: Policy{
 			Classes: classes,
 			Tools:   tools,
-			// Guests get read only unless the agent says otherwise; `check`
-			// refuses open access combined with a permissive guest policy.
+			// Guests get no tools unless the agent says otherwise; `check`
+			// warns on any other value (POL004) and refuses open access
+			// combined with a permissive guest policy (ACC001).
 			Guest: Classes{
-				Read:     or(str(guest, "read"), "allow"),
+				Read:     or(str(guest, "read"), "deny"),
 				Write:    or(str(guest, "write"), "deny"),
 				External: or(str(guest, "external"), "deny"),
 				Exec:     or(str(guest, "exec"), "deny"),

@@ -411,11 +411,16 @@ func (g *gate) rules(ctx context.Context, c Call, risk Risk, grantOnly bool) (De
 }
 
 // ask suspends this call on a human decision. Detached runs never do: docs/tasks.md makes
-// ask = deny unless a grant already answered above.
+// ask = deny unless a grant already answered above. Nor does a guest's call: requesters
+// answer their own approvals, so a stranger would approve their own call (docs/security.md §4).
 func (g *gate) ask(ctx context.Context, c gateCall, risk Risk, reason string, v *Verdict) (Result, error) {
 	if c.RunKind == RunTask {
 		g.emit(ctx, event.PolicyDecision, c, risk, "final", Deny, "detached run without grant")
 		return denied(c.Name, "detached run without grant"), nil
+	}
+	if c.Role == RoleGuest {
+		g.emit(ctx, event.PolicyDecision, c, risk, "final", Deny, "guest ask")
+		return denied(c.Name, "guest ask"), nil
 	}
 	if g.cfg.Approver == nil {
 		g.emit(ctx, event.PolicyDecision, c, risk, "final", Deny, "no approver")

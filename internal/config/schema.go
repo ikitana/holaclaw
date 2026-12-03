@@ -249,7 +249,7 @@ var schemas = []fileSchema{
 			{name: "policy", kind: kTable, desc: "tool policy per risk class (docs/security.md)", fields: append(
 				classFields("allow", "allow", "allow", "deny"),
 				field{name: "tools", kind: kMapEnum, enum: decisions, desc: "per-tool overrides; quote dotted names"},
-				field{name: "guest", kind: kTable, desc: "policy for guests", fields: classFields("allow", "deny", "deny", "deny")},
+				field{name: "guest", kind: kTable, desc: "policy for guests", fields: classFields("deny", "deny", "deny", "deny")},
 				field{name: "task", kind: kTable, desc: "policy for detached task runs", fields: classFields("allow", "allow", "allow", "deny")},
 				field{name: "exec_allow", kind: kStringList, desc: "exec command allow-list, e.g. \"git status\""},
 				field{name: "taint_escalates", kind: kBool, desc: "untrusted content moves exec/external from allow to ask"},

@@ -53,14 +53,15 @@ What matters for the policy gate:
   strictest of them, so a user's message can't ride on an admin's.
 - **A pending sender runs as `guest`.** So does a sender that no longer
   exists. A room identity holds no role and grants nothing.
-- **Guests are judged by `policy.guest`** (§4), get no grants (§5), can't
-  save or forget memory, and can't use the browser. Their memory is their own
-  partition plus the agent's shared notes.
+- **The default guest policy is deny** (§4). Guests get no grants (§5),
+  can't save or forget memory, and can't use the browser. Their memory is
+  their own partition plus the agent's shared notes.
 - **A disabled identity can do nothing.** Its messages are dropped, its
   tasks don't run and its tokens get `403 identity_disabled`; it keeps
   everything until an admin enables it again ([identity.md](identity.md)).
 - **Open access is refused** by `holaclaw check` (ACC001) when the guest
-  block of the channel's agent allows `exec`, `write` or `external`.
+  block of the channel's agent allows `exec`, `write` or `external`, and any
+  guest class that is not `deny` is a warning (POL004).
 - **Every user of an agent shares its workspace and its browser logins.** The
   workspace is the agent's, not a person's.
 
@@ -194,7 +195,7 @@ exec_allow = ["git status", "git log"]     # turns an exec ask or guard into all
 tools      = { "files.write" = "ask" }     # per tool, or per connector id
 
 [policy.guest]                             # pending senders
-read = "allow"
+read = "deny"
 write = "deny"
 external = "deny"
 exec = "deny"
@@ -207,7 +208,8 @@ exec = "deny"
 ```
 
 The values above are the defaults. With no `[policy]` table, an agent may
-read, write and reach outside freely, and never run `exec`.
+read, write and reach outside freely, and never run `exec`; a guest gets no
+tools at all.
 
 | Value | The call |
 |---|---|
@@ -219,7 +221,7 @@ read, write and reach outside freely, and never run `exec`.
 | Block | Judges |
 |---|---|
 | `[policy]` | owners, admins and users in a conversation |
-| `[policy.guest]` | guests (§2) |
+| `[policy.guest]` | guests (§2); an `ask` there, or one a later step raises, is a `deny`: a guest never answers an approval |
 | `[policy.task]` | detached task runs; an `ask` there is a `deny` unless a grant answers it (§5) |
 | both `guest` and `task` | a task run as a guest: the stricter decision of the two, per class, `deny` before `ask` before `guard` before `allow` |
 
@@ -239,7 +241,8 @@ Every tool call goes through these steps, in order. Each step is a
 5. rules        on an ask or a guard: exec_allow, then grants (§5)
 6. guard        when a guard is set, for anything but deny, and but read
                 unless the class is guard (§6)
-7. final        allow runs the tool; deny refuses it; ask asks a person (§5)
+7. final        allow runs the tool; deny refuses it; ask asks a person (§5),
+                but is a deny for a guest or a detached run without a grant
 ```
 
 A refused call reaches the model as `denied by policy: <tool> (<reason>)`,
@@ -268,8 +271,9 @@ database as an approval, with who requested it, who answered and how.
   one person, or several when a turn coalesced messages from more than one.
   A guest is never a requester. Nobody else answers it, owners and admins included: an
   approval is a yes from the person whose turn it runs, and an admin token
-  only oversees, listing everyone's. An approval with no requester, a
-  guest's or one in a session whose user is gone, is denied at once
+  only oversees, listing everyone's. A guest's `ask` never becomes an
+  approval (§4). One with no requester, in a session whose user is gone,
+  is denied at once
   (`resolved_by` is `system:no-requester`), so its turn doesn't wait out the
   timeout.
 - **Where.** In the channel conversation the turn came from: buttons where
@@ -581,6 +585,7 @@ gh attestation verify oci://ghcr.io/ikitana/holaclaw:vX.Y.Z -R ikitana/holaclaw
 | `POL001` | warning | `exec = "allow"` |
 | `POL002` | info | `exec` listed in `tools` while `exec = "deny"` |
 | `POL003` | error | a `guard` class or override without a `guard` role |
+| `POL004` | warning | a `[policy.guest]` class that is not `deny` |
 | `CON004` | info | a `trusted` connector |
 | `BRW003` | error | Chromium's sandbox can't start |
 | `BRW005` | warning | `browser.do` with no `browser.allow`: any site |

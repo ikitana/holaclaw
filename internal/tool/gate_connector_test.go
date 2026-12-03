@@ -73,7 +73,7 @@ func TestOverrideByConnector(t *testing.T) {
 		{"class deny beats id", ghIssue(false), Deny, map[string]Decision{"gh": Allow}, "owner", false, 0},
 		{"class deny beats exact name", ghIssue(false), Deny,
 			map[string]Decision{"gh": Allow, "gh.create_issue": Allow}, "owner", false, 0},
-		{"guest id key only tightens", ghIssue(false), Ask, map[string]Decision{"gh": Allow}, RoleGuest, true, 1},
+		{"guest id key only tightens", ghIssue(false), Ask, map[string]Decision{"gh": Allow}, RoleGuest, false, 0},
 		{"guest id key tightens", ghIssue(false), Allow, map[string]Decision{"gh": Deny}, RoleGuest, false, 0},
 	}
 	for _, tc := range cases {

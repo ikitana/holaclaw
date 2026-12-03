@@ -100,6 +100,41 @@ func pol003Rule() Rule {
 	}
 }
 
+// pol004Rule: a guest is a stranger until an admin confirms them, and the
+// default gives them no tools. ACC001 refuses the riskier classes under open
+// access; this flags any opening at all.
+func pol004Rule() Rule {
+	return Rule{
+		ID:      "POL004",
+		Summary: "guest policy has a class that is not deny",
+		Run: func(_ context.Context, in *Input) []Finding {
+			if in.Config == nil {
+				return nil
+			}
+			var out []Finding
+			for _, name := range sortedKeys(in.Config.Agents) {
+				a := in.Config.Agents[name]
+				for _, r := range riskClasses {
+					d := a.Policy.Guest.Decision(r)
+					if d == "deny" {
+						continue
+					}
+					key := "policy.guest." + r
+					out = append(out, Finding{
+						ID:       "POL004",
+						Severity: SeverityWarning,
+						File:     path.Join("agents", name, config.FileAgent),
+						Key:      key,
+						Message:  fmt.Sprintf("%s = %q gives a pending sender, a stranger, the %s tools", key, d, r),
+						Fix:      "set " + key + " = \"deny\"; confirm or assign the people who need tools",
+					})
+				}
+			}
+			return out
+		},
+	}
+}
+
 // policyKeys names the policy keys set to value: the agent's classes, the
 // guest's, the task's when withTask is set, and the per-tool overrides. A
 // task class that holds the agent's value is named once, as the agent's: it

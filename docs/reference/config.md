@@ -110,7 +110,7 @@ validates against, so this table can never disagree with `holaclaw check`.
 | `policy.guest` | table |  |  |  | policy for guests |
 | `policy.guest.exec` | string | allow, ask, deny, guard | deny |  | exec-class tools |
 | `policy.guest.external` | string | allow, ask, deny, guard | deny |  | external-class tools |
-| `policy.guest.read` | string | allow, ask, deny, guard | allow |  | read-class tools |
+| `policy.guest.read` | string | allow, ask, deny, guard | deny |  | read-class tools |
 | `policy.guest.write` | string | allow, ask, deny, guard | deny |  | write-class tools |
 | `policy.read` | string | allow, ask, deny, guard | allow |  | read-class tools |
 | `policy.taint_decay_calls` | integer |  | 3 |  | tool calls after untrusted content enters the turn that still count as tainted |
