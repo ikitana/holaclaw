@@ -30,6 +30,9 @@ type Task struct {
 	SessionID event.ID
 	UserID    event.ID
 	Role      string
+	// Requesters answer the approval of a risky step: the turn's senders, guests
+	// left out.
+	Requesters []event.ID
 	// Detached is true for task runs: nobody can take over, so a blocker that
 	// needs a person fails the task.
 	Detached bool

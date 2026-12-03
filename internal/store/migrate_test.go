@@ -254,6 +254,74 @@ func TestMigrateRunsWithoutStore(t *testing.T) {
 	}
 }
 
+// 0003 gives a session or always grant written before it the person who made
+// it, and leaves a task grant to its task; deleting an identity then deletes
+// its grants.
+func TestMigrateGrantsGetTheirPerson(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	v1, err := fs.ReadFile(MigrationsFS(), "0001_schema.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := Open(ctx, dir, WithMigrations(fstest.MapFS{"0001_schema.sql": {Data: v1}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ana := Identity{ID: event.NewID(), Name: "ana", Role: RoleUser}
+	if err := old.CreateIdentity(ctx, ana); err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range [][]string{
+		{"g1", "always", "", string(ana.ID)},
+		{"g2", "session", "", string(ana.ID)},
+		{"g3", "task", "t1", string(ana.ID)},
+		{"g4", "always", "", "someone-else"},
+		{"g5", "always", "", ""},
+		{"g6", "task", "t2", ""},
+	} {
+		if _, err := old.DB().Exec(`INSERT INTO grants (id, agent, tool, scope, task_id, created_by, created_at)
+			VALUES (?, 'main', 'exec', ?, ?, ?, 0)`, g[0], g[1], g[2], g[3]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	userOf := func(id string) (string, bool) {
+		var u string
+		err := s.DB().QueryRow(`SELECT user_id FROM grants WHERE id = ?`, id).Scan(&u)
+		return u, err == nil
+	}
+	for id, want := range map[string]string{"g1": string(ana.ID), "g2": string(ana.ID), "g3": "", "g4": "someone-else"} {
+		if got, _ := userOf(id); got != want {
+			t.Errorf("%s user_id = %q, want %q", id, got, want)
+		}
+	}
+	// A personal grant nobody is known to have made could never match: it
+	// goes. A task grant covers its task, whoever made it.
+	if _, ok := userOf("g5"); ok {
+		t.Error("g5, an always grant with no creator, survived the migration")
+	}
+	if _, ok := userOf("g6"); !ok {
+		t.Error("g6, a task grant with no creator, was deleted")
+	}
+	if err := s.DeleteIdentity(ctx, ana.ID); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"g1": false, "g2": false, "g3": true, "g4": true} {
+		if _, ok := userOf(id); ok != want {
+			t.Errorf("%s exists = %v after the delete, want %v", id, ok, want)
+		}
+	}
+}
+
 // realVersions lists the versions of the embedded migrations, so these tests
 // keep passing as later packages add files.
 func realVersions(t *testing.T) []int {

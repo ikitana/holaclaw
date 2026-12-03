@@ -8,7 +8,7 @@ import (
 	"holaclaw/internal/tool"
 )
 
-// A disabled admin is no admin: its answers are ignored.
+// A disabled identity's answers are ignored, its own approvals included.
 func TestDisabledAdminCannotAnswerApprovals(t *testing.T) {
 	rc := &reactChannel{}
 	rr := newReactRig(t, rc, rc)

@@ -565,7 +565,7 @@ func TestExecIsDeniedWithoutAsking(t *testing.T) {
 	acc := e.send(sess.Id, "run echo hi")
 	evs.await(event.Reply)
 
-	pending, err := e.client.ListApprovals(e.ctx)
+	pending, err := e.client.ListApprovals(e.ctx, "", 0)
 	if err != nil {
 		t.Fatalf("list approvals: %v", err)
 	}
@@ -765,7 +765,7 @@ func TestTCPTokenChatsButIsNotAdmin(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	_, err = c.ListApprovals(e.ctx)
+	_, err = c.ListIdentities(e.ctx, false)
 	var ce *api.ClientError
 	if !errors.As(err, &ce) || ce.Status != 403 {
 		t.Fatalf("admin op with a client token: err = %v", err)

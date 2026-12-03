@@ -306,7 +306,7 @@ All of these are contract changes or new dependencies, for the tech lead to appr
     ```
 
     Skin-tone variants count as the base emoji, and any other emoji is ignored. The reactor comes from the stanza,
-    never from the message, and must be an owner or admin. The first accepted reaction resolves the approval;
+    never from the message, and must be one of the approval's requesters. The first accepted reaction resolves the approval;
     changing or removing it later does nothing. Core then replies to the prompt with who answered, by identity
     name, not push name: "Approved (once) by Angel", "Denied by Angel". A refused reaction gets no answer.
   - **API:** the event stream gains a reaction event with the session, the target message and the emoji, and the

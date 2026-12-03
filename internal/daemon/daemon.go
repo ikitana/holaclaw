@@ -510,26 +510,29 @@ func roleStrictness(r store.Role) int {
 // of them, and under that sender's id. Messages without a user (task runs,
 // rows written before this field existed) fall back to the session user; a user
 // that no longer exists is a guest, and roleOf makes a room one too.
-func actingIdentity(pending []event.Message, sessionUser event.ID, roleOf func(event.ID) (store.Role, bool)) (event.ID, store.Role) {
+//
+// requesters are the senders who answer the turn's approvals: every one of
+// them but the guests (docs/security.md §5).
+func actingIdentity(pending []event.Message, sessionUser event.ID, roleOf func(event.ID) (store.Role, bool)) (id event.ID, role store.Role, requesters []event.ID) {
 	ids := session.Senders(sessionUser, pending)
 	if len(ids) == 0 {
-		return "", store.RoleGuest
+		return "", store.RoleGuest, nil
 	}
-	var (
-		bestID   event.ID
-		bestRole = store.RoleGuest
-		best     = -1
-	)
-	for _, id := range ids {
-		role := store.RoleGuest
-		if r, ok := roleOf(id); ok {
-			role = r
+	best := -1
+	role = store.RoleGuest
+	for _, sender := range ids {
+		r := store.RoleGuest
+		if got, ok := roleOf(sender); ok {
+			r = got
 		}
-		if s := roleStrictness(role); s > best {
-			best, bestID, bestRole = s, id, role
+		if r != store.RoleGuest {
+			requesters = append(requesters, sender)
+		}
+		if s := roleStrictness(r); s > best {
+			best, id, role = s, sender, r
 		}
 	}
-	return bestID, bestRole
+	return id, role, requesters
 }
 
 // prepare fills the per-turn input: volatile injections (time, recall), the
@@ -539,7 +542,7 @@ func (d *Daemon) prepare(ctx context.Context, sess store.Session, pending []even
 	if d.turnDisabled(ctx, sess, pending) {
 		return agent.TurnInput{}, session.ErrIdentityDisabled
 	}
-	identityID, role := actingIdentity(pending, sess.UserID, func(id event.ID) (store.Role, bool) {
+	identityID, role, requesters := actingIdentity(pending, sess.UserID, func(id event.ID) (store.Role, bool) {
 		i, err := a.Store.GetIdentity(ctx, id)
 		if err != nil {
 			return "", false
@@ -560,8 +563,8 @@ func (d *Daemon) prepare(ctx context.Context, sess store.Session, pending []even
 	in := agent.TurnInput{
 		Injections: []agent.Injection{{Text: "now: " + time.Now().Format("2006-01-02 15:04 -07:00")}},
 		Call: tool.Call{
-			Agent: sess.Agent, UserID: identityID, Role: string(role), Origin: sess.Origin,
-			RunKind: runKind, Partition: partition,
+			Agent: sess.Agent, UserID: identityID, Role: string(role), Requesters: requesters,
+			Origin: sess.Origin, RunKind: runKind, Partition: partition,
 			Workspace: filepath.Join(a.DataDir, "workspace", sess.Agent),
 			// A task run answers no message, so it has nothing to react to.
 			CanReact: runKind == tool.RunInteractive && d.channels.canReact(sess.Origin.Channel),

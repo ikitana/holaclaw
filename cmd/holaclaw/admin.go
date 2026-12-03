@@ -684,10 +684,78 @@ func createInvite(ctx context.Context, c *cli, client *api.Client, o inviteOptio
 }
 
 func newApprovalsCmd(c *cli) *cobra.Command {
-	cmd := &cobra.Command{Use: "approvals", Short: "list pending approvals", Args: cobra.NoArgs}
+	cmd := &cobra.Command{Use: "approvals", Short: "list your approvals (everyone's with an admin token)", Args: cobra.NoArgs}
 	cn := c.connFlags(cmd)
-	cmd.RunE = func(cmd *cobra.Command, _ []string) error { return cmdApprovals(cmd.Context(), c, cn) }
+	status := cmd.Flags().String("status", "pending", "pending | resolved | all")
+	limit := cmd.Flags().Int("limit", 100, "how many of the newest to list, at most 500")
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		return cmdApprovals(cmd.Context(), c, cn, *status, *limit)
+	}
+	cmd.AddCommand(newGrantsCmd(c))
 	return cmd
+}
+
+// newGrantsCmd is `approvals grants`: the session and always grants your
+// approvals left. Both subcommands cover your own, admins included; an admin
+// token names one identity with --user, or everyone with --all.
+func newGrantsCmd(c *cli) *cobra.Command {
+	cmd := &cobra.Command{Use: "grants", Short: "list or flush the grants your approvals left"}
+	list := &cobra.Command{Use: "list", Short: "list your session and always grants", Args: cobra.NoArgs}
+	listConn := c.connFlags(list)
+	listUser, listAll := grantFlags(list, "list")
+	list.RunE = func(cmd *cobra.Command, _ []string) error {
+		return cmdGrantsList(cmd.Context(), c, listConn, *listUser, *listAll)
+	}
+
+	flush := &cobra.Command{Use: "flush", Short: "delete your session and always grants", Args: cobra.NoArgs}
+	flushConn := c.connFlags(flush)
+	flushUser, flushAll := grantFlags(flush, "delete")
+	flush.RunE = func(cmd *cobra.Command, _ []string) error {
+		client, err := flushConn.dial(cmd.Context())
+		if err != nil {
+			return err
+		}
+		n, err := client.FlushGrants(cmd.Context(), *flushUser, *flushAll)
+		if err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintf(c.stdout, "grants deleted: %d\n", n)
+		return nil
+	}
+
+	cmd.AddCommand(list, flush)
+	return cmd
+}
+
+// grantFlags adds --user and --all, which mean the same in list and flush.
+func grantFlags(cmd *cobra.Command, verb string) (user *string, all *bool) {
+	fs := cmd.Flags()
+	user = fs.String("user", "", "identity id whose grants to "+verb+"; admin token only")
+	all = fs.Bool("all", false, verb+" everyone's grants; admin token only")
+	cmd.MarkFlagsMutuallyExclusive("user", "all")
+	return user, all
+}
+
+func cmdGrantsList(ctx context.Context, c *cli, cn *conn, user string, all bool) error {
+	client, err := cn.dial(ctx)
+	if err != nil {
+		return err
+	}
+	list, err := client.ListGrants(ctx, user, all)
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 {
+		_, _ = fmt.Fprintln(c.stdout, "no grants")
+		return nil
+	}
+	w := tabwriter.NewWriter(c.stdout, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "ID\tAGENT\tTOOL\tPATTERN\tSCOPE\tUSER\tCREATED")
+	for _, g := range list {
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			g.Id, g.Agent, g.Tool, deref(g.Pattern), g.Scope, g.UserId, stamp(g.CreatedAt))
+	}
+	return w.Flush()
 }
 
 func newApproveCmd(c *cli) *cobra.Command {
@@ -718,25 +786,39 @@ func newDenyCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-// cmdApprovals lists what is waiting for a human (docs/security.md).
-func cmdApprovals(ctx context.Context, c *cli, cn *conn) error {
+// cmdApprovals lists the newest of the caller's approvals, by default those
+// waiting for an answer (docs/security.md §5).
+func cmdApprovals(ctx context.Context, c *cli, cn *conn, status string, limit int) error {
+	switch status {
+	case "pending", "resolved", "all":
+	default:
+		return fmt.Errorf("--status must be pending, resolved or all")
+	}
 	client, err := cn.dial(ctx)
 	if err != nil {
 		return err
 	}
-	pending, err := client.ListApprovals(ctx)
+	list, err := client.ListApprovals(ctx, status, limit)
 	if err != nil {
 		return err
 	}
-	if len(pending) == 0 {
-		_, _ = fmt.Fprintln(c.stdout, "no pending approvals")
+	if len(list) == 0 {
+		msg := "no approvals"
+		if status != "all" {
+			msg = "no " + status + " approvals"
+		}
+		_, _ = fmt.Fprintln(c.stdout, msg)
 		return nil
 	}
 	w := tabwriter.NewWriter(c.stdout, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "ID\tTOOL\tEXPIRES\tSUMMARY")
-	for _, a := range pending {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n",
-			a.Id, deref(a.Tool), stamp(a.ExpiresAt), deref(a.Summary))
+	_, _ = fmt.Fprintln(w, "ID\tSTATUS\tTOOL\tCREATED\tSUMMARY")
+	for _, a := range list {
+		st := string(a.Status)
+		if a.Choice != nil {
+			st += " (" + string(*a.Choice) + ")"
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n",
+			a.Id, st, deref(a.Tool), stamp(a.CreatedAt), deref(a.Summary))
 	}
 	return w.Flush()
 }

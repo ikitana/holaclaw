@@ -21,12 +21,24 @@ import (
 // open, so it is short.
 const DefaultTimeout = 5 * time.Minute
 
+// sqlFragment is a piece of SQL a query is built from. Being its own type
+// keeps it to constants: a literal converts, a string variable built from
+// input does not. Values always go in as arguments.
+type sqlFragment string
+
+// NoRequester resolves an approval that nobody may answer: it is denied when
+// it is raised instead of holding its turn until it expires.
+const NoRequester event.ID = "system:no-requester"
+
 var (
 	// ErrNotFound reports an unknown approval id.
 	ErrNotFound = errors.New("approval: not found")
 	// ErrNotPending reports a second resolution of the same approval: the
 	// first decision stands.
 	ErrNotPending = errors.New("approval: already resolved")
+	// ErrNotRequester reports an answer from someone who did not ask: only a
+	// requester answers an approval, owners and admins included.
+	ErrNotRequester = errors.New("approval: not a requester")
 )
 
 // Service stores grants and approvals in the shared database and wakes the
@@ -86,6 +98,21 @@ func (s *Service) exec(ctx context.Context, q string, args ...any) (sql.Result, 
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.db.ExecContext(ctx, q, args...)
+}
+
+// tx runs fn in one write transaction.
+func (s *Service) tx(ctx context.Context, fn func(*sql.Tx) error) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err := fn(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
 }
 
 func ms(t time.Time) int64     { return t.UnixMilli() }

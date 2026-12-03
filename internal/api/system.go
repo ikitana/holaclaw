@@ -30,9 +30,9 @@ func (h *handlers) GetStatus(w http.ResponseWriter, r *http.Request) {
 	if h.b.Sessions != nil {
 		out.SessionsActive = h.b.Sessions.Active()
 	}
-	if h.b.Approvals != nil {
-		if pending, err := h.b.Approvals.ListPending(r.Context()); err == nil {
-			out.PendingApprovals = ptr(len(pending))
+	if f, ok := approvalFilter(r.Context()); h.b.Approvals != nil && ok {
+		if n, err := h.b.Approvals.Count(r.Context(), f); err == nil {
+			out.PendingApprovals = ptr(n)
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

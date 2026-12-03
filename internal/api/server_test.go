@@ -342,7 +342,7 @@ func TestClientRoundTripOverUnixSocket(t *testing.T) {
 		t.Fatal("the trace carries no messages")
 	}
 
-	if _, err := c.ListApprovals(ctx); err != nil {
+	if _, err := c.ListApprovals(ctx, "", 0); err != nil {
 		t.Fatalf("approvals: %v", err)
 	}
 	created, err := c.CreateToken(ctx, gen.TokenCreate{Name: "gui", Scope: ptr(gen.TokenCreateScopeClient), UserId: ptr(string(h.other.ID))})

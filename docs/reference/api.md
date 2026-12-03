@@ -8,8 +8,8 @@ Generated from `api/openapi.yaml`. Every operation below declares an
 | Method | Path | Operation | Scope | Summary |
 |---|---|---|---|---|
 | GET | `/agents` | `listAgents` | client |  |
-| GET | `/approvals` | `listApprovals` | admin |  |
-| POST | `/approvals/{id}` | `resolveApproval` | admin |  |
+| GET | `/approvals` | `listApprovals` | client | A `client`-scope caller lists the approvals it requested; an |
+| POST | `/approvals/{id}` | `resolveApproval` | client | Only a requester answers an approval, owners and admins included: |
 | GET | `/backups` | `listBackups` | admin | The backups the daemon manages, newest first. |
 | POST | `/backups` | `createBackup` | admin | Requests a backup of the running daemon and answers at once. |
 | POST | `/backups/upload` | `uploadBackup` | admin | Hands the daemon an archive to keep as a managed backup, `origin` |
@@ -42,6 +42,8 @@ Generated from `api/openapi.yaml`. Every operation below declares an
 | GET | `/credentials/{provider}/login` | `getProviderLogin` | admin |  |
 | POST | `/credentials/{provider}/login` | `loginProvider` | admin | Starts a device-code login (Codex). Poll the same endpoint with GET. |
 | GET | `/events` | `streamEvents` | client | Server-sent events, one stream per client window. Resumable with |
+| DELETE | `/grants` | `flushGrants` | client | Deletes the caller's own `session` and `always` grants, with an admin |
+| GET | `/grants` | `listGrants` | client | The caller's own `session` and `always` grants, newest first, with an |
 | GET | `/identities` | `listIdentities` | admin | Identities with their bindings. `pending=true` lists only the identities nobody has confirmed yet. |
 | POST | `/identities` | `createIdentity` | admin | Creates a confirmed identity with no bindings; bind it with an invite. |
 | DELETE | `/identities/{id}` | `deleteIdentity` | admin | An owner or admin deletes an identity. Its tasks are cancelled; its |

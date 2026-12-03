@@ -63,14 +63,17 @@ type Call struct {
 	SessionID event.ID
 	Agent     string
 	UserID    event.ID
-	Role      string       // owner | admin | user | guest
-	Origin    event.Origin // trusted envelope origin; delivery targets derive from it
-	RunKind   RunKind
-	TaskID    event.ID // set for task runs, used to look up scoped grants
-	Tainted   bool     // untrusted content entered this turn
-	Partition string   // memory partition key of this conversation
-	Workspace string   // absolute path of the agent workspace
-	CanReact  bool     // the conversation's channel takes reactions (the `react` tool)
+	Role      string // owner | admin | user | guest
+	// Requesters are who may answer an approval this call raises: the turn's
+	// senders, guests left out.
+	Requesters []event.ID
+	Origin     event.Origin // trusted envelope origin; delivery targets derive from it
+	RunKind    RunKind
+	TaskID     event.ID // set for task runs, used to look up scoped grants
+	Tainted    bool     // untrusted content entered this turn
+	Partition  string   // memory partition key of this conversation
+	Workspace  string   // absolute path of the agent workspace
+	CanReact   bool     // the conversation's channel takes reactions (the `react` tool)
 }
 
 // Result is what a tool returns to the model.

@@ -123,15 +123,16 @@ func (t *browserDo) Run(ctx context.Context, c tool.Call) (tool.Result, error) {
 	}
 
 	res, err := t.backend.Run(ctx, browser.Task{
-		Agent:     c.Agent,
-		Intent:    intent,
-		URL:       start,
-		Allow:     t.backend.Allow(c.Agent),
-		TraceID:   c.TraceID,
-		SessionID: c.SessionID,
-		UserID:    c.UserID,
-		Role:      c.Role,
-		Detached:  c.RunKind == tool.RunTask,
+		Agent:      c.Agent,
+		Intent:     intent,
+		URL:        start,
+		Allow:      t.backend.Allow(c.Agent),
+		TraceID:    c.TraceID,
+		SessionID:  c.SessionID,
+		UserID:     c.UserID,
+		Role:       c.Role,
+		Requesters: c.Requesters,
+		Detached:   c.RunKind == tool.RunTask,
 	})
 	if err != nil {
 		if errors.Is(err, ErrNoBrowser) {

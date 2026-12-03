@@ -59,7 +59,7 @@ func (h *humanApprover) Request(ctx context.Context, a tool.Approval) (tool.Appr
 	go func() {
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
-			if _, err := h.svc.Resolve(context.Background(), a.ID, h.approve, h.choice, "owner"); err == nil {
+			if _, err := h.svc.Resolve(context.Background(), a.ID, h.approve, h.choice, a.Requesters[0]); err == nil {
 				return
 			}
 			time.Sleep(time.Millisecond)
@@ -114,7 +114,7 @@ func wire(t *testing.T, approve bool, choice tool.GrantScope) *wiring {
 func call(session event.ID, cmd string) tool.Call {
 	return tool.Call{
 		Name: "sh", Agent: "a", SessionID: session, TraceID: "tr",
-		UserID: "owner", Role: "owner", // the approver: an "always" grant covers only them
+		UserID: "owner", Role: "owner", Requesters: []event.ID{"owner"}, // who answers, and whom a grant covers
 		Args: json.RawMessage(`{"command":"` + cmd + `"}`),
 	}
 }
@@ -310,7 +310,7 @@ func TestGateTwoSessionsSuspendIndependently(t *testing.T) {
 	if got := atomic.LoadInt32(&inner.runs); got != 1 {
 		t.Fatalf("runs = %d, want exactly the approved one", got)
 	}
-	if p, _ := svc.ListPending(context.Background()); len(p) != 1 {
+	if p, _ := svc.List(context.Background(), Filter{}); len(p) != 1 {
 		t.Fatalf("pending = %d, want the second session still suspended", len(p))
 	}
 	if _, err := svc.Resolve(context.Background(), pending[1].ID, false, "", "owner"); err != nil {
@@ -340,11 +340,37 @@ func TestGateApprovalAlwaysDoesNotCoverOtherUsers(t *testing.T) {
 		t.Fatalf("first call: %q", res.Text)
 	}
 	other := call("s2", "ls -l")
-	other.UserID, other.Role = "someone-else", "user"
+	other.UserID, other.Role, other.Requesters = "someone-else", "user", []event.ID{"someone-else"}
 	if res, _ := w.gate.Execute(ctx, other); res.IsError {
 		t.Fatalf("other user: %q", res.Text)
 	}
 	if got := atomic.LoadInt32(&w.approver.prompts); got != 2 {
 		t.Fatalf("another user must be asked again, prompts = %d", got)
+	}
+}
+
+// A "session" grant in a group covers the person who answered, not everyone
+// talking in that session; the person who answered is not asked again.
+func TestGateApprovalSessionInAGroupCoversOnlyTheAnswerer(t *testing.T) {
+	w := wire(t, true, tool.GrantSession)
+	ctx := context.Background()
+	alice := call("room", "ls -l")
+	alice.UserID, alice.Role, alice.Requesters = "alice", "user", []event.ID{"alice"}
+	if res, _ := w.gate.Execute(ctx, alice); res.IsError {
+		t.Fatalf("alice: %q", res.Text)
+	}
+	bob := call("room", "ls -l")
+	bob.UserID, bob.Role, bob.Requesters = "bob", "user", []event.ID{"bob"}
+	if res, _ := w.gate.Execute(ctx, bob); res.IsError {
+		t.Fatalf("bob: %q", res.Text)
+	}
+	if got := atomic.LoadInt32(&w.approver.prompts); got != 2 {
+		t.Fatalf("bob must be asked despite alice's session grant, prompts = %d", got)
+	}
+	if res, _ := w.gate.Execute(ctx, alice); res.IsError {
+		t.Fatalf("alice again: %q", res.Text)
+	}
+	if got := atomic.LoadInt32(&w.approver.prompts); got != 2 {
+		t.Fatalf("alice's own session grant must answer her, prompts = %d", got)
 	}
 }

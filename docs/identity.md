@@ -335,8 +335,8 @@ anything; `identity enable <i>` switches it back on. While disabled:
 
 - messages and reactions from its bindings are dropped without a reply. They
   never create a pending identity, because the bindings are still held;
-- its approval buttons are ignored, and it can't approve a room, by message or
-  with a room code;
+- it can't answer an approval, even one it requested, nor approve a room, by
+  message or with a room code;
 - its tokens are refused with `403 identity_disabled`, but not revoked, and no
   new token is minted for it;
 - its tasks don't run, invites for it are refused, and invites it created
@@ -374,9 +374,10 @@ receives the deliveries of an enabled user's tasks.
 
 ### Deleting
 
-Deleting removes a confirmed identity: its tasks are cancelled, its bindings
-and invites go, its tokens are revoked, and its sessions stay with no
-identity. Its own memory is forgotten unless `--keep-memory` is passed. The
+Deleting removes a confirmed identity: its tasks are cancelled, its bindings,
+invites and grants go, its tokens are revoked, and its sessions stay with no
+identity. The approvals it requested or answered stay in the history, naming
+an identity that no longer exists. Its own memory is forgotten unless `--keep-memory` is passed. The
 owner is never deleted. The next message from any of its old aliases is an
 unknown sender.
 

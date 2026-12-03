@@ -349,9 +349,8 @@ A change to Visibility can take a few minutes to reach Chat.
    Chat account: whoever redeems the code acts as the owner. Never send an
    owner code to anybody else. For anybody else, create their identity
    with its first code: `holaclaw identity create --name Carla --invite
-   googlechat` (`--role admin` for another admin, so they can approve tool
-   calls from Chat). The code is valid for 15 minutes (`--ttl` changes
-   that, up to 1 h, or 24 h for a new identity) and works once.
+   googlechat` (`--role admin` for another admin). The code is valid for
+   15 minutes (`--ttl` changes that, up to 1 h, or 24 h for a new identity) and works once.
 2. Open Google Chat (<https://chat.google.com>, or Chat inside Gmail).
 3. Click **New chat** (the `+` next to "Chat" at the top left), type the
    app's name in the search box, and pick the app from the results. If it
@@ -407,10 +406,9 @@ linked owner or admin @-mentions it there or someone sends a room invite
 
 ### Approvals from Chat
 
-A tool call that needs approval in a conversation with an owner or admin
-shows up in that conversation as a card with four buttons: once, session,
-always and deny. Press one. The card is then rewritten to show the outcome
-(§7).
+A tool call that needs your approval shows up in the conversation you asked
+for it in as a card with four buttons: once, session, always and deny. Press
+one. The card is then rewritten to show the outcome (§7).
 
 ## 7. Daily use
 
@@ -423,9 +421,9 @@ always and deny. Press one. The card is then rewritten to show the outcome
   space keep their own session; a space with no threads is one session for
   the whole room.
 - **Approvals arrive as cards.** A tool call needing approval posts a card
-  with four buttons (once / session / always / deny). Only a press from an
-  owner or admin counts. Once a press is accepted, the card is rewritten in
-  place to "`Approved (<choice>) by <name>`" or "`Denied by <name>`" and the
+  with four buttons (once / session / always / deny). Only a press from
+  the person who asked for the call counts. Once a press is accepted, the
+  card is rewritten in place to "`Approved (<choice>) by <name>`" or "`Denied by <name>`" and the
   buttons are gone. A press that is not accepted (someone else, or an
   approval already settled) leaves the card untouched.
 - **Files in, not out.** Images and documents sent to the app are downloaded

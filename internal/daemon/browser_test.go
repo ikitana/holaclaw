@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -125,16 +126,16 @@ func TestHumansApprove(t *testing.T) {
 		}
 		out := make(chan res, 1)
 		go func() {
-			ok, err := humans{d}.Approve(ctx, browser.Task{Agent: "main", TraceID: "tr1", SessionID: "se1"},
+			ok, err := humans{d}.Approve(ctx, browser.Task{Agent: "main", TraceID: "tr1", SessionID: "se1", Requesters: []event.ID{"u1"}},
 				browser.RiskPurchase, "browser: a step classified purchase: click \"Buy\"")
 			out <- res{ok, err}
 		}()
 		var pending tool.Approval
 		deadline := time.Now().Add(wait)
 		for time.Now().Before(deadline) {
-			list, err := d.Approvals.ListPending(ctx)
+			list, err := d.Approvals.List(ctx, approval.Filter{})
 			if err != nil {
-				t.Fatalf("ListPending: %v", err)
+				t.Fatalf("List: %v", err)
 			}
 			if len(list) == 1 {
 				pending = list[0]
@@ -145,7 +146,7 @@ func TestHumansApprove(t *testing.T) {
 		if pending.ID == "" {
 			t.Fatal("no approval was raised")
 		}
-		if pending.Tool != "browser.do" || pending.Agent != "main" || pending.TraceID != "tr1" {
+		if pending.Tool != "browser.do" || pending.Agent != "main" || pending.TraceID != "tr1" || !slices.Equal(pending.Requesters, []event.ID{"u1"}) {
 			t.Fatalf("approval = %+v", pending)
 		}
 		if !strings.Contains(pending.Summary, "purchase") {

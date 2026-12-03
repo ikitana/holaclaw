@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"holaclaw/internal/api/gen"
-	"holaclaw/internal/approval"
 	"holaclaw/internal/auth"
 	"holaclaw/internal/auth/secrets"
 	"holaclaw/internal/channel"
@@ -18,82 +17,7 @@ import (
 	"holaclaw/internal/config"
 	"holaclaw/internal/event"
 	"holaclaw/internal/store"
-	"holaclaw/internal/tool"
 )
-
-// --- approvals ----------------------------------------------------------------
-
-// ListApprovals returns everything still waiting for a human (docs/security.md).
-func (h *handlers) ListApprovals(w http.ResponseWriter, r *http.Request) {
-	if h.b.Approvals == nil {
-		notImplemented(w, "approvals")
-		return
-	}
-	pending, err := h.b.Approvals.ListPending(r.Context())
-	if err != nil {
-		h.b.fail(w, "list approvals", err)
-		return
-	}
-	out := make([]gen.Approval, 0, len(pending))
-	for _, a := range pending {
-		out = append(out, toGenApproval(a))
-	}
-	writeJSON(w, http.StatusOK, struct {
-		Approvals []gen.Approval `json:"approvals"`
-	}{out})
-}
-
-// ResolveApproval records the human decision. The first decision stands: a
-// second attempt is a conflict, never a silent overwrite.
-func (h *handlers) ResolveApproval(w http.ResponseWriter, r *http.Request, id gen.Id) {
-	if h.b.Approvals == nil {
-		notImplemented(w, "approvals")
-		return
-	}
-	var in gen.ApprovalResolve
-	if !decodeJSON(w, r, &in) {
-		return
-	}
-	choice := tool.GrantOnce
-	if in.Choice != nil {
-		choice = tool.GrantScope(*in.Choice)
-	}
-	p, _ := PrincipalFrom(r.Context())
-	a, err := h.b.Approvals.Resolve(r.Context(), event.ID(id), in.Approve, choice, p.UserID)
-	switch {
-	case errors.Is(err, approval.ErrNotPending):
-		writeError(w, http.StatusConflict, CodeConflict, "approval is already resolved")
-		return
-	case errors.Is(err, approval.ErrNotFound):
-		notFound(w)
-		return
-	case err != nil:
-		h.b.fail(w, "resolve approval", err)
-		return
-	}
-	writeJSON(w, http.StatusOK, toGenApproval(a))
-}
-
-func toGenApproval(a tool.Approval) gen.Approval {
-	var label *gen.ApprovalGuardLabel
-	if a.GuardLabel != "" {
-		l := gen.ApprovalGuardLabel(a.GuardLabel)
-		label = &l
-	}
-	return gen.Approval{
-		Id:         string(a.ID),
-		Status:     gen.ApprovalStatus(a.Status),
-		TraceId:    optID(a.TraceID),
-		SessionId:  optID(a.SessionID),
-		Agent:      optString(a.Agent),
-		Tool:       optString(a.Tool),
-		Summary:    optString(a.Summary),
-		GuardScore: a.GuardScore,
-		GuardLabel: label,
-		CreatedAt:  a.CreatedAt,
-		ExpiresAt:  a.ExpiresAt,
-	}
-}
 
 // --- identities, invites, tokens ---------------------------------------------
 

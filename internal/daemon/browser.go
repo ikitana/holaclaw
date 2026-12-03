@@ -72,15 +72,16 @@ func (d *Daemon) probeBrowser(ctx context.Context) {
 // blocker that needs a person is a takeover request on the live view.
 type humans struct{ d *Daemon }
 
-// Approve asks owner / admins to allow one step. The summary is the
+// Approve asks the run's requesters to allow one step. The summary is the
 // executor's own fixed wording; kind is already part of it.
 func (h humans) Approve(ctx context.Context, t browser.Task, _ browser.RiskKind, summary string) (bool, error) {
 	a, err := h.d.Approvals.Request(ctx, tool.Approval{
-		Tool:      "browser.do",
-		Summary:   summary,
-		Agent:     t.Agent,
-		TraceID:   t.TraceID,
-		SessionID: t.SessionID,
+		Tool:       "browser.do",
+		Summary:    summary,
+		Agent:      t.Agent,
+		TraceID:    t.TraceID,
+		SessionID:  t.SessionID,
+		Requesters: t.Requesters,
 	})
 	if err != nil {
 		return false, err
@@ -111,7 +112,7 @@ func (h humans) Takeover(ctx context.Context, t browser.Task, why browser.Blocke
 // --- chat channels ---------------------------------------------------------------
 
 // takeoverNotice shows a takeover request in the conversation the run came
-// from, the way an approval is shown: to owner / admins, on a platform we
+// from, to owner / admins only, on a platform we
 // have an adapter for. Driving needs the GUI — this is the nudge to open it.
 func (cs *channels) takeoverNotice(ctx context.Context, e event.Event) {
 	var attrs struct {

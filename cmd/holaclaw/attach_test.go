@@ -24,6 +24,7 @@ import (
 	"holaclaw/internal/event"
 	"holaclaw/internal/provider"
 	"holaclaw/internal/testmodel"
+	"holaclaw/internal/tool"
 )
 
 // These tests run the CLI against a real daemon with a scripted model: the
@@ -248,6 +249,58 @@ func TestAttachedApprovalCarriesTheArguments(t *testing.T) {
 	}
 }
 
+// In a session other people write to, the attached chat answers only the
+// approvals the caller asked for, even with the socket's admin scope, which
+// lists everyone's.
+func TestAttachedChatLeavesOthersApprovals(t *testing.T) {
+	e := startDaemon(t, "", "")
+	ctx := context.Background()
+	owner, err := e.daemon.Auth.Owner(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := api.Dial(e.socket, "")
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	eng, err := newAttachedEngine(ctx, client, "main", "")
+	if err != nil {
+		t.Fatalf("engine: %v", err)
+	}
+	defer func() { _ = eng.close() }()
+
+	raise := func(requester event.ID) event.ID {
+		t.Helper()
+		a := tool.Approval{ID: event.NewID(), Agent: "main", Tool: "exec", Requesters: []event.ID{requester}}
+		waitCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = e.daemon.Approvals.Request(waitCtx, a)
+		}()
+		t.Cleanup(func() { cancel(); <-done })
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			if got, err := e.daemon.Approvals.Get(ctx, a.ID); err == nil && got.Status == tool.ApprovalPending {
+				return a.ID
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the approval never became pending")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if theirs := raise("someone-else"); eng.mine(ctx, string(theirs)) {
+		t.Fatal("the attached chat took someone else's approval as its own")
+	}
+	if own := raise(owner.ID); !eng.mine(ctx, string(own)) {
+		t.Fatal("the attached chat did not take its own approval")
+	}
+	if eng.mine(ctx, string(event.NewID())) {
+		t.Fatal("an approval that isn't pending was taken")
+	}
+}
+
 func TestChatStartsANewConversationEachTime(t *testing.T) {
 	e := startDaemon(t, "", "", testmodel.Step{Text: "first"}, testmodel.Step{Text: "second"})
 	if code, _, errOut := runCLI(t, "", "chat", "--config", e.dir, "-m", "hola there"); code != 0 {
@@ -463,6 +516,69 @@ func TestStatusAndApprovalsAgainstTheDaemon(t *testing.T) {
 	code, out, _ = runCLI(t, "", "approvals", "--config", e.dir)
 	if code != 0 || !strings.Contains(out, "no pending approvals") {
 		t.Errorf("approvals: exit = %d, out = %q", code, out)
+	}
+	code, out, _ = runCLI(t, "", "approvals", "--status", "all", "--config", e.dir)
+	if code != 0 || !strings.Contains(out, "no approvals") {
+		t.Errorf("approvals --status all: exit = %d, out = %q", code, out)
+	}
+	if code, _, errOut := runCLI(t, "", "approvals", "--status", "done", "--config", e.dir); code == 0 || !strings.Contains(errOut, "--status") {
+		t.Errorf("approvals --status done: exit = %d, stderr = %q", code, errOut)
+	}
+}
+
+func TestApprovalsGrantsAgainstTheDaemon(t *testing.T) {
+	e := startDaemon(t, "", "")
+	ctx := context.Background()
+	owner, err := e.daemon.Auth.Owner(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := func(user event.ID) {
+		t.Helper()
+		if _, err := e.daemon.Approvals.AddGrant(ctx, tool.Grant{Agent: "main", Tool: "exec", Scope: tool.GrantAlways, UserID: user}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant(owner.ID)
+	grant("someone-else")
+	// The socket is the owner: without a flag, it lists only its own.
+	code, out, errOut := runCLI(t, "", "approvals", "grants", "list", "--config", e.dir)
+	if code != 0 || !strings.Contains(out, string(owner.ID)) || strings.Contains(out, "someone-else") || !strings.Contains(out, "always") {
+		t.Fatalf("approvals grants list: exit = %d\n%s%s", code, out, errOut)
+	}
+	code, out, errOut = runCLI(t, "", "approvals", "grants", "list", "--all", "--config", e.dir)
+	if code != 0 || !strings.Contains(out, string(owner.ID)) || !strings.Contains(out, "someone-else") {
+		t.Fatalf("approvals grants list --all: exit = %d\n%s%s", code, out, errOut)
+	}
+	code, out, errOut = runCLI(t, "", "approvals", "grants", "list", "--user", "someone-else", "--config", e.dir)
+	if code != 0 || strings.Contains(out, string(owner.ID)) || !strings.Contains(out, "someone-else") {
+		t.Fatalf("approvals grants list --user: exit = %d\n%s%s", code, out, errOut)
+	}
+	if code, _, _ = runCLI(t, "", "approvals", "grants", "flush", "--all", "--user", "someone-else", "--config", e.dir); code == 0 {
+		t.Fatal("approvals grants flush took --all and --user together")
+	}
+	// The socket is the owner: without a flag, it flushes only its own.
+	code, out, errOut = runCLI(t, "", "approvals", "grants", "flush", "--config", e.dir)
+	if code != 0 || !strings.Contains(out, "grants deleted: 1") {
+		t.Fatalf("approvals grants flush: exit = %d\n%s%s", code, out, errOut)
+	}
+	code, out, errOut = runCLI(t, "", "approvals", "grants", "list", "--all", "--config", e.dir)
+	if code != 0 || strings.Contains(out, string(owner.ID)) || !strings.Contains(out, "someone-else") {
+		t.Fatalf("approvals grants flush took more than its own:\n%s%s", out, errOut)
+	}
+	grant(owner.ID)
+	code, out, errOut = runCLI(t, "", "approvals", "grants", "flush", "--user", "someone-else", "--config", e.dir)
+	if code != 0 || !strings.Contains(out, "grants deleted: 1") {
+		t.Fatalf("approvals grants flush --user: exit = %d\n%s%s", code, out, errOut)
+	}
+	grant("someone-else")
+	code, out, errOut = runCLI(t, "", "approvals", "grants", "flush", "--all", "--config", e.dir)
+	if code != 0 || !strings.Contains(out, "grants deleted: 2") {
+		t.Fatalf("approvals grants flush --all: exit = %d\n%s%s", code, out, errOut)
+	}
+	code, out, errOut = runCLI(t, "", "approvals", "grants", "list", "--all", "--config", e.dir)
+	if code != 0 || !strings.Contains(out, "no grants") {
+		t.Fatalf("approvals grants list after the flush: exit = %d\n%s%s", code, out, errOut)
 	}
 }
 
