@@ -18,6 +18,7 @@ func TestRelayNonMetaTextIsNotTheState(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	ctx := context.Background()
+	h.asked("main", "u1")
 	if err := h.svc.Takeover(ctx, "main", "u1"); err != nil {
 		t.Fatalf("takeover: %v", err)
 	}

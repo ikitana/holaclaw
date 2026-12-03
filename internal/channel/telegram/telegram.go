@@ -59,8 +59,10 @@ type Options struct {
 	Blobs   channel.BlobOpener
 	// PutBlob stores an inbound file and returns its content address.
 	PutBlob func(ctx context.Context, r io.Reader, mime string) (blobID string, size int64, err error)
-	// OnApproval is called when an approval button is pressed.
-	OnApproval func(ctx context.Context, approvalID event.ID, choice string, fromAliases []string)
+	// OnApproval is called when an approval button is pressed. It reports
+	// whether the press resolved the approval; only then is the keyboard
+	// removed.
+	OnApproval func(ctx context.Context, approvalID event.ID, choice string, fromAliases []string) (accepted bool)
 	// OnJoined is called when the bot is added to a group; such updates carry
 	// no message and so produce no envelope.
 	OnJoined    func(ctx context.Context, chatID string, byAliases []string)
@@ -79,7 +81,7 @@ type Adapter struct {
 	state       channel.StateStore
 	blobs       channel.BlobOpener
 	putBlob     func(context.Context, io.Reader, string) (string, int64, error)
-	onApproval  func(context.Context, event.ID, string, []string)
+	onApproval  func(context.Context, event.ID, string, []string) bool
 	onJoined    func(context.Context, string, []string)
 	hc          *http.Client
 	log         *slog.Logger

@@ -509,13 +509,13 @@ captcha or get the run past something it can't.
 - **How long.** A takeover the run asked for times out after 5 minutes. A
   login, captcha or 2FA that nobody took, or that was refused, ends the run
   `blocked`; a give-up nobody took ends it `failed`.
-- **The lock.** Taking over needs admin scope. While a person holds it only
-  their input reaches the page; everyone else's is dropped. The run waits,
-  making no observation and retrying any action every second, and handing
-  back resumes it.
+- **Taking over.** Only the people who started the run can take over, as
+  with approvals ([security.md §5](security.md#5-approvals-and-grants)).
+  While one of them does, the browser is locked to them: only their input
+  reaches the page, and the run waits until they hand it back.
 - **Chat channels** get the takeover request, a fixed sentence and a
-  screenshot, in the conversation the run came from when an owner or admin
-  started that turn. Driving needs an app.
+  screenshot, in the conversation the run came from; in a room it names the
+  requesters. Driving needs an app.
 - **What a person types never enters a prompt, a message or a trace.** Input
   goes client → daemon → sidecar → CDP and is not logged anywhere. There is no
   credential vault: secrets are typed by their owner through a takeover and
@@ -530,7 +530,7 @@ A person watches an agent's browser from an app.
 | `GET /v1/browser/sessions` | client | the agents' running browsers; a user's token sees the agents that user may use |
 | `POST /v1/browser/sessions/{agent}/view` | client | a ticket for the stream: single-use, bound to the agent and the user, valid 60 seconds |
 | `GET /v1/browser/sessions/{agent}/stream?ticket=` | the ticket | the API's one WebSocket |
-| `POST /v1/browser/sessions/{agent}/takeover`, `…/release` | admin | take the lock, and hand it back; `not_found` when the agent has no browser running |
+| `POST /v1/browser/sessions/{agent}/takeover`, `…/release` | client | take the lock, and hand it back; `forbidden` unless the run is asking the caller, `not_found` when the agent has no browser running |
 | `GET /v1/browser/viewer` | client | a minimal viewer page, for testing |
 
 - **The stream.** A browser can't set an auth header on a WebSocket, so the
@@ -651,7 +651,7 @@ except on the stream), never a body.
   `captcha`, `2fa` or `error` (a give-up offered to a person). A login,
   captcha or 2FA is reported when it is met, even if a takeover then gets the
   run past it.
-- `browser.takeover.requested` (`agent`, `why`, `expires_at`),
+- `browser.takeover.requested` (`agent`, `why`, `expires_at`, `requesters`),
   `browser.takeover.started` and `browser.takeover.ended` (`agent`,
   `user_id`).
 - `browser.download`: `agent`, `name`, `size`.

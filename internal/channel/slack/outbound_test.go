@@ -247,8 +247,9 @@ func TestInteractiveApprovalFlow(t *testing.T) {
 	}
 	got := make(chan decision, 1)
 	a := mappingAdapter(t, f, func(o *Options) {
-		o.OnApproval = func(_ context.Context, id event.ID, choice string, aliases []string) {
+		o.OnApproval = func(_ context.Context, id event.ID, choice string, aliases []string) bool {
 			got <- decision{id, choice, aliases}
+			return true
 		}
 	})
 
@@ -297,7 +298,7 @@ func TestInteractiveIgnoresForeignAction(t *testing.T) {
 	f := newFakeSlack(t)
 	called := false
 	a := mappingAdapter(t, f, func(o *Options) {
-		o.OnApproval = func(context.Context, event.ID, string, []string) { called = true }
+		o.OnApproval = func(context.Context, event.ID, string, []string) bool { called = true; return true }
 	})
 	payload := map[string]any{
 		"type":    "block_actions",
@@ -309,6 +310,31 @@ func TestInteractiveIgnoresForeignAction(t *testing.T) {
 	}
 	if n := len(f.callsFor("chat.update")); n != 0 {
 		t.Fatalf("chat.update called %d times", n)
+	}
+}
+
+// A refused press (not a requester, or settled already) leaves the buttons
+// for the requesters.
+func TestInteractiveRefusedPressKeepsTheButtons(t *testing.T) {
+	f := newFakeSlack(t)
+	called := 0
+	a := mappingAdapter(t, f, func(o *Options) {
+		o.OnApproval = func(context.Context, event.ID, string, []string) bool { called++; return false }
+	})
+	payload := map[string]any{
+		"type":    "block_actions",
+		"user":    map[string]any{"id": "U3", "name": "bea"},
+		"team":    map[string]any{"id": "T1"},
+		"channel": map[string]any{"id": "C1"},
+		"message": map[string]any{"ts": "300.1", "text": "Run rm?"},
+		"actions": []any{map[string]any{"action_id": approvalActionID, "value": "AP1:allow"}},
+	}
+	a.handleInteractive(context.Background(), rawJSON(t, payload))
+	if called != 1 {
+		t.Fatalf("OnApproval calls = %d", called)
+	}
+	if n := len(f.callsFor("chat.update")); n != 0 {
+		t.Fatalf("the buttons were removed (%d chat.update calls)", n)
 	}
 }
 

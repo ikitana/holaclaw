@@ -912,6 +912,52 @@ func TestChannelApprovalButtonCompletesTheTurn(t *testing.T) {
 	}
 }
 
+// A plain user sees the buttons for their own call in their DM and answers
+// them; the owner's press on it is ignored.
+func TestChannelApprovalButtonForAUserInADM(t *testing.T) {
+	e := startTG(t, tgOpts{tools: `["files","memory"]`, policy: `write = "ask"`},
+		testmodel.Step{ToolCalls: []provider.ToolCall{call("c1", "files.write", `{"path":"asked.txt","content":"ok"}`)}},
+		testmodel.Step{Text: "written after the button"},
+	)
+	evs := e.watch("")
+	e.linkOwner(angel, 1234)
+	e.link(e.invite(gen.InviteCreate{}), bob, 5678)
+
+	e.fake.pushDM(bob, 5678, "write asked.txt")
+	req := evs.await(event.ApprovalRequested)
+	id := attr(t, req, "id")
+	until(t, "the inline keyboard in bob's DM", func() bool {
+		for _, c := range e.fake.seen("sendMessage") {
+			if _, ok := c.Body["reply_markup"]; ok && fmt.Sprint(c.Body["chat_id"]) == "5678" {
+				return true
+			}
+		}
+		return false
+	})
+	data := callbackData(t, e.fake.seen("sendMessage"), "once")
+
+	e.fake.pushCallback(angel, 5678, data)
+	until(t, "the owner's press to be answered", func() bool {
+		return e.fake.count("answerCallbackQuery") > 0
+	})
+	time.Sleep(200 * time.Millisecond)
+	still := false
+	for _, a := range e.approvals() {
+		if a.Id == id {
+			still = true
+		}
+	}
+	if !still {
+		t.Fatalf("the owner answered the user's approval: %+v", e.approvals())
+	}
+
+	e.fake.pushCallback(bob, 5678, data)
+	evs.await(event.Reply)
+	if _, err := os.Stat(e.workspaceFile("asked.txt")); err != nil {
+		t.Fatalf("the approved write did not happen: %v", err)
+	}
+}
+
 func TestChannelApprovalButtonFromStrangerIsIgnored(t *testing.T) {
 	e := startTG(t, tgOpts{tools: `["files","memory"]`, policy: `write = "ask"`},
 		testmodel.Step{ToolCalls: []provider.ToolCall{call("c1", "files.write", `{"path":"stranger.txt","content":"no"}`)}},
@@ -934,12 +980,16 @@ func TestChannelApprovalButtonFromStrangerIsIgnored(t *testing.T) {
 	data := callbackData(t, e.fake.seen("sendMessage"), "once")
 
 	// The presser is identified from the platform callback, not the payload:
-	// anyone but an owner or admin is ignored (docs/security.md).
+	// anyone but a requester is ignored, and the keyboard stays
+	// (docs/security.md §5).
 	e.fake.pushCallback(mallory, 1234, data)
 	until(t, "the stranger's press to be answered", func() bool {
 		return e.fake.count("answerCallbackQuery") > 0
 	})
 	time.Sleep(200 * time.Millisecond)
+	if n := e.fake.count("editMessageText"); n != 0 {
+		t.Errorf("the stranger's press removed the keyboard (%d edits)", n)
+	}
 
 	still := false
 	for _, a := range e.approvals() {

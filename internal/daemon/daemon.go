@@ -597,21 +597,6 @@ func (d *Daemon) prepare(ctx context.Context, sess store.Session, pending []even
 		query = append(query, m.Text)
 		mentioned = mentioned || m.Mentioned
 	}
-	// A coalesced room turn runs under its strictest sender but its trace is the
-	// last message's: every other sender goes on that trace too, so whoever reads
-	// it to decide what the turn may show sees them all (channels.turnIsAdmin).
-	if sess.Origin.ConversationKind == event.ConversationRoom {
-		seen := map[event.ID]bool{}
-		for _, m := range pending {
-			if m.TraceID == traceID || m.UserID == "" || seen[m.UserID] {
-				continue
-			}
-			seen[m.UserID] = true
-			a.Events.Emit(ctx, event.New(event.RouterResolved, traceID, sess.ID, "", map[string]any{
-				"user": string(m.UserID), "session": string(sess.ID), "coalesced": true,
-			}))
-		}
-	}
 	// Only reply = "always" starts a room turn that mentions nobody: the
 	// model may pass on it instead of answering chatter.
 	if sess.Origin.ConversationKind == event.ConversationRoom && !mentioned && len(pending) > 0 {

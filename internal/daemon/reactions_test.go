@@ -269,6 +269,94 @@ func TestApprovalAnsweredByItsRequester(t *testing.T) {
 	}
 }
 
+// A plain user's approval on a channel with buttons is prompted with them;
+// a press by the owner or a stranger is refused, the user's resolves it.
+func TestApprovalButtonAnsweredByItsRequester(t *testing.T) {
+	rc := &reactChannel{}
+	rr := newReactRig(t, buttonChannel{rc}, rc)
+	a := rr.askFor(t, rr.user)
+	if rc.prompts != 1 || len(rc.messages()) != 0 {
+		t.Fatalf("buttons %d, texts %+v", rc.prompts, rc.messages())
+	}
+	ctx := context.Background()
+	for _, from := range []string{"fake:1", "fake:9"} { // the owner, a stranger
+		if rr.cs.resolveApproval(ctx, "fake", a.ID, "once", []string{from}) {
+			t.Fatalf("a press from %s was accepted", from)
+		}
+	}
+	if got := rr.status(t, a.ID); got.Status != tool.ApprovalPending {
+		t.Fatalf("status = %s", got.Status)
+	}
+	if !rr.cs.resolveApproval(ctx, "fake", a.ID, "once", []string{"fake:2"}) {
+		t.Fatal("the requester's press was refused")
+	}
+	if got := rr.status(t, a.ID); got.Status != tool.ApprovalApproved || got.ResolvedBy != rr.user {
+		t.Fatalf("approval = %+v", got)
+	}
+}
+
+// In a room, another member's reaction to someone's approval changes
+// nothing and gets no answer; the requester's resolves it.
+func TestApprovalInARoomIgnoresOtherMembers(t *testing.T) {
+	rc := &reactChannel{}
+	rr := newReactRig(t, rc, rc)
+	ctx := context.Background()
+	st := rr.d.App.Store
+	room, _, err := st.EnsureRoom(ctx, "fake", "c1", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().Exec(`UPDATE sessions SET user_id = ? WHERE id = ?`, string(room.ID), string(rr.sess.ID)); err != nil {
+		t.Fatal(err)
+	}
+	bea := store.Identity{ID: event.NewID(), Name: "bea", Role: store.RoleUser, CreatedAt: time.Now().UTC()}
+	if err := st.CreateIdentity(ctx, bea); err != nil {
+		t.Fatal(err)
+	}
+	storetest.Bind(t, st, "fake", []string{"fake:3"}, bea.ID, "Bea")
+
+	a := rr.askFor(t, rr.user)
+	rr.reaction("fake:3", "c1:1", "👍", false) // another member
+	if got := rr.status(t, a.ID); got.Status != tool.ApprovalPending {
+		t.Fatalf("another member answered: %s", got.Status)
+	}
+	if n := len(rc.messages()); n != 1 {
+		t.Fatalf("%d messages, want only the prompt", n)
+	}
+	rr.reaction("fake:2", "c1:1", "👍", false)
+	if got := rr.status(t, a.ID); got.Status != tool.ApprovalApproved || got.ResolvedBy != rr.user {
+		t.Fatalf("approval = %+v", got)
+	}
+	if msgs := rc.messages(); len(msgs) != 2 || msgs[1].Text != "Approved (once) by nina" {
+		t.Fatalf("answer = %+v", msgs)
+	}
+}
+
+// A merged turn's approval lists every sender: whichever answers first
+// resolves it, and the other's later answer changes nothing.
+func TestApprovalOfAMergedTurnAnsweredByAnySender(t *testing.T) {
+	for _, tc := range []struct{ first, second, name string }{
+		{"fake:1", "fake:2", "owner"},
+		{"fake:2", "fake:1", "nina"},
+	} {
+		rc := &reactChannel{}
+		rr := newReactRig(t, rc, rc)
+		a := rr.askFor(t, rr.sess.UserID, rr.user)
+		rr.reaction(tc.first, "c1:1", "👍", false)
+		want := map[string]event.ID{"owner": rr.sess.UserID, "nina": rr.user}[tc.name]
+		if got := rr.status(t, a.ID); got.Status != tool.ApprovalApproved || got.ResolvedBy != want {
+			t.Fatalf("%s: approval = %+v", tc.name, got)
+		}
+		rr.reaction(tc.second, "c1:1", "👎", false)
+		if got := rr.status(t, a.ID); got.Status != tool.ApprovalApproved {
+			t.Fatalf("%s: the later answer changed it: %s", tc.name, got.Status)
+		}
+		if msgs := rc.messages(); len(msgs) != 2 || msgs[1].Text != "Approved (once) by "+tc.name {
+			t.Fatalf("%s: answers = %+v", tc.name, msgs)
+		}
+	}
+}
+
 // An approval nobody may answer is denied at once and never prompted.
 func TestApprovalWithoutRequestersIsNotPrompted(t *testing.T) {
 	rc := &reactChannel{}

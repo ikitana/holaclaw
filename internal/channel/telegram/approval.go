@@ -96,8 +96,10 @@ func (a *Adapter) lookupApproval(short string) (event.ID, bool) {
 	return p.id, true
 }
 
-// handleCallback resolves a button press, answers the query so the client stops
-// spinning, and rewrites the message without its keyboard.
+// handleCallback resolves a button press and answers the query so the client
+// stops spinning. An accepted press rewrites the message without its keyboard;
+// a refused one (not a requester, or settled already) leaves the keyboard for
+// the requesters.
 func (a *Adapter) handleCallback(ctx context.Context, q *wireCallbackQuery) {
 	parts := strings.SplitN(q.Data, ":", 3)
 	if len(parts) != 3 || parts[0] != strings.TrimSuffix(callbackPrefix, ":") {
@@ -110,8 +112,9 @@ func (a *Adapter) handleCallback(ctx context.Context, q *wireCallbackQuery) {
 		return
 	}
 	choice := parts[2]
-	if a.onApproval != nil {
-		a.onApproval(ctx, id, choice, sender(q.From).Aliases)
+	if a.onApproval == nil || !a.onApproval(ctx, id, choice, sender(q.From).Aliases) {
+		a.answerCallback(ctx, q.ID, "")
+		return
 	}
 	a.answerCallback(ctx, q.ID, choice)
 	a.finishPrompt(ctx, q, choice)

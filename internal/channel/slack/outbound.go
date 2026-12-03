@@ -266,8 +266,10 @@ type interaction struct {
 	} `json:"actions"`
 }
 
-// handleInteractive reports the pressed choice and rewrites the message so
-// the buttons are gone and the decision is on the record.
+// handleInteractive reports the pressed choice. An accepted press rewrites the
+// message so the buttons are gone and the decision is on the record; a refused
+// one (not a requester, or settled already) leaves the buttons for the
+// requesters.
 func (a *Adapter) handleInteractive(ctx context.Context, payload json.RawMessage) {
 	var p interaction
 	if err := json.Unmarshal(payload, &p); err != nil {
@@ -290,8 +292,8 @@ func (a *Adapter) handleInteractive(ctx context.Context, payload json.RawMessage
 		if p.Team.ID != "" {
 			team = p.Team.ID
 		}
-		if a.opt.OnApproval != nil {
-			a.opt.OnApproval(ctx, event.ID(id), choice, []string{alias(team, p.User.ID)})
+		if a.opt.OnApproval == nil || !a.opt.OnApproval(ctx, event.ID(id), choice, []string{alias(team, p.User.ID)}) {
+			continue
 		}
 		a.settleApproval(ctx, p, choice)
 	}

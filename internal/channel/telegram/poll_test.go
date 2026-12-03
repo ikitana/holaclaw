@@ -399,8 +399,9 @@ func TestCallbackFlow(t *testing.T) {
 	}
 	got := make(chan decision, 1)
 	a, _, _ := newAdapter(t, f, func(o *Options) {
-		o.OnApproval = func(_ context.Context, id event.ID, choice string, aliases []string) {
+		o.OnApproval = func(_ context.Context, id event.ID, choice string, aliases []string) bool {
 			got <- decision{id, choice, aliases}
+			return true
 		}
 	})
 	_, stop := start(t, a, func(context.Context, event.Envelope) error { return nil })
@@ -456,6 +457,35 @@ func TestCallbackFlow(t *testing.T) {
 		t.Fatalf("edited text = %q", edit.str("text"))
 	}
 	_ = stop()
+}
+
+// A refused press (not a requester, or settled already) is answered so the
+// client stops spinning, and the keyboard stays for the requesters.
+func TestRefusedCallbackKeepsTheKeyboard(t *testing.T) {
+	f := newFake(t)
+	f.on("sendMessage", wireMessage{MessageID: 77, Chat: wireChat{ID: -100, Type: "group"}})
+	called := 0
+	a, _, _ := newAdapter(t, f, func(o *Options) {
+		o.OnApproval = func(context.Context, event.ID, string, []string) bool { called++; return false }
+	})
+	target := event.Origin{Conversation: "-100", ConversationKind: event.ConversationRoom}
+	if err := a.PromptApproval(t.Context(), target, event.NewID(), "Run it?", []string{"allow", "deny"}); err != nil {
+		t.Fatal(err)
+	}
+	markup := f.seen("sendMessage")[0].Body["reply_markup"].(map[string]any)
+	data := markup["inline_keyboard"].([]any)[0].([]any)[0].(map[string]any)["callback_data"].(string)
+
+	a.handleCallback(t.Context(), &wireCallbackQuery{
+		ID: "cbq-2", From: &wireUser{ID: 8, Username: "bea"}, Data: data,
+		Message: &wireMessage{MessageID: 77, Chat: wireChat{ID: -100, Type: "group"}, Text: "Run it?"},
+	})
+	calls := f.seen("answerCallbackQuery")
+	if called != 1 || len(calls) != 1 || calls[0].str("text") != "" {
+		t.Fatalf("OnApproval calls %d, answers %+v", called, calls)
+	}
+	if n := f.count("editMessageText") + f.count("editMessageReplyMarkup"); n != 0 {
+		t.Fatalf("the keyboard was removed (%d edits)", n)
+	}
 }
 
 func TestExpiredCallbackIsAnswered(t *testing.T) {

@@ -63,8 +63,8 @@ func (a *Adapter) PromptApproval(ctx context.Context, target event.Origin, appro
 // and the choice, and are checked for shape.
 //
 // When OnApproval accepts the press, the card is rewritten without its
-// buttons to record the outcome. A refused press (not an owner or admin, or
-// an approval already settled) leaves the card as it is, so an admin can
+// buttons to record the outcome. A refused press (not a requester, or
+// an approval already settled) leaves the card as it is, so a requester can
 // still answer it.
 func (a *Adapter) handleCardClick(ctx context.Context, ev *wireEvent) {
 	fn, params := clickParams(ev)

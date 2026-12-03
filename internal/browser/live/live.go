@@ -18,6 +18,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -59,6 +60,8 @@ var (
 	ErrNoSession = api.ErrBrowserNoSession
 	// ErrNotHolder means the caller is not the lock holder.
 	ErrNotHolder = api.ErrBrowserNotHolder
+	// ErrNotRequester means no takeover was asked of the caller.
+	ErrNotRequester = api.ErrBrowserNotRequester
 )
 
 // Sidecar is the part of the sidecar client the live view uses. The real
@@ -253,7 +256,10 @@ type agentState struct {
 	// gave it back. RequestTakeover waits for this to move.
 	handbacks int
 	requested browser.Blocker
-	changed   chan struct{}
+	// requesters may take the lock while a takeover is requested: the
+	// senders of the turn the run belongs to.
+	requesters []event.ID
+	changed    chan struct{}
 }
 
 // bump wakes everyone waiting on a state change. Callers hold mu.
@@ -273,13 +279,18 @@ func (s *Service) state(agent string) *agentState {
 }
 
 // Takeover takes the lock for identityID. The executor suspends the run while it
-// is held; only this user's input is dispatched.
+// is held; only this user's input is dispatched. Only a requester of a pending
+// takeover request takes it, like an approval only its requesters answer.
 func (s *Service) Takeover(ctx context.Context, agent string, identityID event.ID) error {
 	if err := s.requireSession(ctx, agent); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	a := s.state(agent)
+	if identityID == "" || a.holder != identityID && (a.requested == "" || !slices.Contains(a.requesters, identityID)) {
+		s.mu.Unlock()
+		return ErrNotRequester
+	}
 	if a.holder != "" && a.holder != identityID {
 		s.mu.Unlock()
 		return ErrHeld
@@ -356,32 +367,32 @@ func (s *Service) WaitReleased(ctx context.Context, agent string) error {
 	}
 }
 
-// RequestTakeover asks a person to get past a blocker and hand the browser
-// back; it is the building block of browser.Humans.Takeover. It returns true
-// once a takeover cycle has completed — taken and released — and false when
-// nobody did within TakeoverTimeout. A lock already held when the request is
-// made counts as soon as it is released.
-func (s *Service) RequestTakeover(ctx context.Context, agent string, why browser.Blocker, traceID, sessionID event.ID) (bool, error) {
+// RequestTakeover asks the requesters to get past a blocker and hand the
+// browser back; it is the building block of browser.Humans.Takeover. It
+// returns true once a takeover cycle has completed — taken and released — and
+// false when nobody did within TakeoverTimeout. A lock already held when the
+// request is made counts as soon as it is released.
+func (s *Service) RequestTakeover(ctx context.Context, agent string, why browser.Blocker, traceID, sessionID event.ID, requesters []event.ID) (bool, error) {
 	expires := s.now().Add(s.takeoverTimeout).UTC()
 	s.mu.Lock()
 	a := s.state(agent)
 	base := a.handbacks
-	a.requested = why
+	a.requested, a.requesters = why, requesters
 	a.bump()
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		if a.requested == why {
-			a.requested = ""
+			a.requested, a.requesters = "", nil
 			a.bump()
 		}
 		s.mu.Unlock()
 	}()
 
-	// Shown to owner and admins like an approval; `why` is a closed set and
+	// Shown to the requesters like an approval; `why` is a closed set and
 	// nothing about the page goes with it.
 	s.emit(ctx, event.BrowserTakeoverRequest, traceID, sessionID, map[string]any{
-		"agent": agent, "why": string(why), "expires_at": expires,
+		"agent": agent, "why": string(why), "expires_at": expires, "requesters": requesters,
 	})
 
 	timer := time.NewTimer(s.takeoverTimeout)

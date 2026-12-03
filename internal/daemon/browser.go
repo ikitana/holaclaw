@@ -93,7 +93,9 @@ func (h humans) Approve(ctx context.Context, t browser.Task, _ browser.RiskKind,
 // Takeover asks a person to get past a blocker in the live view. false means
 // nobody did in time, which fails the run (docs/browser.md).
 func (h humans) Takeover(ctx context.Context, t browser.Task, why browser.Blocker) (bool, error) {
-	if h.d.browser == nil {
+	// Only the requesters may take over: a run with none, a guest's, fails
+	// at once instead of waiting for nobody.
+	if h.d.browser == nil || len(t.Requesters) == 0 {
 		return false, nil
 	}
 	// A person can only help through the live view. For a login, captcha
@@ -106,32 +108,34 @@ func (h humans) Takeover(ctx context.Context, t browser.Task, why browser.Blocke
 			return false, nil
 		}
 	}
-	return h.d.browser.live.RequestTakeover(ctx, t.Agent, why, t.TraceID, t.SessionID)
+	return h.d.browser.live.RequestTakeover(ctx, t.Agent, why, t.TraceID, t.SessionID, t.Requesters)
 }
 
 // --- chat channels ---------------------------------------------------------------
 
 // takeoverNotice shows a takeover request in the conversation the run came
-// from, to owner / admins only, on a platform we
-// have an adapter for. Driving needs the GUI — this is the nudge to open it.
+// from, on a platform we have an adapter for, for the run's requesters to take
+// over; in a room it names them. Driving needs the GUI — this is the nudge to
+// open it.
 func (cs *channels) takeoverNotice(ctx context.Context, e event.Event) {
 	var attrs struct {
-		Agent string `json:"agent"`
-		Why   string `json:"why"`
+		Agent      string     `json:"agent"`
+		Why        string     `json:"why"`
+		Requesters []event.ID `json:"requesters"`
 	}
-	if json.Unmarshal(e.Attrs, &attrs) != nil || attrs.Agent == "" {
+	if json.Unmarshal(e.Attrs, &attrs) != nil || attrs.Agent == "" || len(attrs.Requesters) == 0 {
 		return
 	}
 	sess, err := cs.d.App.Store.GetSession(ctx, e.SessionID)
 	if err != nil {
 		return
 	}
-	if _, ok := cs.byName[sess.Origin.Channel]; !ok || !cs.turnIsAdmin(ctx, sess, e.TraceID) {
+	if _, ok := cs.byName[sess.Origin.Channel]; !ok {
 		return
 	}
 	msg := event.Message{
 		Schema: event.SchemaVersion, ID: event.NewID(), SessionID: sess.ID, TraceID: e.TraceID,
-		Role: event.RoleAssistant, Text: takeoverText(attrs.Agent, attrs.Why),
+		Role: event.RoleAssistant, Text: takeoverText(attrs.Agent, attrs.Why) + cs.forRequesters(ctx, sess, attrs.Requesters, "take over"),
 		CreatedAt: time.Now().UTC(),
 	}
 	start := time.Now()

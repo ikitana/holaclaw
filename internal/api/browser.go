@@ -38,7 +38,8 @@ type BrowserBackend interface {
 	// RedeemTicket consumes a ticket and returns who it was issued to. A
 	// wrong, used or expired value is simply not ok.
 	RedeemTicket(value string) (agent string, identityID event.ID, ok bool)
-	// Takeover takes the lock for identityID: ErrBrowserHeld when somebody else
+	// Takeover takes the lock for identityID: ErrBrowserNotRequester when no
+	// pending takeover request names it, ErrBrowserHeld when somebody else
 	// holds it, ErrBrowserNoSession when the agent has no browser.
 	Takeover(ctx context.Context, agent string, identityID event.ID) error
 	// Release hands the browser back. ErrBrowserNotHolder for anyone else.
@@ -93,6 +94,9 @@ var (
 	ErrBrowserNoSession = errors.New("browser: no session")
 	// ErrBrowserNotHolder means the caller is not the lock holder.
 	ErrBrowserNotHolder = errors.New("browser: not the holder")
+	// ErrBrowserNotRequester means no pending takeover request names the
+	// caller.
+	ErrBrowserNotRequester = errors.New("browser: not a requester")
 )
 
 // maxBrowserStreamMessage caps one message read from a viewer: pointer and key
@@ -202,7 +206,7 @@ func (h *handlers) StreamBrowser(w http.ResponseWriter, r *http.Request, agent g
 }
 
 // TakeoverBrowser takes the lock; the running task suspends until it is
-// handed back. Admin scope is enforced by the scope middleware.
+// handed back. Only a requester of the run's pending takeover request takes it.
 func (h *handlers) TakeoverBrowser(w http.ResponseWriter, r *http.Request, agent gen.Agent) {
 	if h.b.Browser == nil {
 		notImplemented(w, "browser")
@@ -268,6 +272,8 @@ func (h *handlers) failBrowser(w http.ResponseWriter, what string, err error) {
 		writeError(w, http.StatusNotFound, CodeNotFound, "not found")
 	case errors.Is(err, ErrBrowserNotHolder):
 		writeError(w, http.StatusForbidden, CodeForbidden, "another user holds the browser")
+	case errors.Is(err, ErrBrowserNotRequester):
+		writeError(w, http.StatusForbidden, CodeForbidden, "no takeover was asked of you")
 	default:
 		h.b.fail(w, what, err)
 	}

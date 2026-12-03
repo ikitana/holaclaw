@@ -236,7 +236,7 @@ func TestTakeoverNotice(t *testing.T) {
 	}
 	notice := func(sess store.Session, why string) event.Event {
 		return event.New(event.BrowserTakeoverRequest, "tr1", sess.ID, "",
-			map[string]any{"agent": "main", "why": why})
+			map[string]any{"agent": "main", "why": why, "requesters": []event.ID{sess.UserID}})
 	}
 
 	t.Run("with a screenshot", func(t *testing.T) {
@@ -305,13 +305,26 @@ func TestTakeoverNotice(t *testing.T) {
 		}
 	})
 
-	t.Run("not an admin", func(t *testing.T) {
+	// The requester takes over whatever their role; a run with none is
+	// told nothing.
+	t.Run("a plain user's run", func(t *testing.T) {
 		d := browserDaemon(t)
 		sess := seedConversation(t, d, store.RoleUser)
 		ch := &fakeChannel{}
 		newCS(t, d, ch).takeoverNotice(context.Background(), notice(sess, string(browser.BlockLogin)))
+		if msgs := ch.messages(); len(msgs) != 1 || strings.Contains(msgs[0].Text, "to take over)") {
+			t.Fatalf("messages = %+v, want one notice that names nobody in a DM", msgs)
+		}
+	})
+
+	t.Run("no requesters", func(t *testing.T) {
+		d := browserDaemon(t)
+		sess := seedConversation(t, d, store.RoleOwner)
+		ch := &fakeChannel{}
+		e := event.New(event.BrowserTakeoverRequest, "tr1", sess.ID, "", map[string]any{"agent": "main", "why": "login"})
+		newCS(t, d, ch).takeoverNotice(context.Background(), e)
 		if msgs := ch.messages(); len(msgs) != 0 {
-			t.Fatalf("a non-admin was told to take over: %+v", msgs)
+			t.Fatalf("a run nobody may take over was announced: %+v", msgs)
 		}
 	})
 
@@ -319,7 +332,7 @@ func TestTakeoverNotice(t *testing.T) {
 		d := browserDaemon(t)
 		ch := &fakeChannel{}
 		e := event.New(event.BrowserTakeoverRequest, "tr1", event.NewID(), "",
-			map[string]any{"agent": "main", "why": "login"})
+			map[string]any{"agent": "main", "why": "login", "requesters": []event.ID{"u1"}})
 		newCS(t, d, ch).takeoverNotice(context.Background(), e)
 		if msgs := ch.messages(); len(msgs) != 0 {
 			t.Fatalf("messages = %+v", msgs)
@@ -348,7 +361,7 @@ func TestTakeoverNoticeNeverCarriesPageText(t *testing.T) {
 	ch := &fakeChannel{}
 	cs := &channels{d: d, byName: map[string]channel.Channel{"fake": ch}}
 	const marker = "SECRET-PAGE-TEXT"
-	attrs, err := json.Marshal(map[string]any{"agent": "main", "why": marker, "title": marker})
+	attrs, err := json.Marshal(map[string]any{"agent": "main", "why": marker, "title": marker, "requesters": []event.ID{sess.UserID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -417,9 +430,29 @@ func TestSetupBrowser(t *testing.T) {
 func TestHumansTakeoverErrorWithNoWatcherFailsFast(t *testing.T) {
 	d := browserDaemon(t)
 	start := time.Now()
-	ok, err := humans{d}.Takeover(context.Background(), browser.Task{Agent: "main"}, browser.BlockError)
+	ok, err := humans{d}.Takeover(context.Background(), browser.Task{Agent: "main", Requesters: []event.ID{"u1"}}, browser.BlockError)
 	if err != nil || ok {
 		t.Fatalf("ok=%v err=%v, want false, nil", ok, err)
+	}
+	if time.Since(start) > time.Second {
+		t.Fatalf("took %s; must not wait for a takeover", time.Since(start))
+	}
+}
+
+// A run nobody may take over, a guest's, fails at once even on a login: no
+// request is made, so nothing waits for nobody.
+func TestHumansTakeoverWithoutRequestersFailsFast(t *testing.T) {
+	d := browserDaemon(t)
+	reqs := 0
+	d.App.Events = event.SinkFunc(func(_ context.Context, e event.Event) {
+		if e.Type == event.BrowserTakeoverRequest {
+			reqs++
+		}
+	})
+	start := time.Now()
+	ok, err := humans{d}.Takeover(context.Background(), browser.Task{Agent: "main"}, browser.BlockLogin)
+	if err != nil || ok || reqs != 0 {
+		t.Fatalf("ok=%v err=%v requests=%d, want false, nil, 0", ok, err, reqs)
 	}
 	if time.Since(start) > time.Second {
 		t.Fatalf("took %s; must not wait for a takeover", time.Since(start))

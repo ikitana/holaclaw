@@ -17,9 +17,6 @@ func TestDisabledAdminCannotAnswerApprovals(t *testing.T) {
 	if _, err := rr.d.App.Store.DB().ExecContext(ctx, `UPDATE identities SET role = 'admin', status = 'disabled' WHERE id = ?`, string(rr.sess.UserID)); err != nil {
 		t.Fatal(err)
 	}
-	if rr.cs.isAdmin(ctx, rr.sess.UserID) {
-		t.Fatal("a disabled admin counts as an admin")
-	}
 	if rr.cs.resolveApproval(ctx, "fake", a.ID, "once", []string{"fake:1"}) {
 		t.Fatal("a disabled admin's press resolved the approval")
 	}
