@@ -21,6 +21,15 @@ import (
 // open, so it is short.
 const DefaultTimeout = 5 * time.Minute
 
+// sqlFragment is a piece of SQL a query is built from. Being its own type
+// keeps it to constants: a literal converts, a string variable built from
+// input does not. Values always go in as arguments.
+type sqlFragment string
+
+// NoRequester resolves an approval that nobody may answer: it is denied when
+// it is raised instead of holding its turn until it expires.
+const NoRequester event.ID = "system:no-requester"
+
 var (
 	// ErrNotFound reports an unknown approval id.
 	ErrNotFound = errors.New("approval: not found")
@@ -106,7 +115,7 @@ func (s *Service) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
-func ms(t time.Time) int64    { return t.UnixMilli() }
+func ms(t time.Time) int64     { return t.UnixMilli() }
 func fromMS(v int64) time.Time { return time.UnixMilli(v).UTC() }
 func nullMS(v sql.NullInt64) *time.Time {
 	if !v.Valid {

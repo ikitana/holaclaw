@@ -394,11 +394,15 @@ func TestApprovalsBelongToTheirRequesters(t *testing.T) {
 		t.Fatalf("pending verdict = %v / %v", p.GuardScore, p.GuardLabel)
 	}
 
-	// Nobody but the requester answers, owner and admins included.
-	for _, token := range []string{h.adminToken, h.ownerAdmin, h.ownerToken} {
+	// Nobody but the requester answers, owner and admins included. An admin
+	// token sees the approval, so it is told no; a client token doesn't, so
+	// the approval is not found, like an id that doesn't exist.
+	for _, token := range []string{h.adminToken, h.ownerAdmin} {
 		errorBody(t, h.do(http.MethodPost, "/approvals/"+string(mine.ID), token,
 			gen.ApprovalResolve{Approve: true}), http.StatusForbidden, CodeForbidden)
 	}
+	errorBody(t, h.do(http.MethodPost, "/approvals/"+string(mine.ID), h.ownerToken,
+		gen.ApprovalResolve{Approve: true}), http.StatusNotFound, CodeNotFound)
 	resolved := decode[gen.Approval](t, h.do(http.MethodPost, "/approvals/"+string(mine.ID), h.otherToken,
 		gen.ApprovalResolve{Approve: true, Choice: ptr(gen.ApprovalResolveChoiceAlways)}), http.StatusOK)
 	if resolved.Status != gen.ApprovalStatusApproved || deref(resolved.ResolvedBy) != string(h.other.ID) ||
@@ -432,6 +436,14 @@ func TestApprovalsBelongToTheirRequesters(t *testing.T) {
 		t.Fatalf("all = %v", got)
 	}
 	errorBody(t, h.do(http.MethodGet, "/approvals?status=done", h.otherToken, nil), http.StatusBadRequest, CodeBadRequest)
+
+	// The history is never pruned, so a listing is the newest limit of it.
+	if got := ids(h.adminToken, "?status=all&limit=1"); !slices.Equal(got, []string{string(admins.ID)}) {
+		t.Fatalf("all, limit 1 = %v, want the newest", got)
+	}
+	for _, bad := range []string{"0", "501"} {
+		errorBody(t, h.do(http.MethodGet, "/approvals?limit="+bad, h.otherToken, nil), http.StatusBadRequest, CodeBadRequest)
+	}
 }
 
 // A client token lists and flushes its own grants and nobody else's; an admin
@@ -469,20 +481,25 @@ func TestGrantsBelongToTheirPerson(t *testing.T) {
 	grant(h.admin.ID)
 	grant(h.owner.ID)
 
-	// Listing: a client sees its own, an admin everyone's or one identity's.
+	// Listing means what flushing does: your own, admins included; an admin
+	// names one identity, or asks for everyone's.
 	if got := users(h.otherToken, ""); !slices.Equal(got, []string{string(h.other.ID)}) {
 		t.Fatalf("client lists %v, want only its own", got)
 	}
 	if got := users(h.otherToken, "?user="+string(h.other.ID)); len(got) != 1 {
 		t.Fatalf("client naming itself lists %v", got)
 	}
-	if got := users(h.adminToken, ""); len(got) != 3 {
-		t.Fatalf("admin lists %v, want all 3", got)
+	if got := users(h.adminToken, ""); !slices.Equal(got, []string{string(h.admin.ID)}) {
+		t.Fatalf("admin lists %v without all, want only its own", got)
+	}
+	if got := users(h.adminToken, "?all=true"); len(got) != 3 {
+		t.Fatalf("admin lists %v with all, want all 3", got)
 	}
 	if got := users(h.adminToken, "?user="+string(h.owner.ID)); !slices.Equal(got, []string{string(h.owner.ID)}) {
 		t.Fatalf("admin lists %v for the owner", got)
 	}
 	errorBody(t, h.do(http.MethodGet, "/grants?user="+string(h.admin.ID), h.otherToken, nil), http.StatusForbidden, CodeForbidden)
+	errorBody(t, h.do(http.MethodGet, "/grants?all=true", h.otherToken, nil), http.StatusForbidden, CodeForbidden)
 	errorBody(t, h.do(http.MethodGet, "/grants?user=", h.adminToken, nil), http.StatusBadRequest, CodeBadRequest)
 
 	// Flushing: a client takes only its own, and may neither name anybody

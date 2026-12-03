@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"holaclaw/internal/approval"
 	"holaclaw/internal/auth"
 	"holaclaw/internal/channel"
 	"holaclaw/internal/event"
@@ -268,13 +269,48 @@ func TestApprovalAnsweredByItsRequester(t *testing.T) {
 	}
 }
 
-// An approval nobody may answer, a guest's, is never prompted.
+// An approval nobody may answer, a guest's, is denied at once and never
+// prompted.
 func TestApprovalWithoutRequestersIsNotPrompted(t *testing.T) {
 	rc := &reactChannel{}
 	rr := newReactRig(t, buttonChannel{rc}, rc)
-	rr.askFor(t)
+	a := rr.askFor(t)
 	if rc.prompts != 0 || len(rc.messages()) != 0 {
 		t.Fatalf("prompted: buttons %d, texts %+v", rc.prompts, rc.messages())
+	}
+	if got := rr.status(t, a.ID); got.Status != tool.ApprovalDenied || got.ResolvedBy != approval.NoRequester {
+		t.Fatalf("approval = %+v, want denied at once", got)
+	}
+}
+
+// In a room everyone sees the prompt, so it names who may answer, cleaned
+// like any label; in a DM it doesn't.
+func TestApprovalPromptNamesTheRequestersInARoom(t *testing.T) {
+	rc := &reactChannel{}
+	rr := newReactRig(t, rc, rc)
+	rr.askFor(t, rr.user)
+	if got := rc.messages()[0].Text; strings.Contains(got, "to answer)") {
+		t.Fatalf("a DM prompt names the requester: %q", got)
+	}
+
+	ctx := context.Background()
+	st := rr.d.App.Store
+	room, _, err := st.EnsureRoom(ctx, "fake", "c1", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().Exec(`UPDATE sessions SET user_id = ? WHERE id = ?`, string(room.ID), string(rr.sess.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().Exec(`UPDATE identities SET name = ? WHERE id = ?`, "<b>Owner</b>", string(rr.sess.UserID)); err != nil {
+		t.Fatal(err)
+	}
+	rr.askFor(t, rr.sess.UserID, rr.user)
+	msgs := rc.messages()
+	got := msgs[len(msgs)-1].Text
+	if !strings.HasPrefix(got, "Allow: write a.txt? (for ") || !strings.Contains(got, "bOwner/b") ||
+		!strings.Contains(got, "nina") || !strings.Contains(got, " or ") || !strings.Contains(got, " to answer)") {
+		t.Fatalf("room prompt = %q, want both requesters named", got)
 	}
 }
 

@@ -277,6 +277,8 @@ func TestMigrateGrantsGetTheirPerson(t *testing.T) {
 		{"g2", "session", "", string(ana.ID)},
 		{"g3", "task", "t1", string(ana.ID)},
 		{"g4", "always", "", "someone-else"},
+		{"g5", "always", "", ""},
+		{"g6", "task", "t2", ""},
 	} {
 		if _, err := old.DB().Exec(`INSERT INTO grants (id, agent, tool, scope, task_id, created_by, created_at)
 			VALUES (?, 'main', 'exec', ?, ?, ?, 0)`, g[0], g[1], g[2], g[3]); err != nil {
@@ -301,6 +303,14 @@ func TestMigrateGrantsGetTheirPerson(t *testing.T) {
 		if got, _ := userOf(id); got != want {
 			t.Errorf("%s user_id = %q, want %q", id, got, want)
 		}
+	}
+	// A personal grant nobody is known to have made could never match: it
+	// goes. A task grant covers its task, whoever made it.
+	if _, ok := userOf("g5"); ok {
+		t.Error("g5, an always grant with no creator, survived the migration")
+	}
+	if _, ok := userOf("g6"); !ok {
+		t.Error("g6, a task grant with no creator, was deleted")
 	}
 	if err := s.DeleteIdentity(ctx, ana.ID); err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"holaclaw/internal/api/gen"
@@ -16,6 +17,13 @@ import (
 // and answers its own, an admin token sees everyone's (docs/security.md §5).
 
 // --- approvals ----------------------------------------------------------------
+
+// defaultApprovalLimit is how many approvals GET /approvals returns;
+// maxApprovalLimit is the cap the spec declares. The history is never pruned.
+const (
+	defaultApprovalLimit = 100
+	maxApprovalLimit     = 500
+)
 
 // ListApprovals returns the approvals the caller requested, or everyone's at
 // admin scope, pending ones unless the status says otherwise
@@ -32,6 +40,14 @@ func (h *handlers) ListApprovals(w http.ResponseWriter, r *http.Request, params 
 			return
 		}
 		f.Status = approval.Status(*params.Status)
+	}
+	f.Limit = defaultApprovalLimit
+	if params.Limit != nil {
+		f.Limit = *params.Limit
+	}
+	if f.Limit < 1 || f.Limit > maxApprovalLimit {
+		badRequest(w, fmt.Sprintf("limit must be between 1 and %d", maxApprovalLimit))
+		return
 	}
 	var list []tool.Approval
 	if ok {
@@ -80,6 +96,11 @@ func (h *handlers) ResolveApproval(w http.ResponseWriter, r *http.Request, id ge
 	p, _ := PrincipalFrom(r.Context())
 	a, err := h.b.Approvals.Resolve(r.Context(), event.ID(id), in.Approve, choice, p.UserID)
 	switch {
+	case errors.Is(err, approval.ErrNotRequester) && p.Scope != auth.ScopeAdmin:
+		// A client token doesn't see other people's approvals, so it can't
+		// tell one from an id that doesn't exist either.
+		notFound(w)
+		return
 	case errors.Is(err, approval.ErrNotRequester):
 		writeError(w, http.StatusForbidden, CodeForbidden, "only the people who asked answer an approval")
 		return
@@ -130,15 +151,14 @@ func toGenApproval(a tool.Approval) gen.Approval {
 
 // --- grants -------------------------------------------------------------------
 
-// ListGrants returns the session and always grants of the caller, or of
-// everyone or one identity at admin scope.
+// ListGrants returns the session and always grants of the caller, admins
+// included; at admin scope, of one identity, or of everyone when asked.
 func (h *handlers) ListGrants(w http.ResponseWriter, r *http.Request, params gen.ListGrantsParams) {
 	if h.b.Approvals == nil {
 		notImplemented(w, "grants")
 		return
 	}
-	p, _ := PrincipalFrom(r.Context())
-	user, ok := grantsOwner(w, r, params.User, params.User == nil && p.Scope == auth.ScopeAdmin)
+	user, ok := grantsOwner(w, r, params.User, params.All != nil && *params.All)
 	if !ok {
 		return
 	}

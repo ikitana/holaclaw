@@ -192,6 +192,7 @@ usage: holaclaw approvals [flags]
 | Flag | Default | Description |
 |---|---|---|
 | `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `--limit int` | `100` | how many of the newest to list, at most 500 |
 | `--status string` | `pending` | pending \| resolved \| all |
 | `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
 
@@ -205,7 +206,7 @@ usage: holaclaw approvals grants
 
 ##### `holaclaw approvals grants list`
 
-list your session and always grants (everyone's with an admin token)
+list your session and always grants
 
 ```
 usage: holaclaw approvals grants list [flags]
@@ -214,12 +215,13 @@ usage: holaclaw approvals grants list [flags]
 | Flag | Default | Description |
 |---|---|---|
 | `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `--all` |  | list everyone's grants; admin token only |
 | `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
-| `--user string` |  | identity id; admin token only (default: yours, or everyone's with an admin token) |
+| `--user string` |  | identity id whose grants to list; admin token only |
 
 ##### `holaclaw approvals grants flush`
 
-delete your session and always grants, admins included
+delete your session and always grants
 
 ```
 usage: holaclaw approvals grants flush [flags]

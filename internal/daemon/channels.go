@@ -333,7 +333,7 @@ func (cs *channels) prompt(ctx context.Context, e event.Event) {
 	}
 	target := sess.Origin
 	target.PlatformMsgID = "" // a prompt is never a reply
-	text := "Allow: " + a.Summary + "?"
+	text := "Allow: " + a.Summary + "?" + cs.answeredBy(ctx, sess, a.Requesters)
 	if buttons {
 		err = p.PromptApproval(ctx, target, a.ID, text, []string{"once", "session", "always", "deny"})
 	} else {
@@ -347,6 +347,28 @@ func (cs *channels) prompt(ctx context.Context, e event.Event) {
 	if err != nil {
 		cs.d.log.Warn("approval prompt failed", "channel", sess.Origin.Channel, "err", err)
 	}
+}
+
+// answeredBy names who may answer a prompt in a room, where everyone sees it
+// and anyone else's press is dropped: " (for Ana or Bea to answer)". In a DM
+// the one person there is the requester, and it says nothing. A requester
+// with no name is left out; with none named, it says nothing. Names are
+// admin-set, but cleaned like any label shown back.
+func (cs *channels) answeredBy(ctx context.Context, sess store.Session, requesters []event.ID) string {
+	room, err := cs.d.App.Store.GetIdentity(ctx, sess.UserID)
+	if err != nil || room.Kind != store.KindRoom {
+		return ""
+	}
+	var names []string
+	for _, id := range requesters {
+		if i, err := cs.d.App.Store.GetIdentity(ctx, id); err == nil && strings.TrimSpace(i.Name) != "" {
+			names = append(names, agent.SanitizeSender(i.Name))
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return " (for " + strings.Join(names, " or ") + " to answer)"
 }
 
 // reactToAnswer closes an approval prompt on a channel without buttons.
@@ -391,7 +413,7 @@ func (cs *channels) answerByReaction(ctx context.Context, env event.Envelope, se
 		return
 	}
 	// An identity name is admin-set, but cleaned like any label shown back.
-	name := "an admin"
+	name := "the requester"
 	if strings.TrimSpace(i.Name) != "" {
 		name = agent.SanitizeSender(i.Name)
 	}

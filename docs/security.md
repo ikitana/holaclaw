@@ -128,8 +128,7 @@ own identity.
 | Rotate its own token | yes | yes | yes | no token |
 | Approvals: list | the ones it requested | everyone's | everyone's | everyone's |
 | Approvals: answer | the ones it requested (§5) | the same | the same | the same |
-| Grants: list | its own | everyone's, or one identity's | the same | the same |
-| Grants: flush | its own | its own; one identity's or everyone's when asked (§5) | the same | the same |
+| Grants: list and flush | its own | its own; one identity's or everyone's when asked (§5) | the same | the same |
 | Identities, invites and tokens | no | yes, except acting on the owner | yes | yes |
 | Tasks, memory, connectors, credentials, channel and provider logins, skill changes, backups, browser takeover | no | yes | yes | yes |
 
@@ -266,19 +265,24 @@ database as an approval, with who requested it, who answered and how.
 
 - **Who answers.** The requesters: the senders of the turn that raised it, so
   one person, or several when a turn coalesced messages from more than one.
-  A guest is never a requester. Nobody else answers it, owners and admins
-  included: they can't read the conversation it came from. An approval with
-  no requester, a guest's, is shown nowhere and expires.
+  A guest is never a requester. Nobody else answers it, owners and admins included: an
+  approval is a yes from the person whose turn it runs, and an admin token
+  only oversees, listing everyone's. An approval with no requester, a
+  guest's or one in a session whose user is gone, is denied at once
+  (`resolved_by` is `system:no-requester`), so its turn doesn't wait out the
+  timeout.
 - **Where.** In the channel conversation the turn came from: buttons where
   the platform has them (Telegram, Slack, Google Chat), else a text prompt
   answered by reaction, 👍 once · 🔁 session · ✅ always · 👎 deny. In a room
-  everyone sees the prompt, and only a requester's press or reaction counts.
+  everyone sees the prompt, which names the requesters, and only their press
+  or reaction counts.
   Also over the API with any token: `holaclaw approvals`, `holaclaw approve`,
   `holaclaw deny`, or the GUI. The first answer wins.
 - **History.** `holaclaw approvals` lists pending approvals; `--status
   resolved` or `all` lists the answered and expired ones too, with who
-  answered and how. A `client` token lists the approvals it requested, an
-  `admin` token everyone's.
+  answered and how, the newest 100 (`--limit`, at most 500). A `client`
+  token lists the approvals it requested, and gets a not found for anyone
+  else's; an `admin` token lists everyone's.
 - **The prompt** names the tool and, for `exec`, the command, capped at 200
   bytes. A guard verdict goes first: `[guard: 0.12 destructive] exec: rm -rf
   build`. Square brackets in the arguments are replaced, so they can't
@@ -306,9 +310,9 @@ For `exec`, a grant carries the command as a prefix pattern, matched like
 
 `holaclaw approvals grants list` shows your `session` and `always` grants,
 and `holaclaw approvals grants flush` deletes them, with an admin token too.
-An admin token also covers one identity's with `--user <id>`; the list shows
-everyone's by default, and the flush deletes everyone's only with `--all`.
-Task grants stay with their task. Deleting an identity deletes its grants.
+With an admin token, both take one identity's with `--user <id>`, or
+everyone's with `--all`. Task grants stay with their task. Deleting an
+identity deletes its grants.
 
 ## 6. The guard model
 

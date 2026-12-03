@@ -132,27 +132,35 @@ func (c *Client) AbortSession(ctx context.Context, sessionID string) error {
 	return c.do(ctx, http.MethodPost, "/sessions/"+url.PathEscape(sessionID)+"/abort", nil, nil)
 }
 
-// ListApprovals lists the caller's approvals, everyone's at admin scope.
-// status is pending, resolved or all; "" is pending.
-func (c *Client) ListApprovals(ctx context.Context, status string) ([]gen.Approval, error) {
+// ListApprovals lists the newest limit of the caller's approvals, everyone's
+// at admin scope. status is pending, resolved or all; "" is pending, and a
+// limit of 0 is the server's default.
+func (c *Client) ListApprovals(ctx context.Context, status string, limit int) ([]gen.Approval, error) {
 	var out struct {
 		Approvals []gen.Approval `json:"approvals"`
 	}
-	path := "/approvals"
+	q := url.Values{}
 	if status != "" {
-		path += "?status=" + url.QueryEscape(status)
+		q.Set("status", status)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := "/approvals"
+	if len(q) > 0 {
+		path += "?" + q.Encode()
 	}
 	err := c.do(ctx, http.MethodGet, path, nil, &out)
 	return out.Approvals, err
 }
 
-// ListGrants lists the caller's session and always grants; with an admin
-// token, everyone's when user is empty, or one identity's.
-func (c *Client) ListGrants(ctx context.Context, user string) ([]gen.Grant, error) {
+// ListGrants lists the caller's session and always grants, or one
+// identity's, or everyone's with all; the last two take an admin token.
+func (c *Client) ListGrants(ctx context.Context, user string, all bool) ([]gen.Grant, error) {
 	var out struct {
 		Grants []gen.Grant `json:"grants"`
 	}
-	err := c.do(ctx, http.MethodGet, grantsPath(user), nil, &out)
+	err := c.do(ctx, http.MethodGet, grantsPath(user, all), nil, &out)
 	return out.Grants, err
 }
 
@@ -163,19 +171,25 @@ func (c *Client) FlushGrants(ctx context.Context, user string, all bool) (int, e
 	var out struct {
 		Deleted int `json:"deleted"`
 	}
-	path := grantsPath(user)
-	if all {
-		path = "/grants?all=true"
-	}
-	err := c.do(ctx, http.MethodDelete, path, nil, &out)
+	err := c.do(ctx, http.MethodDelete, grantsPath(user, all), nil, &out)
 	return out.Deleted, err
 }
 
-func grantsPath(user string) string {
-	if user == "" {
-		return "/grants"
+func grantsPath(user string, all bool) string {
+	switch {
+	case all:
+		return "/grants?all=true"
+	case user != "":
+		return "/grants?user=" + url.QueryEscape(user)
 	}
-	return "/grants?user=" + url.QueryEscape(user)
+	return "/grants"
+}
+
+// Me is the caller: its identity, role and effective scope.
+func (c *Client) Me(ctx context.Context) (gen.Me, error) {
+	var out gen.Me
+	err := c.do(ctx, http.MethodGet, "/me", nil, &out)
+	return out, err
 }
 
 func (c *Client) ResolveApproval(ctx context.Context, id string, in gen.ApprovalResolve) (gen.Approval, error) {

@@ -142,6 +142,7 @@ type attachedEngine struct {
 	stream       *api.EventStream
 	events       chan gen.Event
 	model        string
+	me           string // the caller's identity id, once asked
 }
 
 func newAttachedEngine(ctx context.Context, client *api.Client, agent, conversation string) (*attachedEngine, error) {
@@ -270,10 +271,11 @@ func (e *attachedEngine) remember(ev gen.Event) {
 }
 
 // resolve asks the frontend about one pending approval and tells the daemon
-// the answer.
+// the answer. An approval someone else asked for in a shared session is not
+// the caller's to answer: it is left to them, and the turn keeps waiting.
 func (e *attachedEngine) resolve(ctx context.Context, sink chatSink, ev gen.Event) error {
 	id := evAttr(ev, "id")
-	if id == "" {
+	if id == "" || !e.mine(ctx, id) {
 		return nil
 	}
 	req := approvalReq{id: id, tool: evAttr(ev, "tool"), summary: evAttr(ev, "summary"), args: evAttr(ev, "args_excerpt")}
@@ -291,6 +293,32 @@ func (e *attachedEngine) resolve(ctx context.Context, sink chatSink, ev gen.Even
 	_, err := e.client.ResolveApproval(ctx, id, in)
 	return err
 }
+
+// mine reports whether the caller is one of a pending approval's requesters.
+// An admin token lists everyone's, so the requesters decide, not the listing.
+// When either lookup fails it says yes: the answer then reports the error.
+func (e *attachedEngine) mine(ctx context.Context, id string) bool {
+	if e.me == "" {
+		me, err := e.client.Me(ctx)
+		if err != nil {
+			return true
+		}
+		e.me = me.Identity.Id
+	}
+	pending, err := e.client.ListApprovals(ctx, "pending", maxApprovalList)
+	if err != nil {
+		return true
+	}
+	for _, a := range pending {
+		if a.Id == id {
+			return a.Requesters != nil && slices.Contains(*a.Requesters, e.me)
+		}
+	}
+	return false // answered already, or someone else's
+}
+
+// maxApprovalList is the most GET /approvals returns.
+const maxApprovalList = 500
 
 // finalReply fetches the last assistant message, for a provider without token
 // streaming or a turn that was resumed.

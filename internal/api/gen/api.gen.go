@@ -933,7 +933,7 @@ type AgentInfo struct {
 type Approval struct {
 	Agent *string `json:"agent,omitempty"`
 
-	// ArgsExcerpt The call's arguments as raw JSON
+	// ArgsExcerpt An excerpt of the call's arguments, for a person to read: the raw JSON cut at 16 KiB, so it may not parse. Clients must not parse it.
 	ArgsExcerpt *string `json:"args_excerpt,omitempty"`
 
 	// Choice How it was approved; absent when denied or expired.
@@ -952,7 +952,7 @@ type Approval struct {
 	Requesters *[]string  `json:"requesters,omitempty"`
 	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
 
-	// ResolvedBy Who answered, or `system:expired`, `system:cancelled`, `system:restart`.
+	// ResolvedBy Who answered, or `system:expired`, `system:cancelled`, `system:restart`, or `system:no-requester` for one nobody may answer.
 	ResolvedBy *string        `json:"resolved_by,omitempty"`
 	SessionId  *string        `json:"session_id,omitempty"`
 	Status     ApprovalStatus `json:"status"`
@@ -2129,6 +2129,7 @@ type Id = string
 type ListApprovalsParams struct {
 	// Status `resolved` is approved, denied or expired.
 	Status *ListApprovalsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+	Limit  *int                       `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // ListApprovalsParamsStatus defines parameters for ListApprovals.
@@ -2159,6 +2160,9 @@ type FlushGrantsParams struct {
 type ListGrantsParams struct {
 	// User Identity id
 	User *string `form:"user,omitempty" json:"user,omitempty"`
+
+	// All Everyone's grants; admin only, not with user
+	All *bool `form:"all,omitempty" json:"all,omitempty"`
 }
 
 // ListIdentitiesParams defines parameters for ListIdentities.
@@ -2619,6 +2623,19 @@ func (siw *ServerInterfaceWrapper) ListApprovals(w http.ResponseWriter, r *http.
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
 		}
 		return
 	}
@@ -3480,6 +3497,19 @@ func (siw *ServerInterfaceWrapper) ListGrants(w http.ResponseWriter, r *http.Req
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "user"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "user", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "all" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "all", r.URL.Query(), &params.All, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "all"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "all", Err: err})
 		}
 		return
 	}

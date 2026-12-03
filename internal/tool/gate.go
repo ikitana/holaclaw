@@ -67,8 +67,9 @@ type GateConfig struct {
 const (
 	maxSummaryArgs = 200
 	// MaxApprovalArgs caps the raw argument excerpt stored and traced with an
-	// approval. Arguments are model output and may be long or sensitive.
-	MaxApprovalArgs = 512
+	// approval, for the person answering it over the API; no model reads it.
+	// Arguments are model output and may be long or sensitive.
+	MaxApprovalArgs = 16 << 10
 )
 
 // NewGate wraps inner with the policy pipeline of docs/security.md: risk class

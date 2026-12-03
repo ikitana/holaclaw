@@ -687,29 +687,29 @@ func newApprovalsCmd(c *cli) *cobra.Command {
 	cmd := &cobra.Command{Use: "approvals", Short: "list your approvals (everyone's with an admin token)", Args: cobra.NoArgs}
 	cn := c.connFlags(cmd)
 	status := cmd.Flags().String("status", "pending", "pending | resolved | all")
-	cmd.RunE = func(cmd *cobra.Command, _ []string) error { return cmdApprovals(cmd.Context(), c, cn, *status) }
+	limit := cmd.Flags().Int("limit", 100, "how many of the newest to list, at most 500")
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		return cmdApprovals(cmd.Context(), c, cn, *status, *limit)
+	}
 	cmd.AddCommand(newGrantsCmd(c))
 	return cmd
 }
 
 // newGrantsCmd is `approvals grants`: the session and always grants your
-// approvals left, everyone's with an admin token.
+// approvals left. Both subcommands cover your own, admins included; an admin
+// token names one identity with --user, or everyone with --all.
 func newGrantsCmd(c *cli) *cobra.Command {
 	cmd := &cobra.Command{Use: "grants", Short: "list or flush the grants your approvals left"}
-	list := &cobra.Command{Use: "list", Short: "list your session and always grants (everyone's with an admin token)", Args: cobra.NoArgs}
+	list := &cobra.Command{Use: "list", Short: "list your session and always grants", Args: cobra.NoArgs}
 	listConn := c.connFlags(list)
-	listUser := list.Flags().String("user", "",
-		"identity id; admin token only (default: yours, or everyone's with an admin token)")
+	listUser, listAll := grantFlags(list, "list")
 	list.RunE = func(cmd *cobra.Command, _ []string) error {
-		return cmdGrantsList(cmd.Context(), c, listConn, *listUser)
+		return cmdGrantsList(cmd.Context(), c, listConn, *listUser, *listAll)
 	}
 
-	flush := &cobra.Command{Use: "flush", Short: "delete your session and always grants, admins included", Args: cobra.NoArgs}
+	flush := &cobra.Command{Use: "flush", Short: "delete your session and always grants", Args: cobra.NoArgs}
 	flushConn := c.connFlags(flush)
-	fs := flush.Flags()
-	flushUser := fs.String("user", "", "identity id whose grants to delete; admin token only")
-	flushAll := fs.Bool("all", false, "delete everyone's grants; admin token only")
-	flush.MarkFlagsMutuallyExclusive("user", "all")
+	flushUser, flushAll := grantFlags(flush, "delete")
 	flush.RunE = func(cmd *cobra.Command, _ []string) error {
 		client, err := flushConn.dial(cmd.Context())
 		if err != nil {
@@ -727,12 +727,21 @@ func newGrantsCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-func cmdGrantsList(ctx context.Context, c *cli, cn *conn, user string) error {
+// grantFlags adds --user and --all, which mean the same in list and flush.
+func grantFlags(cmd *cobra.Command, verb string) (user *string, all *bool) {
+	fs := cmd.Flags()
+	user = fs.String("user", "", "identity id whose grants to "+verb+"; admin token only")
+	all = fs.Bool("all", false, verb+" everyone's grants; admin token only")
+	cmd.MarkFlagsMutuallyExclusive("user", "all")
+	return user, all
+}
+
+func cmdGrantsList(ctx context.Context, c *cli, cn *conn, user string, all bool) error {
 	client, err := cn.dial(ctx)
 	if err != nil {
 		return err
 	}
-	list, err := client.ListGrants(ctx, user)
+	list, err := client.ListGrants(ctx, user, all)
 	if err != nil {
 		return err
 	}
@@ -777,9 +786,9 @@ func newDenyCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-// cmdApprovals lists the caller's approvals, by default those waiting for an
-// answer (docs/security.md §5).
-func cmdApprovals(ctx context.Context, c *cli, cn *conn, status string) error {
+// cmdApprovals lists the newest of the caller's approvals, by default those
+// waiting for an answer (docs/security.md §5).
+func cmdApprovals(ctx context.Context, c *cli, cn *conn, status string, limit int) error {
 	switch status {
 	case "pending", "resolved", "all":
 	default:
@@ -789,7 +798,7 @@ func cmdApprovals(ctx context.Context, c *cli, cn *conn, status string) error {
 	if err != nil {
 		return err
 	}
-	list, err := client.ListApprovals(ctx, status)
+	list, err := client.ListApprovals(ctx, status, limit)
 	if err != nil {
 		return err
 	}

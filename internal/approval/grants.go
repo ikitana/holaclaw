@@ -48,7 +48,7 @@ func (s *Service) ListGrants(ctx context.Context, agent string) ([]tool.Grant, e
 // PersonalGrants returns the session and always grants of one person, or of
 // everyone when userID is empty, newest first: what FlushGrants would delete.
 func (s *Service) PersonalGrants(ctx context.Context, userID event.ID) ([]tool.Grant, error) {
-	where, args := `scope IN ('session','always')`, []any(nil)
+	where, args := sqlFragment(`scope IN ('session','always')`), []any(nil)
 	if userID != "" {
 		where, args = where+` AND user_id = ?`, []any{string(userID)}
 	}
@@ -56,9 +56,9 @@ func (s *Service) PersonalGrants(ctx context.Context, userID event.ID) ([]tool.G
 }
 
 // queryGrants returns the grants that match where, newest first.
-func (s *Service) queryGrants(ctx context.Context, where string, args ...any) ([]tool.Grant, error) {
+func (s *Service) queryGrants(ctx context.Context, where sqlFragment, args ...any) ([]tool.Grant, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+grantColumns+` FROM grants WHERE `+where+` ORDER BY created_at DESC, id DESC`, args...)
+		`SELECT `+grantColumns+` FROM grants WHERE `+string(where)+` ORDER BY created_at DESC, id DESC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("approval: list grants: %w", err)
 	}

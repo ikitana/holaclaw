@@ -115,6 +115,11 @@ func (s *Service) Request(ctx context.Context, a tool.Approval) (tool.Approval, 
 	if err != nil {
 		return tool.Approval{}, err
 	}
+	// Nobody may answer it (a guest's call, a session whose user is gone):
+	// waiting out the timeout would only hold the turn. It stays on record.
+	if len(a.Requesters) == 0 {
+		return s.close(context.WithoutCancel(ctx), a, tool.ApprovalDenied, NoRequester), nil
+	}
 
 	// Measured against the injected clock so a test can shorten the wait.
 	timer := time.NewTimer(a.ExpiresAt.Sub(s.now()))
@@ -252,11 +257,13 @@ type Filter struct {
 	Requester event.ID
 	// Status defaults to Pending.
 	Status Status
+	// Limit keeps the newest Limit approvals; 0 keeps them all.
+	Limit int
 }
 
-// List returns the approvals f selects, oldest first.
-func (s *Service) List(ctx context.Context, f Filter) ([]tool.Approval, error) {
-	q := `SELECT ` + selectColumns + ` FROM approvals WHERE 1 = 1`
+// where is the WHERE clause f selects, over the approvals table.
+func (f Filter) where() (sqlFragment, []any, error) {
+	q := sqlFragment(`1 = 1`)
 	var args []any
 	switch f.Status {
 	case "", Pending:
@@ -265,13 +272,28 @@ func (s *Service) List(ctx context.Context, f Filter) ([]tool.Approval, error) {
 		q += ` AND status != 'pending'`
 	case All:
 	default:
-		return nil, fmt.Errorf("approval: list: unknown status %q", f.Status)
+		return "", nil, fmt.Errorf("unknown status %q", f.Status)
 	}
 	if f.Requester != "" {
 		q += ` AND id IN (SELECT approval_id FROM approval_requesters WHERE identity_id = ?)`
 		args = append(args, string(f.Requester))
 	}
-	rows, err := s.db.QueryContext(ctx, q+` ORDER BY created_at, id`, args...)
+	return q, args, nil
+}
+
+// List returns the approvals f selects, the newest Limit of them, oldest
+// first.
+func (s *Service) List(ctx context.Context, f Filter) ([]tool.Approval, error) {
+	where, args, err := f.where()
+	if err != nil {
+		return nil, fmt.Errorf("approval: list: %w", err)
+	}
+	q := `SELECT ` + selectColumns + ` FROM approvals WHERE ` + string(where) + ` ORDER BY created_at DESC, id DESC`
+	if f.Limit > 0 {
+		q += ` LIMIT ?`
+		args = append(args, f.Limit)
+	}
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("approval: list: %w", err)
 	}
@@ -287,7 +309,21 @@ func (s *Service) List(ctx context.Context, f Filter) ([]tool.Approval, error) {
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("approval: list: %w", err)
 	}
+	slices.Reverse(out)
 	return out, nil
+}
+
+// Count is how many approvals f selects, Limit aside.
+func (s *Service) Count(ctx context.Context, f Filter) (int, error) {
+	where, args, err := f.where()
+	if err != nil {
+		return 0, fmt.Errorf("approval: count: %w", err)
+	}
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE `+string(where), args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("approval: count: %w", err)
+	}
+	return n, nil
 }
 
 // ExpireStale is called at startup. Every pending approval lost its waiter when

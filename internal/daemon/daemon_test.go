@@ -565,7 +565,7 @@ func TestExecIsDeniedWithoutAsking(t *testing.T) {
 	acc := e.send(sess.Id, "run echo hi")
 	evs.await(event.Reply)
 
-	pending, err := e.client.ListApprovals(e.ctx, "")
+	pending, err := e.client.ListApprovals(e.ctx, "", 0)
 	if err != nil {
 		t.Fatalf("list approvals: %v", err)
 	}

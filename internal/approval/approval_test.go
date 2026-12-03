@@ -589,7 +589,7 @@ func TestGuardVerdictIsStored(t *testing.T) {
 
 func TestRequestEventCapsArgs(t *testing.T) {
 	s, rec := newService(t)
-	long := strings.Repeat("x", 2000)
+	long := strings.Repeat("x", 2*tool.MaxApprovalArgs)
 	a, err := s.insert(context.Background(), tool.Approval{Requesters: askers, Agent: "a", Tool: "sh", Args: long})
 	if err != nil {
 		t.Fatal(err)
@@ -676,21 +676,31 @@ func TestOnlyARequesterResolves(t *testing.T) {
 	}
 }
 
-// An approval nobody requested, a guest's, can only expire.
-func TestApprovalWithoutRequestersExpires(t *testing.T) {
-	s, _ := newService(t, WithTimeout(100*time.Millisecond))
-	id := event.NewID()
-	refused := make(chan error, 1)
+// An approval nobody requested, a guest's, is denied at once instead of
+// holding its turn for the whole timeout, and stays on record.
+func TestApprovalWithoutRequestersIsDeniedAtOnce(t *testing.T) {
+	s, _ := newService(t, WithTimeout(time.Hour))
+	ctx := context.Background()
+	done := make(chan struct{})
+	var got tool.Approval
+	var err error
 	go func() {
-		waitPending(t, s, 1)
-		_, err := s.Resolve(context.Background(), id, true, tool.GrantOnce, "owner")
-		refused <- err
+		defer close(done)
+		got, err = s.Request(ctx, tool.Approval{Agent: "a", Tool: "sh", Requesters: []event.ID{""}})
 	}()
-	got, err := s.Request(context.Background(), tool.Approval{ID: id, Agent: "a", Tool: "sh"})
-	if err != nil || got.Status != tool.ApprovalExpired {
-		t.Fatalf("got %+v, %v; want expired", got, err)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("an approval nobody may answer waited")
 	}
-	if err := <-refused; !errors.Is(err, ErrNotRequester) {
+	if err != nil || got.Status != tool.ApprovalDenied || got.ResolvedBy != NoRequester {
+		t.Fatalf("got %+v, %v; want denied by %s", got, err, NoRequester)
+	}
+	stored, err := s.Get(ctx, got.ID)
+	if err != nil || stored.Status != tool.ApprovalDenied {
+		t.Fatalf("stored = %+v, %v", stored, err)
+	}
+	if _, err := s.Resolve(ctx, got.ID, true, tool.GrantOnce, "owner"); !errors.Is(err, ErrNotRequester) {
 		t.Fatalf("resolve err = %v, want ErrNotRequester", err)
 	}
 }
@@ -728,12 +738,24 @@ func TestListFilters(t *testing.T) {
 		{"alice's all", Filter{Requester: "alice", Status: All}, []event.ID{mine.ID, shared.ID}},
 		{"everyone's all", Filter{Status: All}, []event.ID{mine.ID, shared.ID, theirs.ID}},
 		{"nobody's", Filter{Requester: "carol", Status: All}, nil},
+		// A limit keeps the newest, still oldest first.
+		{"the newest two", Filter{Status: All, Limit: 2}, []event.ID{shared.ID, theirs.ID}},
+		{"a limit above the count", Filter{Status: All, Limit: 10}, []event.ID{mine.ID, shared.ID, theirs.ID}},
 	} {
 		if got := ids(tc.f); !slices.Equal(got, tc.want) {
 			t.Errorf("%s = %q, want %q", tc.name, got, tc.want)
 		}
+		// Count agrees with List, the limit aside.
+		f := tc.f
+		f.Limit = 0
+		if n, err := s.Count(ctx, f); err != nil || n != len(ids(f)) {
+			t.Errorf("%s: count = %d, %v; want %d", tc.name, n, err, len(ids(f)))
+		}
 	}
 	if _, err := s.List(ctx, Filter{Status: "done"}); err == nil {
 		t.Fatal("an unknown status was accepted")
+	}
+	if _, err := s.Count(ctx, Filter{Status: "done"}); err == nil {
+		t.Fatal("count accepted an unknown status")
 	}
 }

@@ -202,9 +202,11 @@ paths:
       x-scope: client
       description: |
         A `client`-scope caller lists the approvals it requested; an
-        `admin`-scope caller lists everyone's. Oldest first.
+        `admin`-scope caller lists everyone's. The newest `limit` of them,
+        oldest first.
       parameters:
         - { name: status, in: query, schema: { type: string, enum: [pending, resolved, all], default: pending }, description: '`resolved` is approved, denied or expired.' }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
       responses:
         '200': { description: Approvals, content: { application/json: { schema: { type: object, required: [approvals], properties: { approvals: { type: array, items: { $ref: '#/components/schemas/Approval' } } } } } } }
         default: { $ref: '#/components/responses/Error' }
@@ -232,11 +234,13 @@ paths:
       operationId: listGrants
       x-scope: client
       description: |
-        The caller's own `session` and `always` grants, newest first. An admin
-        token lists everyone's, or one identity's with `user`; a client token
-        naming someone else is refused. Task grants stay with their task.
+        The caller's own `session` and `always` grants, newest first, with an
+        admin token too. An admin token lists one identity's with `user`, or
+        everyone's with `all`; a client token asking for either is refused.
+        Task grants stay with their task.
       parameters:
         - { name: user, in: query, schema: { type: string }, description: Identity id }
+        - { name: all, in: query, schema: { type: boolean }, description: "Everyone's grants; admin only, not with user" }
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, required: [grants], properties: { grants: { type: array, items: { $ref: '#/components/schemas/Grant' } } } } } } }
         default: { $ref: '#/components/responses/Error' }
@@ -1589,10 +1593,10 @@ components:
         summary: { type: string }
         guard_score: { type: number, format: double, description: "The guard's score for the call, 0 to 1; absent when the guard gave no verdict" }
         guard_label: { type: string, enum: [benign, destructive, exfiltration, escape, injection, unparseable], description: "What kind of call the guard found; absent when it gave no verdict or no label (a chat guard labels only a destructive call or an answer it could not read)" }
-        args_excerpt: { type: string, description: The call's arguments as raw JSON, capped at 512 bytes. }
+        args_excerpt: { type: string, description: "An excerpt of the call's arguments, for a person to read: the raw JSON cut at 16 KiB, so it may not parse. Clients must not parse it." }
         requesters: { type: array, items: { type: string }, description: Identity ids of the people who asked, the only ones who answer. }
         choice: { type: string, enum: [once, session, always], description: How it was approved; absent when denied or expired. }
-        resolved_by: { type: string, description: 'Who answered, or `system:expired`, `system:cancelled`, `system:restart`.' }
+        resolved_by: { type: string, description: 'Who answered, or `system:expired`, `system:cancelled`, `system:restart`, or `system:no-requester` for one nobody may answer.' }
         resolved_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }

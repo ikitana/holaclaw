@@ -43,7 +43,7 @@ Generated from `api/openapi.yaml`. Every operation below declares an
 | POST | `/credentials/{provider}/login` | `loginProvider` | admin | Starts a device-code login (Codex). Poll the same endpoint with GET. |
 | GET | `/events` | `streamEvents` | client | Server-sent events, one stream per client window. Resumable with |
 | DELETE | `/grants` | `flushGrants` | client | Deletes the caller's own `session` and `always` grants, with an admin |
-| GET | `/grants` | `listGrants` | client | The caller's own `session` and `always` grants, newest first. An admin |
+| GET | `/grants` | `listGrants` | client | The caller's own `session` and `always` grants, newest first, with an |
 | GET | `/identities` | `listIdentities` | admin | Identities with their bindings. `pending=true` lists only the identities nobody has confirmed yet. |
 | POST | `/identities` | `createIdentity` | admin | Creates a confirmed identity with no bindings; bind it with an invite. |
 | DELETE | `/identities/{id}` | `deleteIdentity` | admin | An owner or admin deletes an identity. Its tasks are cancelled; its |
