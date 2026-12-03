@@ -1528,6 +1528,9 @@ components:
         unpriced_calls: { type: integer, description: "How many of the calls reported no price (a local engine, a subscription): their cost is unknown, not zero." }
         cached_tokens: { type: integer, description: "The part of prompt_tokens served from a prompt cache, over the calls that reported it. Absent when none did." }
         reasoning_tokens: { type: integer, description: "The part of completion_tokens spent reasoning, over the calls that reported it. Absent when none did." }
+        last_message:
+          allOf: [{ $ref: '#/components/schemas/Message' }]
+          description: "The newest user or assistant message of the transcript, as listMessages returns it; pending, tool and system messages are skipped. Absent when the session has none, when the store cannot read it, and on createSession."
     AttachmentRef:
       type: object
       required: [blob_id]

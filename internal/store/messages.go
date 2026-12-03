@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"holaclaw/internal/event"
@@ -320,4 +321,39 @@ func (s *SQLite) Repend(ctx context.Context, ids []event.ID) error {
 		}
 		return nil
 	})
+}
+
+// LastMessageLister is implemented by backends that can read the last
+// message of many sessions at once. Optional like UsageLister: the API
+// leaves the session preview out without it.
+type LastMessageLister interface {
+	// LastMessages returns the newest user or assistant message of the given
+	// sessions — of every session when none is given — in one pass, skipping
+	// mailbox entries. A session with no such message is absent from the map.
+	LastMessages(ctx context.Context, ids ...event.ID) (map[event.ID]event.Message, error)
+}
+
+// LastMessages seeks each session's transcript backwards along its order
+// (pos, then id, as ListMessages reads it) to the first message that counts.
+func (s *SQLite) LastMessages(ctx context.Context, ids ...event.ID) (map[event.ID]event.Message, error) {
+	q := `SELECT m.body, m.pos FROM sessions AS s JOIN messages AS m ON m.id = (
+		SELECT id FROM messages
+		 WHERE session_id = s.id AND pending = 0 AND role IN ('user', 'assistant')
+		 ORDER BY pos DESC, id DESC LIMIT 1)`
+	args := make([]any, 0, len(ids))
+	if len(ids) > 0 {
+		q += ` WHERE s.id IN (?` + strings.Repeat(", ?", len(ids)-1) + `)`
+		for _, id := range ids {
+			args = append(args, string(id))
+		}
+	}
+	msgs, err := s.queryMessages(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store: last messages: %w", err)
+	}
+	out := make(map[event.ID]event.Message, len(msgs))
+	for _, m := range msgs {
+		out[m.SessionID] = m
+	}
+	return out, nil
 }
