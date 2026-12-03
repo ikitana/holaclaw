@@ -1,22 +1,125 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
+	"holaclaw/internal/api"
+	"holaclaw/internal/api/gen"
 	"holaclaw/internal/config"
 )
 
-// newConfigCmd is the config file group. `config migrate` is the single
-// writer of the config directory (ARCHITECTURE.md §4); everything else here only
-// reads.
+// newConfigCmd is the config file group. `config set` and `config unset`
+// change a key through the daemon, and `config migrate` rewrites the
+// directory itself (ARCHITECTURE.md §4); everything else here only reads.
 func newConfigCmd(c *cli) *cobra.Command {
-	cmd := &cobra.Command{Use: "config", Short: "migrate the config files, print their schema, or the keys the environment sets"}
-	cmd.AddCommand(newConfigMigrateCmd(c), newConfigSchemaCmd(c), newConfigEnvCmd(c))
+	cmd := &cobra.Command{Use: "config", Short: "set or unset a config key, migrate the config files, print their schema, or the keys the environment sets"}
+	cmd.AddCommand(newConfigSetCmd(c), newConfigUnsetCmd(c), newConfigMigrateCmd(c), newConfigSchemaCmd(c), newConfigEnvCmd(c))
 	return cmd
+}
+
+// configTarget is the flags that pick the file `config set` and `config
+// unset` change: config.toml unless one of them says otherwise.
+type configTarget struct {
+	file  *string
+	agent *string
+}
+
+func configTargetFlags(cmd *cobra.Command) configTarget {
+	t := configTarget{
+		file:  cmd.Flags().String("file", config.FileConfig, "the file the key is in: "+config.FileConfig+" or "+config.FileChannels),
+		agent: cmd.Flags().String("agent", "", "the key is in this agent's "+config.FileAgent),
+	}
+	cmd.MarkFlagsMutuallyExclusive("file", "agent")
+	return t
+}
+
+// path is the file as the API names it.
+func (t configTarget) path() string {
+	if *t.agent != "" {
+		return path.Join("agents", *t.agent, config.FileAgent)
+	}
+	return *t.file
+}
+
+// newConfigSetCmd sets one key of a config file through the daemon, which
+// validates the whole config before it writes.
+func newConfigSetCmd(c *cli) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "set <key> <value>",
+		Short: "set a config key through the daemon; it applies after a restart",
+		Long: "Sets one key of " + config.FileConfig + ", or of the file --file or --agent names. The daemon\n" +
+			"validates the whole config with the change in place and writes the file only\n" +
+			"when it is valid; a file it rewrites loses its comments. The change applies\n" +
+			"after `holaclaw restart`.\n\n" +
+			"A key is a dotted key as in the config reference, with quotes around a name\n" +
+			"that holds a dot: models.fast.context, 'policy.tools.\"browser.do\"'. A list is\n" +
+			"its items separated by commas, or a TOML array. A table is a TOML inline\n" +
+			"table, which replaces the whole table the key names:\n" +
+			"models.fast '{ provider = \"local\", id = \"m\", context = 8192 }'.",
+		Args: cobra.ExactArgs(2),
+	}
+	cn, target := c.connFlags(cmd), configTargetFlags(cmd)
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		file := target.path()
+		v, err := config.ParseValue(file, args[0], args[1])
+		if err != nil {
+			return err
+		}
+		return cmdConfigEdit(cmd.Context(), c, cn, gen.ConfigEdit{File: file, Set: &map[string]any{args[0]: v}})
+	}
+	return cmd
+}
+
+// newConfigUnsetCmd removes one key, or one table, of a config file through
+// the daemon.
+func newConfigUnsetCmd(c *cli) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "unset <key>",
+		Short: "remove a config key or table through the daemon; it applies after a restart",
+		Args:  cobra.ExactArgs(1),
+	}
+	cn, target := c.connFlags(cmd), configTargetFlags(cmd)
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		return cmdConfigEdit(cmd.Context(), c, cn, gen.ConfigEdit{File: target.path(), Unset: &[]string{args[0]}})
+	}
+	return cmd
+}
+
+// cmdConfigEdit sends one edit and says what came of it. A change the daemon
+// refuses as invalid comes back as its config.Problems, which are printed as
+// those of a config that does not load.
+func cmdConfigEdit(ctx context.Context, c *cli, cn *conn, in gen.ConfigEdit) error {
+	client, err := cn.dial(ctx)
+	if err != nil {
+		return err
+	}
+	out, err := client.EditConfig(ctx, in)
+	var ce *api.ClientError
+	if errors.As(err, &ce) && len(ce.Problems) > 0 {
+		ps := make(config.Problems, 0, len(ce.Problems))
+		for _, p := range ce.Problems {
+			ps = append(ps, config.Problem{
+				Code: p.Code, Severity: config.SeverityError, File: p.File, Key: deref(p.Key), Message: p.Message, Hint: deref(p.Hint),
+			})
+		}
+		return ps
+	}
+	if err != nil {
+		return err
+	}
+	if !out.RestartRequired {
+		_, _ = fmt.Fprintf(c.stdout, "%s already says so; nothing changed\n", in.File)
+		return nil
+	}
+	_, _ = fmt.Fprintf(c.stdout, "%s changed; restart the daemon to apply it: holaclaw restart\n", in.File)
+	return nil
 }
 
 // newConfigEnvCmd prints the keys an environment variable may set, with

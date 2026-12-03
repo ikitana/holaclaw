@@ -57,11 +57,45 @@ prefixes. Each finding names a rule:
 
 | Command | |
 |---|---|
+| `holaclaw config set <key> <value>` | sets one key through the daemon; `--file channels.toml` or `--agent <name>` picks another file than `config.toml` |
+| `holaclaw config unset <key>` | removes one key, or a whole table such as `models.fast`, the same way |
 | `holaclaw config env` | the keys an environment variable may set, their value, and where it comes from |
 | `holaclaw config schema <file>` | the JSON Schema of `config.toml`, `channels.toml`, `connectors.toml` or `agent.toml`, for an editor |
 | `holaclaw config migrate` | after an upgrade: prints the diff to the current format; `--write` applies it after taking a timestamped backup |
 
 Every key is in [reference/config.md](../reference/config.md).
+
+### Change the configuration using the CLI or the API
+
+By default an administrator can change the configuration with
+`holaclaw config set` and `holaclaw config unset`, or with the
+[`PATCH /config`](../reference/api.md) API endpoint:
+
+```sh
+holaclaw config set retention.events_days 14
+holaclaw config set limits.max_steps 12 --agent main
+holaclaw config set 'policy.tools."browser.do"' ask --agent main
+holaclaw config set models.fast '{ provider = "local", id = "m", context = 8192 }'
+holaclaw config unset models.old
+holaclaw restart
+```
+
+The daemon validates the whole configuration with the change in place and
+writes nothing when it finds a problem. A valid change is on disk at once
+and takes effect at the next restart. Each one is a `config.changed` event
+with the file, the keys and who made it, without the values.
+
+- A file the daemon rewrites loses its comments and formatting, and a file
+  that is a symlink is not written: edit it where it is managed.
+- A table value (`models.fast` above) replaces the whole table the key
+  names. It is how a model or a channel is added.
+- Some keys are not changed this way: the `[server]` table only in
+  `config.toml` itself, `version` by `config migrate`, and secrets by
+  `holaclaw auth set`.
+
+To make the files the only way, set `config_api = false` under `[server]` in
+`config.toml` and restart. The API then refuses to show or change the
+config files.
 
 ## 3. Upgrades
 

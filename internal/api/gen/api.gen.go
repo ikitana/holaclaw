@@ -244,6 +244,27 @@ func (e ChannelStatusState) Valid() bool {
 	}
 }
 
+// Defines values for ConfigOverrideSource.
+const (
+	ConfigToml ConfigOverrideSource = "config.toml"
+	Default    ConfigOverrideSource = "default"
+	Env        ConfigOverrideSource = "env"
+)
+
+// Valid indicates whether the value is a known member of the ConfigOverrideSource enum.
+func (e ConfigOverrideSource) Valid() bool {
+	switch e {
+	case ConfigToml:
+		return true
+	case Default:
+		return true
+	case Env:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConnectorCreateAuth.
 const (
 	ConnectorCreateAuthNone  ConnectorCreateAuth = "none"
@@ -1140,6 +1161,74 @@ type ChannelStatus struct {
 
 // ChannelStatusState defines model for ChannelStatus.State.
 type ChannelStatusState string
+
+// ConfigEdit defines model for ConfigEdit.
+type ConfigEdit struct {
+	// File `config.toml`, `channels.toml` or `agents/<name>/agent.toml`
+	File string `json:"file"`
+
+	// Set Values by key. A key is a TOML dotted key (`models.fast.context`), with a quoted part for a name that holds a dot (`policy.tools."browser.do"`). A value is a string, a number, a boolean, a list of strings, or an object of those by key, which replaces the whole table the key names (`models.fast`)
+	Set *map[string]interface{} `json:"set,omitempty"`
+
+	// Unset Keys to remove, a whole table included (`models.fast`). A key that is not set is left alone
+	Unset *[]string `json:"unset,omitempty"`
+}
+
+// ConfigEdited defines model for ConfigEdited.
+type ConfigEdited struct {
+	// RestartRequired True when a file changed: the daemon uses it after a restart. False when the edit changed nothing
+	RestartRequired bool `json:"restart_required"`
+}
+
+// ConfigError defines model for ConfigError.
+type ConfigError struct {
+	// Code Stable code, as in Error
+	Code    string `json:"code"`
+	Message string `json:"message"`
+
+	// Problems Present when the change did not validate
+	Problems *[]ConfigProblem `json:"problems,omitempty"`
+}
+
+// ConfigFile defines model for ConfigFile.
+type ConfigFile struct {
+	// File Path in the config directory: `config.toml`, `channels.toml` or `agents/<name>/agent.toml`
+	File string `json:"file"`
+
+	// Values The file as written: its tables as objects. A key the file does not set is absent, whatever its default
+	Values map[string]interface{} `json:"values"`
+}
+
+// ConfigFiles defines model for ConfigFiles.
+type ConfigFiles struct {
+	Files     []ConfigFile     `json:"files"`
+	Overrides []ConfigOverride `json:"overrides"`
+}
+
+// ConfigOverride defines model for ConfigOverride.
+type ConfigOverride struct {
+	// Env The variable
+	Env string `json:"env"`
+
+	// Key A `config.toml` key an environment variable may set
+	Key string `json:"key"`
+
+	// Source Where the value comes from. `env` wins over the file, so a change to the key has no effect while the variable is set
+	Source ConfigOverrideSource `json:"source"`
+}
+
+// ConfigOverrideSource Where the value comes from. `env` wins over the file, so a change to the key has no effect while the variable is set
+type ConfigOverrideSource string
+
+// ConfigProblem defines model for ConfigProblem.
+type ConfigProblem struct {
+	// Code Stable id of the finding, `CFG001`…, as `holaclaw check` reports it
+	Code    string  `json:"code"`
+	File    string  `json:"file"`
+	Hint    *string `json:"hint,omitempty"`
+	Key     *string `json:"key,omitempty"`
+	Message string  `json:"message"`
+}
 
 // Connector A connector. Never carries a token, a client secret, the PKCE verifier or the state.
 type Connector struct {
@@ -2289,6 +2378,9 @@ type CreateBackupJSONRequestBody = BackupCreate
 // LoginChannelJSONRequestBody defines body for LoginChannel for application/json ContentType.
 type LoginChannelJSONRequestBody = ChannelLoginStart
 
+// EditConfigJSONRequestBody defines body for EditConfig for application/json ContentType.
+type EditConfigJSONRequestBody = ConfigEdit
+
 // CreateConnectorJSONRequestBody defines body for CreateConnector for application/json ContentType.
 type CreateConnectorJSONRequestBody = ConnectorCreate
 
@@ -2423,6 +2515,12 @@ type ServerInterface interface {
 
 	// (POST /channels/{name}/login)
 	LoginChannel(w http.ResponseWriter, r *http.Request, name string)
+
+	// (GET /config)
+	GetConfig(w http.ResponseWriter, r *http.Request)
+
+	// (PATCH /config)
+	EditConfig(w http.ResponseWriter, r *http.Request)
 
 	// (GET /connectors)
 	ListConnectors(w http.ResponseWriter, r *http.Request)
@@ -3172,6 +3270,34 @@ func (siw *ServerInterfaceWrapper) LoginChannel(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.LoginChannel(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetConfig operation middleware
+func (siw *ServerInterfaceWrapper) GetConfig(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetConfig(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EditConfig operation middleware
+func (siw *ServerInterfaceWrapper) EditConfig(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EditConfig(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5051,6 +5177,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/channels/{name}/login", wrapper.LoginChannel)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/status", wrapper.GetStatus)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/restart", wrapper.RestartDaemon)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/config", wrapper.GetConfig)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/config", wrapper.EditConfig)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/agents", wrapper.ListAgents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/models", wrapper.ListModels)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/providers/{name}/models", wrapper.ListProviderModels)

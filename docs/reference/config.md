@@ -39,8 +39,9 @@ validates against, so this table can never disagree with `holaclaw check`.
 | `providers.<name>.type` | string | openai-compatible, codex |  | yes | compiled-in provider type |
 | `retention` | table |  |  |  | how long traceability data is kept |
 | `retention.events_days` | integer |  | 30 |  | days of trace events to keep; the ids of sent messages, which route reactions, are kept as long |
-| `server` | table |  |  |  | control API and storage locations |
+| `server` | table |  |  |  | control API and storage locations; only ever changed in the file, never over the API |
 | `server.allow_insecure_transport` | boolean |  | false |  | serve an off-loopback listen over plain http, without TLS; a token is still required; $HOLACLAW_ALLOW_INSECURE_TRANSPORT wins |
+| `server.config_api` | boolean |  | true |  | let an admin read and change the config files over the API (`holaclaw config set`); false leaves editing the files as the only way |
 | `server.data_dir` | string |  |  |  | directory holding the SQLite file and the blob store; relative to the config directory, which holds it by default |
 | `server.listen` | string |  |  |  | optional TCP address; off-loopback needs a token and TLS; $HOLACLAW_LISTEN wins |
 | `server.public_url` | string |  |  |  | the address devices reach the control API at, for pairing links; unset, they use listen unless it is loopback or a wildcard; $HOLACLAW_PUBLIC_URL wins |
@@ -127,7 +128,7 @@ validates against, so this table can never disagree with `holaclaw check`.
 | `tools` | list<string> |  |  |  | tool names or groups this agent may use |
 | `version` | integer |  |  | yes | config directory version |
 
-Total keys: **86** (from `config.KeyCount()`).
+Total keys: **87** (from `config.KeyCount()`).
 
 ## Problem codes
 

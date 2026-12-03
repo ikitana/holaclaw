@@ -745,6 +745,49 @@ paths:
       responses:
         '202': { description: The daemon is restarting }
         default: { $ref: '#/components/responses/Error' }
+  /config:
+    get:
+      tags: [system]
+      operationId: getConfig
+      x-scope: admin
+      description: |
+        The config files an admin may change, as they are written now:
+        `config.toml`, `channels.toml` when there is one and every
+        `agents/<name>/agent.toml`. None holds a secret. `overrides` says,
+        for each key an environment variable may set, where the daemon's
+        value comes from. `connectors.toml` has `/connectors`, and
+        `auth.toml` has `/credentials`.
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ConfigFiles' } } } }
+        '403': { $ref: '#/components/responses/Error', description: "The token's scope does not allow it, or `server.config_api` is `false`." }
+        '409': { $ref: '#/components/responses/Error', description: "A file does not parse, or holds a literal secret; it is fixed by hand." }
+        default: { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [system]
+      operationId: editConfig
+      x-scope: admin
+      description: |
+        Sets and unsets keys of one config file, all of them or none. The
+        daemon validates the whole config directory with the change in
+        place, as it does at start, and writes the file only when it is
+        valid; a rewritten file loses its comments and formatting. The
+        daemon reads its config at start: when `restart_required` is true
+        the change is on disk and takes effect after `POST /restart`.
+        `version` and the `[server]` table of `config.toml`, which says how
+        the daemon is reached and where its data and secrets are, are never
+        changed here. Recorded as a `config.changed` event, which carries
+        the keys and no value.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfigEdit' }
+      responses:
+        '200': { description: 'Applied, or nothing to change', content: { application/json: { schema: { $ref: '#/components/schemas/ConfigEdited' } } } }
+        '400': { description: "A bad body, file or key, or a change that does not validate: `problems` lists every finding, and nothing was written.", content: { application/json: { schema: { $ref: '#/components/schemas/ConfigError' } } } }
+        '403': { $ref: '#/components/responses/Error', description: "The token's scope does not allow it, or `server.config_api` is `false`." }
+        '409': { $ref: '#/components/responses/Error', description: "The file is a symlink, which the daemon does not write, or it does not parse; it is edited by hand." }
+        default: { $ref: '#/components/responses/Error' }
   /agents:
     get:
       tags: [system]
@@ -1412,6 +1455,56 @@ components:
       properties:
         code: { type: string, description: 'Stable code: bad_request, unauthorized, forbidden, identity_disabled, not_found, conflict, too_large, rate_limited, not_implemented, not_initialised, internal' }
         message: { type: string }
+    ConfigFiles:
+      type: object
+      required: [files, overrides]
+      properties:
+        files: { type: array, items: { $ref: '#/components/schemas/ConfigFile' } }
+        overrides: { type: array, items: { $ref: '#/components/schemas/ConfigOverride' } }
+    ConfigFile:
+      type: object
+      required: [file, values]
+      properties:
+        file: { type: string, description: 'Path in the config directory: `config.toml`, `channels.toml` or `agents/<name>/agent.toml`' }
+        values: { type: object, additionalProperties: true, description: 'The file as written: its tables as objects. A key the file does not set is absent, whatever its default' }
+    ConfigOverride:
+      type: object
+      required: [key, env, source]
+      properties:
+        key: { type: string, description: 'A `config.toml` key an environment variable may set' }
+        env: { type: string, description: The variable }
+        source: { type: string, enum: [env, config.toml, default], description: 'Where the value comes from. `env` wins over the file, so a change to the key has no effect while the variable is set' }
+    ConfigEdit:
+      type: object
+      required: [file]
+      properties:
+        file: { type: string, description: '`config.toml`, `channels.toml` or `agents/<name>/agent.toml`' }
+        set:
+          type: object
+          additionalProperties: true
+          description: 'Values by key. A key is a TOML dotted key (`models.fast.context`), with a quoted part for a name that holds a dot (`policy.tools."browser.do"`). A value is a string, a number, a boolean, a list of strings, or an object of those by key, which replaces the whole table the key names (`models.fast`)'
+        unset: { type: array, items: { type: string }, description: 'Keys to remove, a whole table included (`models.fast`). A key that is not set is left alone' }
+    ConfigEdited:
+      type: object
+      required: [restart_required]
+      properties:
+        restart_required: { type: boolean, description: 'True when a file changed: the daemon uses it after a restart. False when the edit changed nothing' }
+    ConfigProblem:
+      type: object
+      required: [code, file, message]
+      properties:
+        code: { type: string, description: 'Stable id of the finding, `CFG001`…, as `holaclaw check` reports it' }
+        file: { type: string }
+        key: { type: string }
+        message: { type: string }
+        hint: { type: string }
+    ConfigError:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, description: 'Stable code, as in Error' }
+        message: { type: string }
+        problems: { type: array, items: { $ref: '#/components/schemas/ConfigProblem' }, description: 'Present when the change did not validate' }
     Origin:
       type: object
       required: [channel, channel_type, conversation, conversation_kind]

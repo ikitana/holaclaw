@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCopyTree(t *testing.T) {
@@ -333,5 +334,61 @@ func TestMissing(t *testing.T) {
 	got := Missing(dir, "there", "gone", "dangling", "also-gone")
 	if want := []string{filepath.Join(dir, "gone"), filepath.Join(dir, "also-gone")}; !slices.Equal(got, want) {
 		t.Fatalf("Missing = %v, want %v", got, want)
+	}
+}
+
+// WriteAtomic gives the file the mode it is asked for, whatever was there.
+func TestWriteAtomic(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "connectors.toml")
+	if err := os.WriteFile(p, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteAtomic(p, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil || string(b) != "new" {
+		t.Fatalf("content %q (%v)", b, err)
+	}
+	if st, err := os.Stat(p); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v (%v), want 0600", st.Mode(), err)
+	}
+	if err := WriteAtomic(filepath.Join(dir, "missing", "f"), nil, 0o600); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing dir: %v", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("left behind: %v (%v)", entries, err)
+	}
+}
+
+// A second Flock waits for the first, in this process too.
+func TestFlock(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "f.lock")
+	unlock, err := Flock(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan struct{})
+	go func() {
+		again, err := Flock(p)
+		if err == nil {
+			again()
+		}
+		close(got)
+	}()
+	select {
+	case <-got:
+		t.Fatal("the lock was taken twice")
+	case <-time.After(50 * time.Millisecond):
+	}
+	unlock()
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the lock was never released")
+	}
+	if _, err := Flock(filepath.Join(t.TempDir(), "missing", "f.lock")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing dir: %v", err)
 	}
 }

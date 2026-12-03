@@ -138,10 +138,10 @@ runs the same library against recorded model responses.
 
 | Where | Holds | Written by |
 |---|---|---|
-| `config.toml` | server, providers, models, browser, retention, backups | the operator |
-| `channels.toml` | channel instances and their access settings | the operator |
+| `config.toml` | server, providers, models, browser, retention, backups | the operator, by hand or through an admin's edit over the API |
+| `channels.toml` | channel instances and their access settings | the operator, by hand or through an admin's edit over the API |
 | `connectors.toml` | connectors to MCP servers | the daemon over the API, or the operator |
-| `agents/<name>/` | `agent.toml` (tools, model roles, policy, limits), `prompt.md`, skills | the operator; the agent writes its own skills |
+| `agents/<name>/` | `agent.toml` (tools, model roles, policy, limits), `prompt.md`, skills | the operator, `agent.toml` also through an admin's edit over the API; the agent writes its own skills |
 | `auth.toml` | every secret: provider keys, channel tokens, OAuth grants | `holaclaw auth`, `holaclaw login`, the daemon |
 | SQLite (`holaclaw.db`) | identities, tokens, sessions, messages, events, memory, tasks, approvals, grants | the daemon |
 | Blobs | attachments and large tool results, content-addressed | the daemon |
@@ -151,8 +151,14 @@ is in the database. The config files are a fixed set, parsed strictly: an
 unknown key or a key in the wrong file is an error that names the right one.
 Each carries a `version`, and one migration ladder, never pruned, brings an
 old directory up to date (`holaclaw config migrate`). The daemon reads its
-config at start and doesn't rewrite it, `connectors.toml` aside. The database
-migrates itself at start. Every key:
+config at start and never changes it on its own, `connectors.toml` aside. An
+admin changes a key of `config.toml`, `channels.toml` or an `agent.toml`
+over the API (`holaclaw config set`): the daemon validates the whole
+directory with the change in place, writes the file, and uses it from its
+next start. The `[server]` table is only changed in the file, and its
+`config_api = false` turns the API off: the files are
+then the only way ([operator manual §2](docs/guides/operator.md#2-config-changes)).
+The database migrates itself at start. Every key:
 [reference/config.md](docs/reference/config.md). Secrets:
 [security.md §8](docs/security.md#8-configuration-and-secrets). Backups and
 restore: [operator manual §5](docs/guides/operator.md#5-backups).
