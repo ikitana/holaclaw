@@ -1944,10 +1944,13 @@ type SkillVersion struct {
 // Status defines model for Status.
 type Status struct {
 	// PendingApprovals The pending approvals the caller lists (listApprovals).
-	PendingApprovals *int   `json:"pending_approvals,omitempty"`
-	SessionsActive   int    `json:"sessions_active"`
-	UptimeSeconds    int    `json:"uptime_seconds"`
-	Version          string `json:"version"`
+	PendingApprovals *int `json:"pending_approvals,omitempty"`
+
+	// RunId Opaque. New each time the daemon starts, a restart in its process (`/restart`, a restore) included.
+	RunId          string `json:"run_id"`
+	SessionsActive int    `json:"sessions_active"`
+	UptimeSeconds  int    `json:"uptime_seconds"`
+	Version        string `json:"version"`
 }
 
 // Task defines model for Task.

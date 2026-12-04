@@ -98,6 +98,9 @@ type Backend struct {
 	BeforeDeleteSession func(ctx context.Context, id event.ID) error
 
 	Version string
+	// RunID names this run of the daemon: /status reports it, so a client
+	// can tell when a restart has replaced the run it asked to restart.
+	RunID   string
 	Started time.Time
 	Logger  *slog.Logger
 }
