@@ -25,7 +25,7 @@ jobs:
       # Browser, docgen and bench tests are too slow for every PR; both jobs
       # skip them with -short. docs-check catches a stale docs/reference
       # without them.
-      - run: nix develop --command just build vet lint test-short docs-check
+      - run: nix develop --command just build vet lint test-short docs-check changelog-test
 
   race:
     runs-on: ubuntu-latest
