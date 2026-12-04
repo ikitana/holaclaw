@@ -1,6 +1,6 @@
 // Package approval persists the approvals framework of docs/security.md: the
 // grants that turn an Ask into an Allow, and the human decisions a suspended
-// tool call waits on.
+// tool call, or one step of a running call, waits on.
 //
 // A Service is a tool.Approver and a tool.GrantMatcher, so the policy gate
 // depends on the interfaces in package tool and never on this package.
@@ -39,6 +39,9 @@ var (
 	// ErrNotRequester reports an answer from someone who did not ask: only a
 	// requester answers an approval, owners and admins included.
 	ErrNotRequester = errors.New("approval: not a requester")
+	// ErrAnswerNotOffered reports an answer the approval does not take: session
+	// or always on a step (tool.ApprovalKind.Answers).
+	ErrAnswerNotOffered = errors.New("approval: answer not offered")
 )
 
 // Service stores grants and approvals in the shared database and wakes the

@@ -227,7 +227,7 @@ enough to relink or unlink the account: mint admin tokens sparingly.
   but every message in an approved group still reaches the agent's context
   for the next time it is mentioned.
 - **Approvals** show up as plain text with a line explaining how to answer by
-  reacting to the message (👍 / 🔁 / ✅ / 👎), since WhatsApp gives unofficial
+  reacting to the message (👍 / 🔁 / ✅ / 👎, or 👍 / 👎 for a step), since WhatsApp gives unofficial
   clients no buttons.
 - **Calls are always rejected.** HolaClaw has no voice stack. A stranger's
   call is declined silently; someone who already had a text conversation

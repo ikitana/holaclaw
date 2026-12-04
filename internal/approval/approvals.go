@@ -13,9 +13,8 @@ import (
 	"holaclaw/internal/tool"
 )
 
-// approvalColumns leaves out kind: every approval is a tool call, and insert
-// writes 'tool' (the column stays until the migrations are squashed).
-const approvalColumns = `id, status, trace_id, session_id, agent, tool, summary, args,
+// approvalColumns are the columns insert writes and scanApproval reads.
+const approvalColumns = `id, kind, status, trace_id, session_id, agent, tool, call_id, step_kind, summary, args,
 	guard_score, guard_label, choice, resolved_by, created_at, expires_at, resolved_at`
 
 // selectColumns adds the requesters, comma-separated: ids are ULIDs.
@@ -26,19 +25,28 @@ const selectColumns = approvalColumns + `, COALESCE((SELECT group_concat(identit
 // the raw arguments: only a capped excerpt, because arguments are model output
 // and events are exported. The guard's verdict is there when it gave one.
 type requestedAttrs struct {
-	ID         event.ID        `json:"id"`
-	Tool       string          `json:"tool,omitempty"`
-	Summary    string          `json:"summary,omitempty"`
-	SessionID  event.ID        `json:"session_id,omitempty"`
-	Args       string          `json:"args_excerpt,omitempty"`
-	GuardScore *float64        `json:"guard_score,omitempty"`
-	GuardLabel tool.GuardLabel `json:"guard_label,omitempty"`
-	ExpiresAt  time.Time       `json:"expires_at"`
+	ID         event.ID          `json:"id"`
+	Kind       tool.ApprovalKind `json:"kind"`
+	ParentTool string            `json:"parent_tool,omitempty"` // step only
+	StepKind   string            `json:"step_kind,omitempty"`
+	CallID     string            `json:"call_id,omitempty"`
+	Answers    []string          `json:"answers"`
+	Tool       string            `json:"tool,omitempty"`
+	Summary    string            `json:"summary,omitempty"`
+	SessionID  event.ID          `json:"session_id,omitempty"`
+	Args       string            `json:"args_excerpt,omitempty"`
+	GuardScore *float64          `json:"guard_score,omitempty"`
+	GuardLabel tool.GuardLabel   `json:"guard_label,omitempty"`
+	ExpiresAt  time.Time         `json:"expires_at"`
 }
 
 // resolvedAttrs is the attrs object of approval.resolved.
 type resolvedAttrs struct {
 	ID         event.ID            `json:"id"`
+	Kind       tool.ApprovalKind   `json:"kind"`
+	ParentTool string              `json:"parent_tool,omitempty"` // step only
+	StepKind   string              `json:"step_kind,omitempty"`
+	CallID     string              `json:"call_id,omitempty"`
 	Tool       string              `json:"tool,omitempty"`
 	Status     tool.ApprovalStatus `json:"status"`
 	Choice     tool.GrantScope     `json:"choice,omitempty"`
@@ -60,14 +68,18 @@ func (s *Service) insert(ctx context.Context, a tool.Approval) (tool.Approval, e
 	if a.ExpiresAt.IsZero() {
 		a.ExpiresAt = a.CreatedAt.Add(s.timeout)
 	}
+	if a.Kind == "" {
+		a.Kind = tool.ApprovalTool
+	}
+	a.Answers = a.Kind.Answers()
 	a.Args = tool.Cap(a.Args, tool.MaxApprovalArgs)
 	a.Requesters = requesters(a.Requesters)
 
 	err := s.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO approvals (kind, `+approvalColumns+`)
-			VALUES ('tool', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, NULL)`,
-			string(a.ID), string(a.Status), string(a.TraceID), string(a.SessionID),
-			a.Agent, a.Tool, a.Summary, a.Args, a.GuardScore, a.GuardLabel,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO approvals (`+approvalColumns+`)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, NULL)`,
+			string(a.ID), string(a.Kind), string(a.Status), string(a.TraceID), string(a.SessionID),
+			a.Agent, a.Tool, a.CallID, a.StepKind, a.Summary, a.Args, a.GuardScore, a.GuardLabel,
 			ms(a.CreatedAt), ms(a.ExpiresAt)); err != nil {
 			return err
 		}
@@ -84,7 +96,8 @@ func (s *Service) insert(ctx context.Context, a tool.Approval) (tool.Approval, e
 	}
 
 	s.events.Emit(ctx, event.New(event.ApprovalRequested, a.TraceID, a.SessionID, "", requestedAttrs{
-		ID: a.ID, Tool: a.Tool, Summary: a.Summary,
+		ID: a.ID, Kind: a.Kind, ParentTool: parentTool(a), StepKind: a.StepKind, CallID: a.CallID,
+		Answers: a.Answers, Tool: a.Tool, Summary: a.Summary,
 		SessionID: a.SessionID, Args: a.Args,
 		GuardScore: a.GuardScore, GuardLabel: a.GuardLabel, ExpiresAt: a.ExpiresAt.UTC(),
 	}))
@@ -159,11 +172,28 @@ func (s *Service) close(ctx context.Context, a tool.Approval, status tool.Approv
 // the serialisation point: a second call on the same approval returns
 // ErrNotPending and changes nothing. Approving with scope session or always
 // also persists the grant that will answer by's next identical call without
-// asking.
+// asking. The scope must be one of the approval's Answers (ErrAnswerNotOffered
+// otherwise): a step takes only once, so it never becomes a grant.
 func (s *Service) Resolve(ctx context.Context, id event.ID, approve bool, choice tool.GrantScope, by event.ID) (tool.Approval, error) {
 	status := tool.ApprovalDenied
 	if approve {
 		status = tool.ApprovalApproved
+		if choice == "" {
+			choice = tool.GrantOnce
+		}
+		if choice != tool.GrantOnce {
+			a, err := s.Get(ctx, id)
+			switch {
+			case err != nil:
+				return tool.Approval{}, err
+			case !slices.Contains(a.Requesters, by):
+				return tool.Approval{}, ErrNotRequester
+			case a.Status != tool.ApprovalPending:
+				return tool.Approval{}, ErrNotPending
+			case !slices.Contains(a.Answers, string(choice)):
+				return tool.Approval{}, ErrAnswerNotOffered
+			}
+		}
 	} else {
 		choice = ""
 	}
@@ -224,7 +254,8 @@ func (s *Service) Resolve(ctx context.Context, id event.ID, approve bool, choice
 
 func (s *Service) emitResolved(ctx context.Context, a tool.Approval) {
 	s.events.Emit(ctx, event.New(event.ApprovalResolved, a.TraceID, a.SessionID, "", resolvedAttrs{
-		ID: a.ID, Tool: a.Tool, Status: a.Status,
+		ID: a.ID, Kind: a.Kind, ParentTool: parentTool(a), StepKind: a.StepKind, CallID: a.CallID,
+		Tool: a.Tool, Status: a.Status,
 		Choice: a.Choice, ResolvedBy: a.ResolvedBy, SessionID: a.SessionID,
 	}))
 }
@@ -351,11 +382,11 @@ func requesters(ids []event.ID) []event.ID {
 
 func scanApproval(sc interface{ Scan(...any) error }) (tool.Approval, error) {
 	var a tool.Approval
-	var id, status, trace, session, choice, by, reqs string
+	var id, kind, status, trace, session, choice, by, reqs string
 	var created, expires int64
 	var resolved sql.NullInt64
 	var score sql.NullFloat64
-	if err := sc.Scan(&id, &status, &trace, &session, &a.Agent, &a.Tool, &a.Summary, &a.Args,
+	if err := sc.Scan(&id, &kind, &status, &trace, &session, &a.Agent, &a.Tool, &a.CallID, &a.StepKind, &a.Summary, &a.Args,
 		&score, &a.GuardLabel, &choice, &by, &created, &expires, &resolved, &reqs); err != nil {
 		return tool.Approval{}, err
 	}
@@ -369,8 +400,19 @@ func scanApproval(sc interface{ Scan(...any) error }) (tool.Approval, error) {
 		slices.Sort(a.Requesters)
 	}
 	a.ID, a.Status = event.ID(id), tool.ApprovalStatus(status)
+	a.Kind = tool.ApprovalKind(kind)
+	a.Answers = a.Kind.Answers()
 	a.TraceID, a.SessionID = event.ID(trace), event.ID(session)
 	a.Choice, a.ResolvedBy = tool.GrantScope(choice), event.ID(by)
 	a.CreatedAt, a.ExpiresAt, a.ResolvedAt = fromMS(created), fromMS(expires), nullMS(resolved)
 	return a, nil
+}
+
+// parentTool is the tool whose call a step belongs to, empty for a tool
+// approval.
+func parentTool(a tool.Approval) string {
+	if a.Kind == tool.ApprovalStep {
+		return a.Tool
+	}
+	return ""
 }

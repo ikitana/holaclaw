@@ -104,6 +104,9 @@ func (h *handlers) ResolveApproval(w http.ResponseWriter, r *http.Request, id ge
 	case errors.Is(err, approval.ErrNotRequester):
 		writeError(w, http.StatusForbidden, CodeForbidden, "only the people who asked answer an approval")
 		return
+	case errors.Is(err, approval.ErrAnswerNotOffered):
+		writeError(w, http.StatusBadRequest, CodeBadRequest, "this approval does not take that answer")
+		return
 	case errors.Is(err, approval.ErrNotPending):
 		writeError(w, http.StatusConflict, CodeConflict, "approval is already resolved")
 		return
@@ -120,7 +123,10 @@ func (h *handlers) ResolveApproval(w http.ResponseWriter, r *http.Request, id ge
 func toGenApproval(a tool.Approval) gen.Approval {
 	out := gen.Approval{
 		Id:          string(a.ID),
+		Kind:        gen.ApprovalKind(a.Kind),
 		Status:      gen.ApprovalStatus(a.Status),
+		CallId:      optString(a.CallID),
+		StepKind:    optString(a.StepKind),
 		TraceId:     optID(a.TraceID),
 		SessionId:   optID(a.SessionID),
 		Agent:       optString(a.Agent),
@@ -132,6 +138,12 @@ func toGenApproval(a tool.Approval) gen.Approval {
 		ResolvedAt:  a.ResolvedAt,
 		CreatedAt:   a.CreatedAt,
 		ExpiresAt:   a.ExpiresAt,
+	}
+	if a.Kind == tool.ApprovalStep {
+		out.ParentTool = optString(a.Tool)
+	}
+	for _, s := range a.Answers {
+		out.Answers = append(out.Answers, gen.ApprovalAnswers(s))
 	}
 	if a.GuardLabel != "" {
 		out.GuardLabel = ptr(gen.ApprovalGuardLabel(a.GuardLabel))

@@ -574,13 +574,18 @@ func (m *chatUI) approvalView() string {
 				m.styles.dim.Render(fmt.Sprintf(" %.0fs left", left.Seconds())) + "\n")
 		}
 	}
-	keys := "[y] once   [s] session   [a] always   [n] no"
 	if a.local {
-		// Nothing is persisted in the in-process mode, so there is no always.
 		b.WriteString("\n" + m.styles.dim.Render("this choice lasts for this run only — nothing is persisted") + "\n")
-		keys = "[y] once   [s] session   [n] no"
 	}
-	b.WriteString("\n" + m.styles.helpKey.Render(keys))
+	var keys []string
+	for _, k := range []struct{ choice, label string }{
+		{choiceOnce, "[y] once"}, {choiceSession, "[s] session"}, {choiceAlways, "[a] always"},
+	} {
+		if a.takes(k.choice) {
+			keys = append(keys, k.label)
+		}
+	}
+	b.WriteString("\n" + m.styles.helpKey.Render(strings.Join(append(keys, "[n] no"), "   ")))
 	return m.styles.modal.Width(w).Render(b.String())
 }
 

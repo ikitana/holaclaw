@@ -18,9 +18,10 @@ import (
 
 // The daemon's half of the browser split (docs/browser.md): the executor and
 // the sidecar client are assembled by internal/app, and the daemon adds the
-// two things only it has — the approval framework and the live view. Nothing
-// here ever sees page text: a takeover notice is built from the agent name and
-// a closed-set blocker, and the screenshot travels as a blob, never as text.
+// two things only it has — the people who answer a step and the live view.
+// Nothing here ever sees page text: a takeover notice is built from the agent
+// name and a closed-set blocker, and the screenshot travels as a blob, never as
+// text.
 
 // browserHealthTimeout bounds the one probe at start. A sidecar that is not
 // up yet is a warning: the daemon serves everything else fine without it, and
@@ -69,27 +70,19 @@ func (d *Daemon) probeBrowser(ctx context.Context) {
 	}
 }
 
-// humans is browser.Humans on the daemon's own machinery: a risky step is an
-// ordinary tool approval, so every channel and client already shows it, and a
-// blocker that needs a person is a takeover request on the live view.
+// humans is browser.Humans on the daemon's own machinery: a risky step is a
+// step approval of the browser.do call (tool.Stepper), so every channel and
+// client already shows it, and a blocker that needs a person is a takeover
+// request on the live view.
 type humans struct{ d *Daemon }
 
-// Approve asks the run's requesters to allow one step. The summary is the
-// executor's own fixed wording; kind is already part of it.
-func (h humans) Approve(ctx context.Context, t browser.Task, _ browser.RiskKind, summary string) (bool, error) {
-	a, err := h.d.Approvals.Request(ctx, tool.Approval{
-		Tool:       "browser.do",
-		Summary:    summary,
-		Agent:      t.Agent,
-		TraceID:    t.TraceID,
-		SessionID:  t.SessionID,
-		Requesters: t.Requesters,
-	})
-	if err != nil {
-		return false, err
+// Approve asks the call's requesters to allow one step. The summary is the
+// executor's own fixed wording.
+func (h humans) Approve(ctx context.Context, t browser.Task, kind browser.RiskKind, summary string) (bool, error) {
+	if t.Steps == nil {
+		return false, nil
 	}
-	// Denied, expired and timed out are one answer: no.
-	return a.Status == tool.ApprovalApproved, nil
+	return t.Steps.Ask(ctx, tool.Step{Kind: string(kind), Summary: summary})
 }
 
 // Takeover asks a person to get past a blocker in the live view. false means

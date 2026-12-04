@@ -132,6 +132,7 @@ func (t *browserDo) Run(ctx context.Context, c tool.Call) (tool.Result, error) {
 		UserID:     c.UserID,
 		Role:       c.Role,
 		Requesters: c.Requesters,
+		Steps:      c.Steps,
 		Detached:   c.RunKind == tool.RunTask,
 	})
 	if err != nil {

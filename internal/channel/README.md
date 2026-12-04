@@ -84,7 +84,7 @@ records how holaclaw does channels and why, what every adapter must do, and note
   bot message becomes a line in that session (`[👍 on: …]`) that starts no turn, anything else is
   dropped, and so is a stranger's reaction, with no invite redeemed and no guest made. A channel with `Reactor`
   and no `ApprovalPrompter` gets its approval prompts as text that ends with how to answer
-  (👍 once · 🔁 session · ✅ always · 👎 deny); the first owner or admin reaction wins and core replies to
+  (👍 once · 🔁 session · ✅ always · 👎 deny, only the answers the approval takes); the first reaction from one of its requesters wins and core replies to
   the prompt with who answered.
 - **Reply-to.** An answer is a platform-native reply to the message that started the turn, so a busy room
   can tell which question it answers. `reply_to` sits next to `reply` in `access`: `rooms` (default)

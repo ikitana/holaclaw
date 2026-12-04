@@ -25,11 +25,12 @@ import (
 	"holaclaw/internal/channel"
 	"holaclaw/internal/config"
 	"holaclaw/internal/event"
+	"holaclaw/internal/provider"
 	"holaclaw/internal/store"
 	"holaclaw/internal/tool"
 )
 
-// The browser wiring the daemon adds: a risky step is an ordinary approval, a
+// The browser wiring the daemon adds: a risky step is a step approval, a
 // blocker is a takeover request, and a chat channel gets it as one fixed
 // sentence plus a screenshot. Nothing here needs a real Chromium — the
 // sidecar is a fake socket, which is the only thing this file is about.
@@ -119,74 +120,200 @@ func seedConversation(t *testing.T, d *Daemon, role store.Role) store.Session {
 
 // --- approvals -------------------------------------------------------------------
 
-func TestHumansApprove(t *testing.T) {
-	answer := func(t *testing.T, approve bool) bool {
-		t.Helper()
-		d := browserDaemon(t)
-		ctx := context.Background()
-		type res struct {
-			ok  bool
-			err error
-		}
-		out := make(chan res, 1)
-		go func() {
-			ok, err := humans{d}.Approve(ctx, browser.Task{Agent: "main", TraceID: "tr1", SessionID: "se1", Requesters: []event.ID{"u1"}},
-				browser.RiskPurchase, "browser: a step classified purchase: click \"Buy\"")
-			out <- res{ok, err}
-		}()
-		var pending tool.Approval
-		deadline := time.Now().Add(wait)
-		for time.Now().Before(deadline) {
-			list, err := d.Approvals.List(ctx, approval.Filter{})
-			if err != nil {
-				t.Fatalf("List: %v", err)
-			}
-			if len(list) == 1 {
-				pending = list[0]
-				break
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		if pending.ID == "" {
-			t.Fatal("no approval was raised")
-		}
-		if pending.Tool != "browser.do" || pending.Agent != "main" || pending.TraceID != "tr1" || !slices.Equal(pending.Requesters, []event.ID{"u1"}) {
-			t.Fatalf("approval = %+v", pending)
-		}
-		if !strings.Contains(pending.Summary, "purchase") {
-			t.Fatalf("summary = %q", pending.Summary)
-		}
-		if _, err := d.Approvals.Resolve(ctx, pending.ID, approve, tool.GrantOnce, "u1"); err != nil {
-			t.Fatalf("Resolve: %v", err)
-		}
-		r := <-out
-		if r.err != nil {
-			t.Fatalf("Approve: %v", r.err)
-		}
-		return r.ok
-	}
+// stepTool stands in for browser.do: its run asks for each of steps in turn
+// through humans, as the executor does, and records the answers.
+type stepTool struct {
+	h     humans
+	steps []browser.RiskKind
+	got   chan []bool
+}
 
-	t.Run("approved", func(t *testing.T) {
-		if !answer(t, true) {
-			t.Fatal("an approved step came back false")
+func (stepTool) Spec() provider.ToolSpec {
+	return provider.ToolSpec{Name: "browser.do", Parameters: []byte(`{"type":"object"}`)}
+}
+func (stepTool) Risk() tool.Risk { return tool.RiskExternal }
+func (s stepTool) Run(ctx context.Context, c tool.Call) (tool.Result, error) {
+	var oks []bool
+	for _, k := range s.steps {
+		ok, err := s.h.Approve(ctx, browser.Task{Agent: c.Agent, Steps: c.Steps}, k, "browser: a step classified "+string(k))
+		if err != nil {
+			return tool.Result{}, err
 		}
-	})
-	t.Run("denied", func(t *testing.T) {
-		if answer(t, false) {
-			t.Fatal("a denied step came back true")
-		}
+		oks = append(oks, ok)
+	}
+	s.got <- oks
+	return tool.Result{Text: "done"}, nil
+}
+
+// stepGate is the daemon's gate over one tool, everything allowed: only the
+// steps ask.
+func stepGate(t *testing.T, d *Daemon, st tool.Tool) tool.Executor {
+	t.Helper()
+	reg := tool.NewRegistry()
+	if err := reg.Register(st); err != nil {
+		t.Fatal(err)
+	}
+	all := tool.Classes{Read: tool.Allow, Write: tool.Allow, External: tool.Allow, Exec: tool.Allow}
+	ex, err := reg.Select([]string{"browser.do"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tool.NewGate(ex, tool.GateConfig{
+		Policy:   tool.Policy{Default: all, Guest: all, Task: all},
+		Grants:   d.Approvals,
+		Approver: d.Approvals,
 	})
 }
 
-func TestHumansApproveTimeout(t *testing.T) {
-	d := browserDaemon(t)
-	d.Approvals = approval.New(d.App.Store.DB(), d.App.Store, approval.WithTimeout(10*time.Millisecond))
-	ok, err := humans{d}.Approve(context.Background(), browser.Task{Agent: "main"}, browser.RiskSend, "browser: a step classified send")
-	if err != nil {
-		t.Fatalf("Approve: %v", err)
+// stepCall is a browser.do call of u1's.
+func stepCall() tool.Call {
+	return tool.Call{
+		CallID: "call-1", Name: "browser.do", Args: []byte(`{}`), Agent: "main",
+		TraceID: "tr1", SessionID: "se1", UserID: "u1", Role: tool.RoleUser,
+		Requesters: []event.ID{"u1"}, RunKind: tool.RunInteractive,
 	}
-	if ok {
-		t.Fatal("a timed-out approval is a deny")
+}
+
+// pendingApproval waits for an approval other than skip to be pending.
+func pendingApproval(d *Daemon, skip event.ID) (tool.Approval, bool) {
+	deadline := time.Now().Add(wait)
+	for time.Now().Before(deadline) {
+		list, _ := d.Approvals.List(context.Background(), approval.Filter{})
+		if len(list) == 1 && list[0].ID != skip {
+			return list[0], true
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return tool.Approval{}, false
+}
+
+// TestBrowserStepApproval: a risky step files a step approval linked to its
+// call, which takes once or deny and never becomes a grant; the next step
+// asks again.
+func TestBrowserStepApproval(t *testing.T) {
+	d := browserDaemon(t)
+	ctx := context.Background()
+	st := stepTool{h: humans{d}, steps: []browser.RiskKind{browser.RiskPurchase, browser.RiskSend}, got: make(chan []bool, 1)}
+	g := stepGate(t, d, st)
+	done := make(chan error, 1)
+	go func() {
+		_, err := g.Execute(ctx, stepCall())
+		done <- err
+	}()
+
+	a, ok := pendingApproval(d, "")
+	if !ok {
+		t.Fatal("no step approval was filed")
+	}
+	if a.Kind != tool.ApprovalStep || a.Tool != "browser.do" || a.CallID != "call-1" || a.StepKind != "purchase" ||
+		a.TraceID != "tr1" || a.Args != "" || !slices.Equal(a.Requesters, []event.ID{"u1"}) ||
+		!slices.Equal(a.Answers, []string{"once", "deny"}) || !strings.Contains(a.Summary, "purchase") {
+		t.Fatalf("step approval = %+v", a)
+	}
+	for _, scope := range []tool.GrantScope{tool.GrantSession, tool.GrantAlways} {
+		if _, err := d.Approvals.Resolve(ctx, a.ID, true, scope, "u1"); !errors.Is(err, approval.ErrAnswerNotOffered) {
+			t.Fatalf("Resolve %s on a step = %v, want ErrAnswerNotOffered", scope, err)
+		}
+	}
+	if _, err := d.Approvals.Resolve(ctx, a.ID, true, tool.GrantOnce, "u1"); err != nil {
+		t.Fatalf("Resolve once: %v", err)
+	}
+
+	// The next step asks again: nothing above was a grant.
+	next, ok := pendingApproval(d, a.ID)
+	if !ok || next.StepKind != "send" {
+		t.Fatalf("second step approval = %+v", next)
+	}
+	if _, err := d.Approvals.Resolve(ctx, next.ID, false, "", "u1"); err != nil {
+		t.Fatalf("Resolve deny: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if got := <-st.got; !slices.Equal(got, []bool{true, false}) {
+		t.Fatalf("step answers = %v, want [true false]", got)
+	}
+	if gs, _ := d.Approvals.ListGrants(ctx, "main"); len(gs) != 0 {
+		t.Fatalf("a step left grants: %+v", gs)
+	}
+}
+
+// TestBrowserStepNobodyToAsk: a task run's or a guest's step is denied at
+// once and nothing is filed.
+func TestBrowserStepNobodyToAsk(t *testing.T) {
+	for name, edit := range map[string]func(*tool.Call){
+		"task":           func(c *tool.Call) { c.RunKind, c.TaskID = tool.RunTask, "t1" },
+		"guest":          func(c *tool.Call) { c.Role, c.Requesters = tool.RoleGuest, nil },
+		"guest and user": func(c *tool.Call) { c.Role = tool.RoleGuest }, // a coalesced turn keeps the user
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := browserDaemon(t)
+			st := stepTool{h: humans{d}, steps: []browser.RiskKind{browser.RiskDelete}, got: make(chan []bool, 1)}
+			c := stepCall()
+			edit(&c)
+			if _, err := stepGate(t, d, st).Execute(context.Background(), c); err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			if got := <-st.got; !slices.Equal(got, []bool{false}) {
+				t.Fatalf("step answers = %v, want [false]", got)
+			}
+			if n, _ := d.Approvals.Count(context.Background(), approval.Filter{Status: approval.All}); n != 0 {
+				t.Fatalf("%d approvals filed, want none", n)
+			}
+		})
+	}
+}
+
+// earlyReturn asks for a step on a context of its own and returns while it
+// is still pending.
+type earlyReturn struct {
+	d     *Daemon
+	asked chan error
+}
+
+func (earlyReturn) Spec() provider.ToolSpec {
+	return provider.ToolSpec{Name: "browser.do", Parameters: []byte(`{"type":"object"}`)}
+}
+func (earlyReturn) Risk() tool.Risk { return tool.RiskExternal }
+func (e earlyReturn) Run(_ context.Context, c tool.Call) (tool.Result, error) {
+	go func() {
+		_, err := c.Steps.Ask(context.Background(), tool.Step{Kind: "send", Summary: "send"})
+		e.asked <- err
+	}()
+	if _, ok := pendingApproval(e.d, ""); !ok {
+		return tool.Result{}, errors.New("no step approval was filed")
+	}
+	return tool.Result{Text: "done"}, nil
+}
+
+// TestBrowserStepEndsWithItsCall: a step still pending when its call ends is
+// closed, whatever context the tool asked with.
+func TestBrowserStepEndsWithItsCall(t *testing.T) {
+	d := browserDaemon(t)
+	ctx := context.Background()
+	asked := make(chan error, 1)
+	if _, err := stepGate(t, d, earlyReturn{d: d, asked: asked}).Execute(ctx, stepCall()); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	select {
+	case err := <-asked:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Ask = %v, want context.Canceled", err)
+		}
+	case <-time.After(wait):
+		t.Fatal("the step outlived its call")
+	}
+	list, err := d.Approvals.List(ctx, approval.Filter{Status: approval.All})
+	if err != nil || len(list) != 1 || list[0].Status != tool.ApprovalDenied || list[0].ResolvedBy != "system:cancelled" {
+		t.Fatalf("approvals = %+v, %v", list, err)
+	}
+}
+
+func TestHumansApproveWithoutSteps(t *testing.T) {
+	d := browserDaemon(t)
+	ok, err := humans{d}.Approve(context.Background(), browser.Task{Agent: "main"}, browser.RiskSend, "browser: a step classified send")
+	if ok || err != nil {
+		t.Fatalf("Approve with no Steps = %v, %v; want a deny", ok, err)
 	}
 }
 

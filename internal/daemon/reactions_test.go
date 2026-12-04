@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,6 +30,7 @@ type reactChannel struct {
 	reacted []event.Origin
 	emoji   []string
 	prompts int
+	choices []string // of the last button prompt
 }
 
 func (c *reactChannel) Limits() channel.Limits { return channel.Limits{Reactions: c.limits} }
@@ -54,10 +56,11 @@ func (c *reactChannel) React(_ context.Context, target event.Origin, emoji strin
 // buttonChannel is a reactChannel with approval buttons.
 type buttonChannel struct{ *reactChannel }
 
-func (c buttonChannel) PromptApproval(context.Context, event.Origin, event.ID, string, []string) error {
+func (c buttonChannel) PromptApproval(_ context.Context, _ event.Origin, _ event.ID, _ string, choices []string) error {
 	c.reactMu.Lock()
 	defer c.reactMu.Unlock()
 	c.prompts++
+	c.choices = choices
 	return nil
 }
 
@@ -122,11 +125,23 @@ func (rr *reactRig) ask(t *testing.T) tool.Approval {
 // askFor is ask with the given requesters.
 func (rr *reactRig) askFor(t *testing.T, requesters ...event.ID) tool.Approval {
 	t.Helper()
+	return rr.raise(t, tool.Approval{ID: event.NewID(), SessionID: rr.sess.ID, Agent: "main",
+		TraceID: event.NewID(), Tool: "files.write", Summary: "write a.txt", Requesters: requesters})
+}
+
+// askStep raises a step approval of the owner's browser.do call.
+func (rr *reactRig) askStep(t *testing.T) tool.Approval {
+	t.Helper()
+	return rr.raise(t, tool.Approval{ID: event.NewID(), Kind: tool.ApprovalStep, SessionID: rr.sess.ID, Agent: "main",
+		TraceID: event.NewID(), Tool: "browser.do", CallID: "c1", StepKind: "purchase", Summary: "buy",
+		Requesters: []event.ID{rr.sess.UserID}})
+}
+
+// raise files a and shows its prompt. The call it suspends gives up when
+// the test ends.
+func (rr *reactRig) raise(t *testing.T, a tool.Approval) tool.Approval {
+	t.Helper()
 	ctx := context.Background()
-	// A suspended tool call, as the policy gate raises it; it gives up when the
-	// test ends.
-	a := tool.Approval{ID: event.NewID(), SessionID: rr.sess.ID, Agent: "main",
-		TraceID: event.NewID(), Tool: "files.write", Summary: "write a.txt", Requesters: requesters}
 	waitCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -174,7 +189,7 @@ func TestApprovalPromptByReaction(t *testing.T) {
 	rr := newReactRig(t, rc, rc)
 	a := rr.ask(t)
 	sent := rc.messages()
-	if len(sent) != 1 || !strings.HasSuffix(sent[0].Text, "\n\n"+reactToAnswer) || !strings.HasPrefix(sent[0].Text, "Allow: write a.txt?") {
+	if len(sent) != 1 || !strings.HasSuffix(sent[0].Text, "\n\n"+reactToAnswer(tool.ApprovalTool.Answers())) || !strings.HasPrefix(sent[0].Text, "Allow: write a.txt?") {
 		t.Fatalf("prompt = %+v", sent)
 	}
 	if rc.targets[0].PlatformMsgID != "" {
@@ -429,6 +444,57 @@ func TestApprovalByReactionDenyAndScopes(t *testing.T) {
 		if msgs := rc.messages(); len(msgs) != 2 || msgs[1].Text != want {
 			t.Errorf("%s: %+v", emoji, msgs)
 		}
+	}
+}
+
+// A step takes once or deny: its prompt offers only those, and a 🔁 or ✅
+// settles nothing and gets no answer. 👍 approves it.
+func TestStepApprovalByReaction(t *testing.T) {
+	rc := &reactChannel{}
+	rr := newReactRig(t, rc, rc)
+	a := rr.askStep(t)
+	if sent := rc.messages(); len(sent) != 1 ||
+		!strings.HasSuffix(sent[0].Text, "\n\nReact to this message to answer: 👍 allow once · 👎 deny") {
+		t.Fatalf("step prompt = %+v", sent)
+	}
+	for _, emoji := range []string{"🔁", "✅"} {
+		rr.reaction("fake:1", "c1:1", emoji, false)
+	}
+	if got := rr.status(t, a.ID); got.Status != tool.ApprovalPending || len(rc.messages()) != 1 {
+		t.Fatalf("after 🔁 and ✅: %+v, %+v", got, rc.messages())
+	}
+	rr.reaction("fake:1", "c1:1", "👍", false)
+	if got := rr.status(t, a.ID); got.Status != tool.ApprovalApproved || got.Choice != tool.GrantOnce {
+		t.Fatalf("after 👍: %+v", got)
+	}
+	if gs, _ := rr.d.Approvals.ListGrants(context.Background(), "main"); len(gs) != 0 {
+		t.Fatalf("a step left grants: %+v", gs)
+	}
+}
+
+// Buttons offer what the approval takes, and a forged always press on a step
+// resolves nothing.
+func TestStepApprovalButtons(t *testing.T) {
+	rc := &reactChannel{}
+	rr := newReactRig(t, buttonChannel{rc}, rc)
+	rr.ask(t)
+	if !slices.Equal(rc.choices, []string{"once", "session", "always", "deny"}) {
+		t.Fatalf("tool approval buttons = %v", rc.choices)
+	}
+	a := rr.askStep(t)
+	if !slices.Equal(rc.choices, []string{"once", "deny"}) {
+		t.Fatalf("step buttons = %v", rc.choices)
+	}
+	for _, choice := range []string{"session", "always"} {
+		if got := rr.cs.resolveApproval(context.Background(), "fake", a.ID, choice, []string{"fake:1"}); got != channel.ApprovalRefused {
+			t.Fatalf("a %s press resolved a step", choice)
+		}
+	}
+	if got := rr.cs.resolveApproval(context.Background(), "fake", a.ID, "once", []string{"fake:1"}); got != channel.ApprovalAccepted {
+		t.Fatal("a once press did not resolve the step")
+	}
+	if gs, _ := rr.d.Approvals.ListGrants(context.Background(), "main"); len(gs) != 0 {
+		t.Fatalf("a step left grants: %+v", gs)
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 
 	"holaclaw/internal/browser/proto"
 	"holaclaw/internal/event"
+	"holaclaw/internal/tool"
 )
 
 // Task is one browser.do call.
@@ -31,9 +32,11 @@ type Task struct {
 	SessionID event.ID
 	UserID    event.ID
 	Role      string
-	// Requesters answer the approval of a risky step: the turn's senders, guests
-	// left out.
+	// Requesters take over the live view: the turn's senders, guests left out.
 	Requesters []event.ID
+	// Steps asks the call's requesters to allow a risky step; nil denies
+	// every one.
+	Steps tool.Stepper
 	// Detached is true for task runs: nobody can take over, so a blocker that
 	// needs a person fails the task.
 	Detached bool
@@ -182,7 +185,7 @@ var ErrNoDriver = errors.New("browser: no requester can take over")
 // Humans is how the executor reaches people. Both calls block until answered,
 // timed out or ctx ends; the daemon implements them on the approval framework.
 type Humans interface {
-	// Approve asks owner / admins to allow one risky step. summary is built
+	// Approve asks the call's requesters to allow one risky step. summary is built
 	// by the executor from fixed words plus the step's own Target, never from
 	// page text.
 	Approve(ctx context.Context, t Task, kind RiskKind, summary string) (bool, error)

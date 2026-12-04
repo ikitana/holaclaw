@@ -122,18 +122,47 @@ const (
 	ApprovalExpired  ApprovalStatus = "expired"
 )
 
-// Approval is a pending or resolved human decision on a tool call, persisted in
-// the DB.
+// ApprovalKind is what an approval is about: a whole tool call, or one step
+// of a running call (Stepper).
+type ApprovalKind string
+
+const (
+	ApprovalTool ApprovalKind = "tool"
+	ApprovalStep ApprovalKind = "step"
+)
+
+// AnswerDeny is the answer that denies an approval, beside the grant scopes
+// that approve it.
+const AnswerDeny = "deny"
+
+// Answers lists the answers an approval of kind k takes. A step never
+// becomes a grant, so it takes only once or deny.
+func (k ApprovalKind) Answers() []string {
+	if k == ApprovalStep {
+		return []string{string(GrantOnce), AnswerDeny}
+	}
+	return []string{string(GrantOnce), string(GrantSession), string(GrantAlways), AnswerDeny}
+}
+
+// Approval is a pending or resolved human decision on a tool call, or on one
+// step of a running call, persisted in the DB.
 type Approval struct {
 	ID        event.ID
 	Status    ApprovalStatus
+	Kind      ApprovalKind // "" reads as ApprovalTool
 	TraceID   event.ID
 	SessionID event.ID
 	Agent     string
-	// The call.
+	// The call; for a step, the parent call.
 	Tool    string
+	CallID  string // step only
 	Summary string // short, human-readable, secrets-free description of the call
-	Args    string // raw JSON, capped
+	Args    string // raw JSON, capped; empty for a step
+	// StepKind is the step's kind, from its tool's closed set; step only.
+	StepKind string
+	// Answers are the answers this approval takes (ApprovalKind.Answers),
+	// filled in by the store.
+	Answers []string
 	// The guard's verdict on the call, when it gave one: GuardScore is nil
 	// without one.
 	GuardScore *float64

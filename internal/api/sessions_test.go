@@ -446,6 +446,47 @@ func TestApprovalsBelongToTheirRequesters(t *testing.T) {
 	}
 }
 
+// A step approval says what it is and takes once or deny: session and always
+// are 400 and leave no grant.
+func TestStepApprovalOverAPI(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	step := h.ask(tool.Approval{Kind: tool.ApprovalStep, Agent: "main", Tool: "browser.do", CallID: "c1",
+		StepKind: "purchase", Summary: "buy", TraceID: event.NewID(), Requesters: []event.ID{h.other.ID}})
+	call := h.ask(tool.Approval{Agent: "main", Tool: "exec", Summary: "run ls",
+		TraceID: event.NewID(), Requesters: []event.ID{h.other.ID}})
+
+	listed := decode[struct {
+		Approvals []gen.Approval `json:"approvals"`
+	}](t, h.do(http.MethodGet, "/approvals", h.otherToken, nil), http.StatusOK).Approvals
+	if len(listed) != 2 {
+		t.Fatalf("listed %d approvals, want 2", len(listed))
+	}
+	s, c := listed[0], listed[1]
+	if s.Kind != gen.ApprovalKindStep || deref(s.ParentTool) != "browser.do" || deref(s.StepKind) != "purchase" ||
+		deref(s.CallId) != "c1" || !slices.Equal(s.Answers, []gen.ApprovalAnswers{"once", "deny"}) {
+		t.Fatalf("step = %+v", s)
+	}
+	if c.Kind != gen.ApprovalKindTool || c.ParentTool != nil || len(c.Answers) != 4 {
+		t.Fatalf("tool approval = %+v", c)
+	}
+
+	for _, choice := range []gen.ApprovalResolveChoice{gen.ApprovalResolveChoiceSession, gen.ApprovalResolveChoiceAlways} {
+		errorBody(t, h.do(http.MethodPost, "/approvals/"+string(step.ID), h.otherToken,
+			gen.ApprovalResolve{Approve: true, Choice: ptr(choice)}), http.StatusBadRequest, CodeBadRequest)
+	}
+	if gs, _ := h.appr.PersonalGrants(context.Background(), h.other.ID); len(gs) != 0 {
+		t.Fatalf("a refused step answer left grants: %+v", gs)
+	}
+	resolved := decode[gen.Approval](t, h.do(http.MethodPost, "/approvals/"+string(step.ID), h.otherToken,
+		gen.ApprovalResolve{Approve: true}), http.StatusOK)
+	if resolved.Status != gen.ApprovalStatusApproved || resolved.Choice == nil || *resolved.Choice != gen.ApprovalChoiceOnce {
+		t.Fatalf("resolved step = %+v", resolved)
+	}
+	decode[gen.Approval](t, h.do(http.MethodPost, "/approvals/"+string(call.ID), h.otherToken,
+		gen.ApprovalResolve{Approve: true, Choice: ptr(gen.ApprovalResolveChoiceSession)}), http.StatusOK)
+}
+
 // A client token lists and flushes its own grants and nobody else's; an admin
 // token, one identity's or everyone's; deleting an identity deletes its grants.
 func TestGrantsBelongToTheirPerson(t *testing.T) {

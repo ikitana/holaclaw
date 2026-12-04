@@ -280,7 +280,9 @@ database as an approval, with who requested it, who answered and how.
   timeout.
 - **Where.** In the channel conversation the turn came from: buttons where
   the platform has them (Telegram, Slack, Google Chat), else a text prompt
-  answered by reaction, 👍 once · 🔁 session · ✅ always · 👎 deny. In a room
+  answered by reaction, 👍 once · 🔁 session · ✅ always · 👎 deny. Each
+  approval lists the answers it takes (`answers`), and only those are
+  offered. In a room
   everyone sees the prompt, which names the requesters, and only their press
   or reaction counts: anyone else's is ignored, and the buttons stay.
   Also over the API with any token: `holaclaw approvals`, `holaclaw approve`,
@@ -320,6 +322,22 @@ and `holaclaw approvals grants flush` deletes them, with an admin token too.
 With an admin token, both take one identity's with `--user <id>`, or
 everyone's with `--all`. Task grants stay with their task. Deleting an
 identity deletes its grants.
+
+### Step approvals
+
+A running tool can ask a person to allow one step of its call, such as a
+risky step of `browser.do` ([browser.md](browser.md#risky-steps)). The step
+names a kind from the tool's closed set and a summary in the tool's fixed
+wording, never model or page text. Its approval has `kind` `step` and names
+its parent call: `parent_tool`, `call_id`, `step_kind`, and the call's trace.
+
+- A step always asks: no policy key, grant or guard answers it.
+- The parent call's requesters answer it.
+- It takes `once` or deny. `session` and `always` are refused (400 over the
+  API), so a step never becomes a grant.
+- With nobody to ask, a task run or a guest's turn, it is denied at once and
+  nothing is filed.
+- It waits the usual 5 minutes, and ends sooner if the parent call ends.
 
 ## 6. The guard model
 

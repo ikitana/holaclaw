@@ -322,6 +322,58 @@ func TestMigrateGrantsGetTheirPerson(t *testing.T) {
 	}
 }
 
+// 0004 rebuilds approvals: a row written before it keeps every column, guard
+// verdict included, and a step approval can be written after it.
+func TestMigrateApprovalSteps(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	old := fstest.MapFS{}
+	for _, name := range []string{"0001_schema.sql", "0002_approval_guard.sql", "0003_approval_requesters.sql"} {
+		b, err := fs.ReadFile(MigrationsFS(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old[name] = &fstest.MapFile{Data: b}
+	}
+	s3, err := Open(ctx, dir, WithMigrations(old))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s3.DB().Exec(`INSERT INTO approvals (id, kind, status, tool, summary, args, choice,
+		resolved_by, created_at, expires_at, resolved_at, guard_score, guard_label)
+		VALUES ('a1', 'tool', 'approved', 'exec', 'ls', '{}', 'once', 'u1', 1, 2, 3, 0.5, 'benign')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s3.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	var kind, status, tool, choice, label, callID string
+	var score float64
+	var resolved int64
+	if err := s.DB().QueryRow(`SELECT kind, status, tool, choice, guard_label, guard_score, resolved_at, call_id
+		FROM approvals WHERE id = 'a1'`).Scan(&kind, &status, &tool, &choice, &label, &score, &resolved, &callID); err != nil {
+		t.Fatal(err)
+	}
+	if kind != "tool" || status != "approved" || tool != "exec" || choice != "once" || label != "benign" ||
+		score != 0.5 || resolved != 3 || callID != "" {
+		t.Fatalf("migrated row = %s %s %s %s %s %v %d %q", kind, status, tool, choice, label, score, resolved, callID)
+	}
+	if _, err := s.DB().Exec(`INSERT INTO approvals (id, kind, status, tool, call_id, step_kind, created_at, expires_at)
+		VALUES ('a2', 'step', 'pending', 'browser.do', 'c1', 'send', 1, 2)`); err != nil {
+		t.Fatalf("a step approval: %v", err)
+	}
+	var idx int
+	if err := s.DB().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'approvals_pending'`).Scan(&idx); err != nil || idx != 1 {
+		t.Fatalf("approvals_pending index: %d, %v", idx, err)
+	}
+}
+
 // realVersions lists the versions of the embedded migrations, so these tests
 // keep passing as later packages add files.
 func realVersions(t *testing.T) []int {
