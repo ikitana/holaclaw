@@ -12,6 +12,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"holaclaw/internal/browser/proto"
@@ -174,6 +175,10 @@ type Sidecar interface {
 	Close(ctx context.Context, agent string) error
 }
 
+// ErrNoDriver is a takeover nobody was asked for: none of the run's requesters
+// has a device to drive the live view from.
+var ErrNoDriver = errors.New("browser: no requester can take over")
+
 // Humans is how the executor reaches people. Both calls block until answered,
 // timed out or ctx ends; the daemon implements them on the approval framework.
 type Humans interface {
@@ -182,7 +187,8 @@ type Humans interface {
 	// page text.
 	Approve(ctx context.Context, t Task, kind RiskKind, summary string) (bool, error)
 	// Takeover asks a person to get past a blocker in the live view and hand
-	// the browser back. false = nobody did in time.
+	// the browser back. false = nobody did in time; ErrNoDriver = none of the
+	// requesters can drive the live view, so nobody was asked.
 	Takeover(ctx context.Context, t Task, why Blocker) (bool, error)
 	// WaitReleased blocks while a person holds the takeover lock of the
 	// task's agent (a takeover the executor did not ask for) and returns

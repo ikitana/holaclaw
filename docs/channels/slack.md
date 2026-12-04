@@ -143,6 +143,11 @@ Who may talk to the agent, and with what role: [identity.md](../identity.md).
 - **Typing.** Slack has no typing indicator for a bot outside its assistant
   threads, so none is shown.
 - **Approvals** are Block Kit buttons, acknowledged within Slack's 3 seconds.
+  The presser comes from the interaction payload's user, never from the
+  button value, and must be one of the approval's requesters. When core
+  accepts the press, the message records the choice and loses its buttons;
+  anyone else's press is ignored, and the buttons stay. A press on an
+  approval already answered or expired removes them ("Already answered.").
 - **Rate limits.** The adapter waits as long as Slack's `Retry-After` says
   before it sends again.
 

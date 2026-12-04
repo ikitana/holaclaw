@@ -266,8 +266,10 @@ type interaction struct {
 	} `json:"actions"`
 }
 
-// handleInteractive reports the pressed choice and rewrites the message so
-// the buttons are gone and the decision is on the record.
+// handleInteractive reports the pressed choice. An accepted press rewrites the
+// message so the buttons are gone and the decision is on the record; a press
+// on a settled approval removes the buttons too; a refused one leaves them for
+// the requesters.
 func (a *Adapter) handleInteractive(ctx context.Context, payload json.RawMessage) {
 	var p interaction
 	if err := json.Unmarshal(payload, &p); err != nil {
@@ -290,16 +292,21 @@ func (a *Adapter) handleInteractive(ctx context.Context, payload json.RawMessage
 		if p.Team.ID != "" {
 			team = p.Team.ID
 		}
-		if a.opt.OnApproval != nil {
-			a.opt.OnApproval(ctx, event.ID(id), choice, []string{alias(team, p.User.ID)})
+		if a.opt.OnApproval == nil {
+			continue
 		}
-		a.settleApproval(ctx, p, choice)
+		switch a.opt.OnApproval(ctx, event.ID(id), choice, []string{alias(team, p.User.ID)}) {
+		case channel.ApprovalAccepted:
+			a.settleApproval(ctx, p, "*"+escapeEntities(choice)+"* — <@"+p.User.ID+">")
+		case channel.ApprovalSettled:
+			a.settleApproval(ctx, p, "_Already answered._")
+		}
 	}
 }
 
 // settleApproval removes the buttons and appends the decision.
-func (a *Adapter) settleApproval(ctx context.Context, p interaction, choice string) {
-	decided := p.Message.Text + "\n\n*" + escapeEntities(choice) + "* — <@" + p.User.ID + ">"
+func (a *Adapter) settleApproval(ctx context.Context, p interaction, decision string) {
+	decided := p.Message.Text + "\n\n" + decision
 	req := struct {
 		Channel string `json:"channel"`
 		TS      string `json:"ts"`

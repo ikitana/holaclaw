@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"holaclaw/internal/channel"
 	"holaclaw/internal/event"
 )
 
@@ -96,8 +97,10 @@ func (a *Adapter) lookupApproval(short string) (event.ID, bool) {
 	return p.id, true
 }
 
-// handleCallback resolves a button press, answers the query so the client stops
-// spinning, and rewrites the message without its keyboard.
+// handleCallback resolves a button press and answers the query so the client
+// stops spinning. An accepted press rewrites the message without its keyboard,
+// recording the choice; a settled approval loses its keyboard too; a refused
+// press leaves it for the requesters.
 func (a *Adapter) handleCallback(ctx context.Context, q *wireCallbackQuery) {
 	parts := strings.SplitN(q.Data, ":", 3)
 	if len(parts) != 3 || parts[0] != strings.TrimSuffix(callbackPrefix, ":") {
@@ -110,11 +113,20 @@ func (a *Adapter) handleCallback(ctx context.Context, q *wireCallbackQuery) {
 		return
 	}
 	choice := parts[2]
+	out := channel.ApprovalRefused
 	if a.onApproval != nil {
-		a.onApproval(ctx, id, choice, sender(q.From).Aliases)
+		out = a.onApproval(ctx, id, choice, sender(q.From).Aliases)
 	}
-	a.answerCallback(ctx, q.ID, choice)
-	a.finishPrompt(ctx, q, choice)
+	switch out {
+	case channel.ApprovalAccepted:
+		a.answerCallback(ctx, q.ID, choice)
+		a.finishPrompt(ctx, q, choice)
+	case channel.ApprovalSettled:
+		a.answerCallback(ctx, q.ID, "")
+		a.finishPrompt(ctx, q, "Already answered.")
+	default:
+		a.answerCallback(ctx, q.ID, "Only the requester can answer this.")
+	}
 }
 
 func (a *Adapter) answerCallback(ctx context.Context, id, text string) {

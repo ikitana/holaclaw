@@ -399,8 +399,9 @@ func TestCallbackFlow(t *testing.T) {
 	}
 	got := make(chan decision, 1)
 	a, _, _ := newAdapter(t, f, func(o *Options) {
-		o.OnApproval = func(_ context.Context, id event.ID, choice string, aliases []string) {
+		o.OnApproval = func(_ context.Context, id event.ID, choice string, aliases []string) channel.ApprovalOutcome {
 			got <- decision{id, choice, aliases}
+			return channel.ApprovalAccepted
 		}
 	})
 	_, stop := start(t, a, func(context.Context, event.Envelope) error { return nil })
@@ -456,6 +457,61 @@ func TestCallbackFlow(t *testing.T) {
 		t.Fatalf("edited text = %q", edit.str("text"))
 	}
 	_ = stop()
+}
+
+// pressFirst prompts in a group and presses the first button, with OnApproval
+// reporting out.
+func pressFirst(t *testing.T, out channel.ApprovalOutcome) *fakeAPI {
+	t.Helper()
+	f := newFake(t)
+	f.on("sendMessage", wireMessage{MessageID: 77, Chat: wireChat{ID: -100, Type: "group"}})
+	called := 0
+	a, _, _ := newAdapter(t, f, func(o *Options) {
+		o.OnApproval = func(context.Context, event.ID, string, []string) channel.ApprovalOutcome { called++; return out }
+	})
+	target := event.Origin{Conversation: "-100", ConversationKind: event.ConversationRoom}
+	if err := a.PromptApproval(t.Context(), target, event.NewID(), "Run it?", []string{"allow", "deny"}); err != nil {
+		t.Fatal(err)
+	}
+	markup := f.seen("sendMessage")[0].Body["reply_markup"].(map[string]any)
+	data := markup["inline_keyboard"].([]any)[0].([]any)[0].(map[string]any)["callback_data"].(string)
+
+	a.handleCallback(t.Context(), &wireCallbackQuery{
+		ID: "cbq-2", From: &wireUser{ID: 8, Username: "bea"}, Data: data,
+		Message: &wireMessage{MessageID: 77, Chat: wireChat{ID: -100, Type: "group"}, Text: "Run it?"},
+	})
+	if called != 1 || f.count("answerCallbackQuery") != 1 {
+		t.Fatalf("OnApproval calls %d, answers %d", called, f.count("answerCallbackQuery"))
+	}
+	return f
+}
+
+// A refused press is answered so the client stops spinning, and the keyboard
+// stays for the requesters.
+func TestRefusedCallbackKeepsTheKeyboard(t *testing.T) {
+	f := pressFirst(t, channel.ApprovalRefused)
+	if got := f.seen("answerCallbackQuery")[0].str("text"); got != "Only the requester can answer this." {
+		t.Fatalf("answer = %q", got)
+	}
+	if n := f.count("editMessageText") + f.count("editMessageReplyMarkup"); n != 0 {
+		t.Fatalf("the keyboard was removed (%d edits)", n)
+	}
+}
+
+// A press on an approval settled elsewhere removes the keyboard and says so,
+// without a choice.
+func TestSettledCallbackRemovesTheKeyboard(t *testing.T) {
+	f := pressFirst(t, channel.ApprovalSettled)
+	edits := f.seen("editMessageText")
+	if len(edits) != 1 {
+		t.Fatalf("%d edits", len(edits))
+	}
+	if _, ok := edits[0].Body["reply_markup"]; ok {
+		t.Fatal("the keyboard must be removed")
+	}
+	if got := edits[0].str("text"); !strings.Contains(got, "Already answered.") || strings.Contains(got, "allow") {
+		t.Fatalf("edited text = %q", got)
+	}
 }
 
 func TestExpiredCallbackIsAnswered(t *testing.T) {

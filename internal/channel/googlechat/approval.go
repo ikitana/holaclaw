@@ -9,6 +9,7 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
+	"holaclaw/internal/channel"
 	"holaclaw/internal/event"
 )
 
@@ -63,8 +64,8 @@ func (a *Adapter) PromptApproval(ctx context.Context, target event.Origin, appro
 // and the choice, and are checked for shape.
 //
 // When OnApproval accepts the press, the card is rewritten without its
-// buttons to record the outcome. A refused press (not an owner or admin, or
-// an approval already settled) leaves the card as it is, so an admin can
+// buttons to record the outcome; an approval already settled loses its
+// buttons too. A refused press leaves the card as it is, so a requester can
 // still answer it.
 func (a *Adapter) handleCardClick(ctx context.Context, ev *wireEvent) {
 	fn, params := clickParams(ev)
@@ -87,11 +88,18 @@ func (a *Adapter) handleCardClick(ctx context.Context, ev *wireEvent) {
 		return
 	}
 	a.seen.add(key)
-	if a.opt.OnApproval == nil || !a.opt.OnApproval(ctx, event.ID(id), choice, aliases(ev.User)) {
-		a.log.Debug("googlechat approval press not accepted; card left as is")
-		return
+	out := channel.ApprovalRefused
+	if a.opt.OnApproval != nil {
+		out = a.opt.OnApproval(ctx, event.ID(id), choice, aliases(ev.User))
 	}
-	a.settle(ctx, ev, choice)
+	switch out {
+	case channel.ApprovalAccepted:
+		a.settle(ctx, ev, decision(ev.User, choice))
+	case channel.ApprovalSettled:
+		a.settle(ctx, ev, "Already answered.")
+	default:
+		a.log.Debug("googlechat approval press not accepted; card left as is")
+	}
 }
 
 // clickParams reads the pressed function and its parameters, from action
@@ -116,26 +124,29 @@ func clickParams(ev *wireEvent) (string, map[string]string) {
 	return fn, params
 }
 
-// settle removes the buttons and appends the accepted outcome to the message
-// text.
-func (a *Adapter) settle(ctx context.Context, ev *wireEvent, choice string) {
+// decision is the accepted outcome as the card records it.
+func decision(u *wireUser, choice string) string {
+	who := strings.TrimSpace(u.DisplayName)
+	if who == "" {
+		who = u.Name
+	}
+	who = defuse(strings.NewReplacer("*", "", "_", "", "~", "", "`", "").Replace(who))
+	if choice == "deny" {
+		return "Denied by " + who
+	}
+	return "Approved (" + choice + ") by " + who
+}
+
+// settle removes the buttons and appends the outcome to the message text.
+func (a *Adapter) settle(ctx context.Context, ev *wireEvent, outcome string) {
 	if ev.Message == nil || !messageShape.MatchString(ev.Message.Name) {
 		return
 	}
-	who := strings.TrimSpace(ev.User.DisplayName)
-	if who == "" {
-		who = ev.User.Name
-	}
-	who = defuse(strings.NewReplacer("*", "", "_", "", "~", "", "`", "").Replace(who))
 	text := strings.TrimSpace(ev.Message.Text)
 	if text != "" {
 		text += "\n\n"
 	}
-	outcome := "Approved (" + choice + ") by "
-	if choice == "deny" {
-		outcome = "Denied by "
-	}
-	text += "_" + outcome + who + "_"
+	text += "_" + outcome + "_"
 	u := a.chat + "/v1/" + ev.Message.Name + "?" + url.Values{"updateMask": {"text,cardsV2"}}.Encode()
 	// cardsV2 must be sent empty to clear the card, so it is not omitempty here.
 	body := map[string]any{"text": text, "cardsV2": []any{}}

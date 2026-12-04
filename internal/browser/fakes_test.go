@@ -683,6 +683,8 @@ type fakeHumans struct {
 	riskKinds  []RiskKind
 	takeovers  []Blocker
 	approveErr error
+	// takeoverErr, when set, is what every Takeover returns.
+	takeoverErr error
 
 	// hold, when set, is a takeover lock a person is holding: WaitReleased
 	// blocks on it until the channel is closed. waits counts how often the
@@ -728,6 +730,9 @@ func (f *fakeHumans) Takeover(_ context.Context, _ Task, why Blocker) (bool, err
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.takeovers = append(f.takeovers, why)
+	if f.takeoverErr != nil {
+		return false, f.takeoverErr
+	}
 	return pop(&f.takeover), nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"holaclaw/internal/channel"
 	"holaclaw/internal/testmodel"
 	"holaclaw/internal/tool"
 )
@@ -17,10 +18,7 @@ func TestDisabledAdminCannotAnswerApprovals(t *testing.T) {
 	if _, err := rr.d.App.Store.DB().ExecContext(ctx, `UPDATE identities SET role = 'admin', status = 'disabled' WHERE id = ?`, string(rr.sess.UserID)); err != nil {
 		t.Fatal(err)
 	}
-	if rr.cs.isAdmin(ctx, rr.sess.UserID) {
-		t.Fatal("a disabled admin counts as an admin")
-	}
-	if rr.cs.resolveApproval(ctx, "fake", a.ID, "once", []string{"fake:1"}) {
+	if rr.cs.resolveApproval(ctx, "fake", a.ID, "once", []string{"fake:1"}) != channel.ApprovalRefused {
 		t.Fatal("a disabled admin's press resolved the approval")
 	}
 	if got := rr.status(t, a.ID); got.Status != tool.ApprovalPending {
@@ -30,7 +28,7 @@ func TestDisabledAdminCannotAnswerApprovals(t *testing.T) {
 	if _, err := rr.d.App.Store.DB().ExecContext(ctx, `UPDATE identities SET status = 'confirmed' WHERE id = ?`, string(rr.sess.UserID)); err != nil {
 		t.Fatal(err)
 	}
-	if !rr.cs.resolveApproval(ctx, "fake", a.ID, "once", []string{"fake:1"}) {
+	if rr.cs.resolveApproval(ctx, "fake", a.ID, "once", []string{"fake:1"}) != channel.ApprovalAccepted {
 		t.Fatal("enabled again, the press was ignored")
 	}
 }

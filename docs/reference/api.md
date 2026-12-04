@@ -22,9 +22,9 @@ Generated from `api/openapi.yaml`. Every operation below declares an
 | POST | `/blobs` | `putBlob` | client |  |
 | GET | `/blobs/{id}` | `getBlob` | client | A token reads a blob only when a message of a session it may see |
 | GET | `/browser/sessions` | `listBrowserSessions` | client | Running agent browsers. A client token bound to a |
-| POST | `/browser/sessions/{agent}/release` | `releaseBrowser` | admin | Hands the browser back; a suspended task resumes. Idempotent for the holder; forbidden for anyone else. |
+| POST | `/browser/sessions/{agent}/release` | `releaseBrowser` | client | Hands the browser back; a suspended task resumes. Idempotent for the holder; forbidden for anyone else. |
 | GET | `/browser/sessions/{agent}/stream` | `streamBrowser` | client | The one WebSocket of the API. Authenticated by the ticket alone (no |
-| POST | `/browser/sessions/{agent}/takeover` | `takeoverBrowser` | admin | Takes the takeover lock: the running browser task suspends and only the |
+| POST | `/browser/sessions/{agent}/takeover` | `takeoverBrowser` | client | Takes the takeover lock: the running browser task suspends and only the |
 | POST | `/browser/sessions/{agent}/view` | `viewBrowser` | client | Issues a short-lived, single-use ticket for the live view of one agent's |
 | GET | `/browser/viewer` | `getBrowserViewer` | client | The minimal built-in viewer page (canvas plus input relay) for manual testing of the live view. The real GUI is HolaClaw. |
 | GET | `/channels` | `listChannels` | client |  |

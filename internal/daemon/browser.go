@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"time"
 
+	"holaclaw/internal/auth"
 	"holaclaw/internal/browser"
 	"holaclaw/internal/browser/client"
 	"holaclaw/internal/browser/live"
 	"holaclaw/internal/event"
+	"holaclaw/internal/store"
 	"holaclaw/internal/tool"
 )
 
@@ -91,9 +93,12 @@ func (h humans) Approve(ctx context.Context, t browser.Task, _ browser.RiskKind,
 }
 
 // Takeover asks a person to get past a blocker in the live view. false means
-// nobody did in time, which fails the run (docs/browser.md).
+// nobody took over and handed back in time, which fails the run
+// (docs/browser.md).
 func (h humans) Takeover(ctx context.Context, t browser.Task, why browser.Blocker) (bool, error) {
-	if h.d.browser == nil {
+	// Only the requesters may take over: a run with none, a guest's, fails
+	// at once instead of waiting for nobody.
+	if h.d.browser == nil || len(t.Requesters) == 0 {
 		return false, nil
 	}
 	// A person can only help through the live view. For a login, captcha
@@ -106,43 +111,92 @@ func (h humans) Takeover(ctx context.Context, t browser.Task, why browser.Blocke
 			return false, nil
 		}
 	}
-	return h.d.browser.live.RequestTakeover(ctx, t.Agent, why, t.TraceID, t.SessionID)
+	// Driving needs an app: with no requester on a paired device, nobody is
+	// asked, and the chat hears why.
+	if !h.d.anyDevice(ctx, t.Requesters) {
+		if h.d.channels != nil {
+			go h.d.channels.noDriverNotice(context.WithoutCancel(ctx), t, why)
+		}
+		return false, browser.ErrNoDriver
+	}
+	return h.d.browser.live.RequestTakeover(ctx, t.Agent, why, t.TraceID, t.SessionID, t.Requesters)
+}
+
+// anyDevice reports whether one of ids has a paired device to drive the live
+// view from: a holaclaw binding with a platform and an active token. A failed
+// lookup counts as one, so the run waits as it would have.
+func (d *Daemon) anyDevice(ctx context.Context, ids []event.ID) bool {
+	for _, id := range ids {
+		devices, err := d.Auth.Devices(ctx, auth.Principal{UserID: id})
+		if err != nil {
+			return true
+		}
+		for _, dev := range devices {
+			if dev.Platform != "" && dev.Tokens > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // --- chat channels ---------------------------------------------------------------
 
 // takeoverNotice shows a takeover request in the conversation the run came
-// from, to owner / admins only, on a platform we
-// have an adapter for. Driving needs the GUI — this is the nudge to open it.
+// from, for the run's requesters to take over; in a room it names them.
+// Driving needs the GUI — this is the nudge to open it.
 func (cs *channels) takeoverNotice(ctx context.Context, e event.Event) {
 	var attrs struct {
-		Agent string `json:"agent"`
-		Why   string `json:"why"`
+		Agent      string     `json:"agent"`
+		Why        string     `json:"why"`
+		Requesters []event.ID `json:"requesters"`
 	}
-	if json.Unmarshal(e.Attrs, &attrs) != nil || attrs.Agent == "" {
+	if json.Unmarshal(e.Attrs, &attrs) != nil || attrs.Agent == "" || len(attrs.Requesters) == 0 {
 		return
 	}
-	sess, err := cs.d.App.Store.GetSession(ctx, e.SessionID)
+	cs.browserNotice(ctx, e.SessionID, e.TraceID, attrs.Agent, func(sess store.Session) string {
+		return takeoverText(attrs.Agent, attrs.Why) + cs.forRequesters(ctx, sess, attrs.Requesters, "take over")
+	})
+}
+
+// noDriverNotice tells the conversation the run came from that it stopped:
+// nobody there can drive the browser. A plain user is sent to an
+// administrator; owners and admins, to pair a device.
+func (cs *channels) noDriverNotice(ctx context.Context, t browser.Task, why browser.Blocker) {
+	admins := true
+	for _, id := range t.Requesters {
+		if i, err := cs.d.App.Store.GetIdentity(ctx, id); err != nil || (i.Role != store.RoleOwner && i.Role != store.RoleAdmin) {
+			admins = false
+		}
+	}
+	cs.browserNotice(ctx, t.SessionID, t.TraceID, t.Agent, func(store.Session) string {
+		return noDriverText(t.Agent, string(why), admins)
+	})
+}
+
+// browserNotice sends text with a screenshot of the agent's browser to the
+// conversation a run came from, on a platform we have an adapter for.
+func (cs *channels) browserNotice(ctx context.Context, sessionID, traceID event.ID, agentName string, text func(store.Session) string) {
+	sess, err := cs.d.App.Store.GetSession(ctx, sessionID)
 	if err != nil {
 		return
 	}
-	if _, ok := cs.byName[sess.Origin.Channel]; !ok || !cs.turnIsAdmin(ctx, sess, e.TraceID) {
+	if _, ok := cs.byName[sess.Origin.Channel]; !ok {
 		return
 	}
 	msg := event.Message{
-		Schema: event.SchemaVersion, ID: event.NewID(), SessionID: sess.ID, TraceID: e.TraceID,
-		Role: event.RoleAssistant, Text: takeoverText(attrs.Agent, attrs.Why),
-		CreatedAt: time.Now().UTC(),
+		Schema: event.SchemaVersion, ID: event.NewID(), SessionID: sess.ID, TraceID: traceID,
+		Role: event.RoleAssistant, Text: text(sess), CreatedAt: time.Now().UTC(),
 	}
 	start := time.Now()
-	if att, err := cs.d.browserShot(ctx, attrs.Agent); err == nil {
+	if att, err := cs.d.browserShot(ctx, agentName); err == nil {
 		msg.Attachments = []event.Attachment{att}
 		// It goes to a person, not to the agent, and the event never carries it.
-		cs.d.App.Events.Emit(ctx, event.New(event.BrowserScreenshot, e.TraceID, e.SessionID, "",
+		cs.d.App.Events.Emit(ctx, event.New(event.BrowserScreenshot, traceID, sessionID, "",
 			browser.ScreenshotAttrs{Why: browser.ShotTakeover, Size: int(att.Size), TookMS: time.Since(start).Milliseconds()}))
 	}
-	if err := cs.send(ctx, sess.Origin, "", e.TraceID, msg); err != nil {
-		cs.d.log.Warn("takeover notice not delivered", "channel", sess.Origin.Channel, "err", err)
+	if err := cs.send(ctx, sess.Origin, "", traceID, msg); err != nil {
+		cs.d.log.Warn("browser notice not delivered", "channel", sess.Origin.Channel, "err", err)
 	}
 }
 
@@ -151,6 +205,16 @@ func (cs *channels) takeoverNotice(ctx context.Context, e event.Event) {
 func takeoverText(agentName, why string) string {
 	return fmt.Sprintf("The %s browser is waiting for a person: %s. Open the live view and take over, "+
 		"then hand it back to let the run continue. Driving needs the GUI.", agentName, blockerPhrase(why))
+}
+
+// noDriverText is takeoverText for a run nobody here can take over.
+func noDriverText(agentName, why string, admins bool) string {
+	next := "Ask your administrator for help."
+	if admins {
+		next = "Pair a device with the app to take over next time."
+	}
+	return fmt.Sprintf("The %s browser stopped: %s, and it can't be controlled from this chat. %s",
+		agentName, blockerPhrase(why), next)
 }
 
 func blockerPhrase(why string) string {

@@ -261,8 +261,34 @@ func TestTakeoverAndRelease(t *testing.T) {
 	h.fake.mu.Unlock()
 	errorBody(t, h.do(http.MethodPost, "/browser/sessions/main/release", h.adminToken, nil), http.StatusForbidden, CodeForbidden)
 
-	// A client token never gets that far: takeover is admin scope.
-	errorBody(t, h.do(http.MethodPost, "/browser/sessions/main/takeover", h.ownerToken, nil), http.StatusForbidden, CodeForbidden)
+	// Anyone the run did not ask is forbidden, admins included.
+	h.fake.mu.Lock()
+	h.fake.takeover = ErrBrowserNotRequester
+	h.fake.mu.Unlock()
+	errorBody(t, h.do(http.MethodPost, "/browser/sessions/main/takeover", h.adminToken, nil), http.StatusForbidden, CodeForbidden)
+
+	// With no takeover pending, there is nothing to take.
+	h.fake.mu.Lock()
+	h.fake.takeover = ErrBrowserNotRequested
+	h.fake.mu.Unlock()
+	if e := decode[gen.Error](t, h.do(http.MethodPost, "/browser/sessions/main/takeover", h.adminToken, nil), http.StatusConflict); e.Code != CodeConflict || e.Message != "no takeover is pending" {
+		t.Fatalf("error = %+v", e)
+	}
+
+	// A client token takes over for its own identity: the backend decides
+	// whether the run asked it.
+	h.fake.mu.Lock()
+	h.fake.takeover, h.fake.release = nil, nil
+	h.fake.mu.Unlock()
+	got = decode[gen.BrowserSession](t, h.do(http.MethodPost, "/browser/sessions/main/takeover", h.otherToken, nil), http.StatusOK)
+	if got.Holder == nil || *got.Holder != string(h.other.ID) {
+		t.Fatalf("holder = %v, want the client token's identity", got.Holder)
+	}
+	if resp := h.do(http.MethodPost, "/browser/sessions/main/release", h.otherToken, nil); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("client release status = %d", resp.StatusCode)
+	} else {
+		_ = resp.Body.Close()
+	}
 }
 
 // TestStreamTicket is the whole authentication of the WebSocket: no bearer

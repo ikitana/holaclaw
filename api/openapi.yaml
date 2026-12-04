@@ -1108,11 +1108,13 @@ paths:
     post:
       tags: [browser]
       operationId: takeoverBrowser
-      x-scope: admin
+      x-scope: client
       description: |
         Takes the takeover lock: the running browser task suspends and only the
-        caller's stream input is dispatched. conflict when someone else holds
-        it; not_found when the agent has no browser session.
+        caller's stream input is dispatched. Only a requester of the run's
+        pending takeover request takes it: forbidden for anyone else, owners
+        and admins included. conflict when no takeover is pending or someone
+        else holds it; not_found when the agent has no browser session.
       responses:
         '200': { description: Lock taken, content: { application/json: { schema: { $ref: '#/components/schemas/BrowserSession' } } } }
         default: { $ref: '#/components/responses/Error' }
@@ -1121,7 +1123,7 @@ paths:
     post:
       tags: [browser]
       operationId: releaseBrowser
-      x-scope: admin
+      x-scope: client
       description: Hands the browser back; a suspended task resumes. Idempotent for the holder; forbidden for anyone else.
       responses:
         '204': { description: Released }

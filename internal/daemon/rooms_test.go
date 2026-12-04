@@ -222,115 +222,17 @@ func TestDeleteRoomForgetsItsPartition(t *testing.T) {
 	}
 }
 
-// An approval or a takeover in a room is shown when the turn acts as an owner or
-// admin, read from the trace: the strictest coalesced sender must qualify, and
-// no sender on the trace means no. A DM still goes by its session's user.
-func TestTurnIsAdminInARoom(t *testing.T) {
-	f := newRoomFixture(t, "c1")
-	ctx := context.Background()
-	d := f.e.daemon
-	cs := &channels{d: d}
-	resolved := func(trace event.ID, users ...event.ID) {
-		t.Helper()
-		for _, u := range users {
-			d.App.Store.Emit(ctx, event.New(event.RouterResolved, trace, f.sess.ID, "", map[string]any{"user": string(u)}))
-		}
-	}
-	for _, tc := range []struct {
-		name  string
-		users []event.ID
-		want  bool
-	}{
-		{"an admin's turn", []event.ID{f.owner.ID}, true},
-		{"a user's turn", []event.ID{f.user.ID}, false},
-		{"a pending sender's turn", []event.ID{f.guest.ID}, false},
-		{"the room itself", []event.ID{f.room.ID}, false},
-		{"admin and pending coalesced", []event.ID{f.owner.ID, f.guest.ID}, false},
-		{"pending and admin coalesced", []event.ID{f.guest.ID, f.owner.ID}, false},
-		{"no sender on the trace", nil, false},
-		{"a sender since deleted", []event.ID{"01J9Q4ABCDEFGHJKMNPQRSTVWX"}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			trace := event.NewID()
-			resolved(trace, tc.users...)
-			if got := cs.turnIsAdmin(ctx, f.sess, trace); got != tc.want {
-				t.Fatalf("turnIsAdmin = %v, want %v", got, tc.want)
-			}
-		})
-	}
 
-	// A DM's session user decides, trace or no trace.
-	dm := store.Session{Kind: store.SessionChat, UserID: f.owner.ID, Origin: event.Origin{ConversationKind: event.ConversationDM}}
-	if !cs.turnIsAdmin(ctx, dm, "") {
-		t.Fatal("an admin's DM")
-	}
-	dm.UserID = f.user.ID
-	if cs.turnIsAdmin(ctx, dm, "") {
-		t.Fatal("a user's DM")
-	}
-	// A task run keeps going by its creator, like before.
-	task := store.Session{Kind: store.SessionTask, UserID: f.owner.ID, Origin: roomOrigin("c1")}
-	if !cs.turnIsAdmin(ctx, task, "") {
-		t.Fatal("an admin's task in a room")
-	}
-}
-
-// A coalesced room turn's trace is the last message's, so prepare puts the
-// earlier senders on it.
-func TestPrepareTracesCoalescedRoomSenders(t *testing.T) {
-	f := newRoomFixture(t, "c1")
-	ctx := context.Background()
-	d := f.e.daemon
-	cs := &channels{d: d}
-
-	first, last := from(f.guest.ID), from(f.owner.ID)
-	d.App.Store.Emit(ctx, event.New(event.RouterResolved, last.TraceID, f.sess.ID, "", map[string]any{"user": string(f.owner.ID)}))
-	if !cs.turnIsAdmin(ctx, f.sess, last.TraceID) {
-		t.Fatal("the last sender alone is an admin")
-	}
-	f.prepare(t, first, last)
-	if cs.turnIsAdmin(ctx, f.sess, last.TraceID) {
-		t.Fatal("a pending sender coalesced into the turn did not count")
-	}
-
-	// A sender of the turn's own trace needs no second event.
-	evs, err := d.App.Store.ListEvents(ctx, last.TraceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := 0
-	for _, e := range evs {
-		if e.Type == event.RouterResolved {
-			n++
-		}
-	}
-	if n != 2 {
-		t.Fatalf("router.resolved on the trace = %d, want the sender and the coalesced one", n)
-	}
-}
-
-// A takeover in a room goes by the turn, not the session row.
+// A takeover in a room is announced to everyone there, for the run's
+// requesters, whatever their role, and names them.
 func TestTakeoverNoticeInARoom(t *testing.T) {
 	f := newRoomFixture(t, "c1")
-	ctx := context.Background()
-	d := f.e.daemon
-	notice := func(trace event.ID) event.Event {
-		return event.New(event.BrowserTakeoverRequest, trace, f.sess.ID, "", map[string]any{"agent": "main", "why": "login"})
-	}
-
 	ch := &fakeChannel{}
-	cs := &channels{d: d, byName: map[string]channel.Channel{"fake": ch}}
-	trace := event.NewID()
-	d.App.Store.Emit(ctx, event.New(event.RouterResolved, trace, f.sess.ID, "", map[string]any{"user": string(f.user.ID)}))
-	cs.takeoverNotice(ctx, notice(trace))
-	if msgs := ch.messages(); len(msgs) != 0 {
-		t.Fatalf("a user's turn was told to take over: %+v", msgs)
-	}
-
-	trace = event.NewID()
-	d.App.Store.Emit(ctx, event.New(event.RouterResolved, trace, f.sess.ID, "", map[string]any{"user": string(f.owner.ID)}))
-	cs.takeoverNotice(ctx, notice(trace))
-	if msgs := ch.messages(); len(msgs) != 1 {
-		t.Fatalf("an admin's turn got %d notices", len(msgs))
+	cs := &channels{d: f.e.daemon, byName: map[string]channel.Channel{"fake": ch}}
+	cs.takeoverNotice(context.Background(), event.New(event.BrowserTakeoverRequest, event.NewID(), f.sess.ID, "",
+		map[string]any{"agent": "main", "why": "login", "requesters": []event.ID{f.user.ID}}))
+	msgs := ch.messages()
+	if len(msgs) != 1 || !strings.HasSuffix(msgs[0].Text, " (for usr to take over)") {
+		t.Fatalf("messages = %+v, want one notice naming the requester", msgs)
 	}
 }

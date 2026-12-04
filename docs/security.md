@@ -128,12 +128,13 @@ own identity.
 | Event stream and blobs | its sessions' | its sessions', plus events of no session | the same | all |
 | Traces | of its sessions | any, by id | any, by id | any |
 | Status, agents, models, channels, skills; watching the browser | yes | yes | yes | yes |
+| Browser takeover | the runs that ask it ([browser.md](browser.md#takeover)) | the same | the same | the same |
 | Rotate its own token | yes | yes | yes | no token |
 | Approvals: list | the ones it requested | everyone's | everyone's | everyone's |
 | Approvals: answer | the ones it requested (§5) | the same | the same | the same |
 | Grants: list and flush | its own | its own; one identity's or everyone's when asked (§5) | the same | the same |
 | Identities, invites and tokens | no | yes, except acting on the owner | yes | yes |
-| Tasks, memory, connectors, credentials, channel and provider logins, skill changes, backups, browser takeover | no | yes | yes | yes |
+| Tasks, memory, connectors, credentials, channel and provider logins, skill changes, backups | no | yes | yes | yes |
 
 Acting on the owner means assigning a pending identity onto it, unbinding one
 of its bindings, minting an invite for it, and creating, changing, rotating
@@ -281,7 +282,7 @@ database as an approval, with who requested it, who answered and how.
   the platform has them (Telegram, Slack, Google Chat), else a text prompt
   answered by reaction, 👍 once · 🔁 session · ✅ always · 👎 deny. In a room
   everyone sees the prompt, which names the requesters, and only their press
-  or reaction counts.
+  or reaction counts: anyone else's is ignored, and the buttons stay.
   Also over the API with any token: `holaclaw approvals`, `holaclaw approve`,
   `holaclaw deny`, or the GUI. The first answer wins.
 - **History.** `holaclaw approvals` lists pending approvals; `--status

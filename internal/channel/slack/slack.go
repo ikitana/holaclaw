@@ -42,8 +42,9 @@ type Options struct {
 	Blobs      channel.BlobOpener
 	// PutBlob stores an inbound file and returns its content address and size.
 	PutBlob func(ctx context.Context, r io.Reader, mime string) (string, int64, error)
-	// OnApproval reports a button press back to core.
-	OnApproval  func(ctx context.Context, approvalID event.ID, choice string, fromAliases []string)
+	// OnApproval reports a button press back to core. The buttons are
+	// removed unless it reports the press refused.
+	OnApproval  func(ctx context.Context, approvalID event.ID, choice string, fromAliases []string) channel.ApprovalOutcome
 	HTTPClient  *http.Client
 	Logger      *slog.Logger
 	MaxDownload int64 // default 20 MiB
