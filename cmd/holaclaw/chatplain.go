@@ -99,11 +99,15 @@ func (p *plainSink) approve(_ context.Context, a approvalReq) approvalAnswer {
 		_, _ = fmt.Fprintln(p.c.stderr, "\n"+p.t.style(styleDim,
 			"(local mode: a choice lasts for this run only — nothing is persisted)"))
 	}
-	choices := "[y]es once / [s]ession / [a]lways / [n]o:"
-	if a.local {
-		// There is nowhere to persist an "always" here.
-		choices = "[y]es once / [s]ession / [n]o:"
+	var opts []string
+	for _, o := range []struct{ choice, label string }{
+		{choiceOnce, "[y]es once"}, {choiceSession, "[s]ession"}, {choiceAlways, "[a]lways"},
+	} {
+		if a.takes(o.choice) {
+			opts = append(opts, o.label)
+		}
 	}
+	choices := strings.Join(append(opts, "[n]o:"), " / ")
 	_, _ = fmt.Fprintf(p.c.stderr, "\n%s ",
 		p.t.style(styleApproval, fmt.Sprintf("allow %s? %s", a.summary, choices)))
 	line, err := p.stdin.ReadString('\n')
@@ -114,9 +118,13 @@ func (p *plainSink) approve(_ context.Context, a approvalReq) approvalAnswer {
 	case "y", "yes":
 		return approvalAnswer{approve: true, choice: choiceOnce}
 	case "s", "session":
-		return approvalAnswer{approve: true, choice: choiceSession}
+		if a.takes(choiceSession) {
+			return approvalAnswer{approve: true, choice: choiceSession}
+		}
 	case "a", "always":
-		return approvalAnswer{approve: true, choice: choiceAlways}
+		if a.takes(choiceAlways) {
+			return approvalAnswer{approve: true, choice: choiceAlways}
+		}
 	case "":
 		// An empty line is a yes where the daemon can record it, and a no
 		// where a mistyped Enter would otherwise grant something silently.

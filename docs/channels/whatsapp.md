@@ -305,6 +305,8 @@ All of these are contract changes or new dependencies, for the tech lead to appr
     React to this message to answer: 👍 allow once · 🔁 allow for this session · ✅ always allow · 👎 deny
     ```
 
+    It lists only the answers the approval takes: a step takes 👍 and 👎.
+
     Skin-tone variants count as the base emoji, and any other emoji is ignored. The reactor comes from the stanza,
     never from the message, and must be one of the approval's requesters. The first accepted reaction resolves the approval;
     changing or removing it later does nothing. Core then replies to the prompt with who answered, by identity

@@ -482,8 +482,8 @@ Before a move that commits something (a click, a type or select that submits,
 the Enter key), the decision model classifies it: `none`, `purchase`, `send`
 (posts, messages, emails, forms to people), `delete` (deletes or cancels
 something) or `account` (credentials or account settings). An answer it can't
-read drops the move. Anything but `none` is an ordinary tool approval for
-`browser.do` ([security.md](security.md#5-approvals-and-grants)), so every
+read drops the move. Anything but `none` is a step approval of the
+`browser.do` call ([security.md](security.md#step-approvals)), so every
 channel and app shows it. The approval reads in fixed words, the class, the
 action and the ref, never an element's name or a typed value:
 
@@ -491,10 +491,9 @@ action and the ref, never an element's name or a typed value:
 browser: a move classified purchase: click on g4r2
 ```
 
-Every risky step asks again, whatever the last answer was. A denied or
-expired approval ends the run `blocked`. A detached run's step approval is
-filed and waits like any other, until it expires or the run's deadline ends
-it.
+A step is answered `once` or deny, so every risky step asks again. A denied
+or expired approval ends the run `blocked`. A detached run's or a guest's
+step is denied at once, with nothing filed.
 
 ### Takeover
 

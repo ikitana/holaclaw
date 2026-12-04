@@ -189,12 +189,14 @@ func TestBrowserArguments(t *testing.T) {
 func TestBrowserResultIsTainted(t *testing.T) {
 	back := &fakeBrowser{res: doneResult(), allow: []string{"shop.example"}}
 	rig := newBrowserRig(t, back)
+	steps := &denySteps{}
 
 	res := rig.run(t, tool.Call{
 		Args:    json.RawMessage(`{"intent":"find the widget price","url":"https://shop.example/"}`),
 		Role:    "user",
 		RunKind: tool.RunInteractive,
 		UserID:  event.NewID(),
+		Steps:   steps,
 	})
 	if res.IsError {
 		t.Fatalf("result %+v", res)
@@ -220,6 +222,8 @@ func TestBrowserResultIsTainted(t *testing.T) {
 		t.Errorf("allow-list %v", task.Allow)
 	case task.Detached:
 		t.Error("an interactive run must not be detached")
+	case task.Steps != steps:
+		t.Error("the call's stepper did not reach the task")
 	}
 }
 
@@ -406,3 +410,8 @@ func TestBrowserScreenshotAtTheCap(t *testing.T) {
 		t.Fatalf("attachments %+v, text %q", out.Attachments, out.Text)
 	}
 }
+
+// denySteps is a Stepper that denies every step.
+type denySteps struct{}
+
+func (*denySteps) Ask(context.Context, tool.Step) (bool, error) { return false, nil }

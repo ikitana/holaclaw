@@ -75,7 +75,8 @@ const (
 // NewGate wraps inner with the policy pipeline of docs/security.md: risk class
 // → policy → rules → guard → human approval. It is the only path from the
 // agent loop to a tool: inner.Execute runs in the Allow branch and nowhere
-// else. The returned Executor also implements Lookuper.
+// else, with a Stepper that asks the call's requesters to allow a step of it.
+// The returned Executor also implements Lookuper.
 func NewGate(inner Executor, cfg GateConfig) Executor {
 	if cfg.Events == nil {
 		cfg.Events = event.Discard
@@ -257,7 +258,7 @@ func (g *gate) Execute(ctx context.Context, call Call) (Result, error) {
 	switch d {
 	case Allow:
 		g.emit(ctx, event.PolicyDecision, c, risk, "final", Allow, reason)
-		return g.inner.Execute(ctx, call)
+		return g.run(ctx, c, risk)
 	case Deny:
 		g.emit(ctx, event.PolicyDecision, c, risk, "final", Deny, reason)
 		if byGuard {
@@ -447,7 +448,7 @@ func (g *gate) ask(ctx context.Context, c gateCall, risk Risk, reason string, v 
 	switch a.Status {
 	case ApprovalApproved:
 		g.emit(ctx, event.PolicyDecision, c, risk, "approval", Allow, "approved")
-		return g.inner.Execute(ctx, c.Call)
+		return g.run(ctx, c, risk)
 	case ApprovalExpired:
 		g.emit(ctx, event.PolicyDecision, c, risk, "approval", Deny, "approval timed out")
 		return denied(c.Name, "approval timed out"), nil
@@ -455,6 +456,65 @@ func (g *gate) ask(ctx context.Context, c gateCall, risk Risk, reason string, v 
 		g.emit(ctx, event.PolicyDecision, c, risk, "approval", Deny, "approval denied")
 		return denied(c.Name, "approval denied"), nil
 	}
+}
+
+// run executes an allowed call with a Stepper for its steps. A step still
+// pending when the call returns ends with it.
+func (g *gate) run(ctx context.Context, c gateCall, risk Risk) (Result, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	call := c.Call
+	call.Steps = &stepper{g: g, c: c, risk: risk, call: ctx}
+	return g.inner.Execute(ctx, call)
+}
+
+// stepper asks the requesters of one running call to allow a step of it. A
+// step always asks: no policy key, grant or guard answers it, and its answer
+// never becomes a grant.
+type stepper struct {
+	g    *gate
+	c    gateCall
+	risk Risk
+	call context.Context // the call's own context: done once it returned
+}
+
+func (s *stepper) Ask(ctx context.Context, st Step) (bool, error) {
+	if err := s.call.Err(); err != nil {
+		return false, err
+	}
+	// Nobody to ask: deny at once and file nothing (docs/security.md §5).
+	reason := ""
+	switch {
+	case st.Kind == "":
+		reason = "step without kind"
+	case s.c.RunKind == RunTask:
+		reason = "detached run"
+	case len(s.c.Requesters) == 0:
+		reason = "no requester"
+	case s.g.cfg.Approver == nil:
+		reason = "no approver"
+	}
+	if reason != "" {
+		s.g.emit(ctx, event.PolicyDecision, s.c, s.risk, "step", Deny, reason)
+		return false, nil
+	}
+	s.g.emit(ctx, event.PolicyDecision, s.c, s.risk, "step", Ask, "step")
+
+	// A tool may ask with a context not derived from the call's: the wait
+	// still ends with the call.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(s.call, cancel)()
+
+	a, err := s.g.cfg.Approver.Request(ctx, Approval{
+		Kind: ApprovalStep, TraceID: s.c.TraceID, SessionID: s.c.SessionID,
+		Agent: s.c.Agent, Tool: s.c.Name, CallID: s.c.CallID, StepKind: st.Kind,
+		Summary: plainSummary(Cap(st.Summary, maxSummaryArgs)), Requesters: s.c.Requesters,
+	})
+	if err != nil {
+		return false, err
+	}
+	return a.Status == ApprovalApproved, nil
 }
 
 // summary is what a human sees on their phone: the tool, and for exec the

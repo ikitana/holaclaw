@@ -222,7 +222,9 @@ paths:
       description: |
         Only a requester answers an approval, owners and admins included:
         anyone else gets 403 `forbidden`. A `session` or `always` choice
-        becomes a grant for the person who answered.
+        becomes a grant for the person who answered. A choice the approval
+        does not list in its `answers`, `session` or `always` on a step, is
+        400 `bad_request`.
       requestBody:
         required: true
         content:
@@ -1666,15 +1668,20 @@ components:
         reasoning_tokens: { type: integer, description: "The part of completion_tokens spent reasoning, over the calls that reported it. Absent when none did." }
     Approval:
       type: object
-      description: A human decision on a tool call.
-      required: [id, status, created_at, expires_at]
+      description: A human decision on a tool call, or on one step of a running call.
+      required: [id, kind, status, answers, created_at, expires_at]
       properties:
         id: { type: string }
+        kind: { type: string, enum: [tool, step], description: "`tool` asks for a whole call; `step` for one step of a running call, which takes only `once` or deny and never becomes a grant." }
         status: { type: string, enum: [pending, approved, denied, expired] }
+        answers: { type: array, items: { type: string, enum: [once, session, always, deny] }, description: "The answers it takes: `once`, `session`, `always` and `deny` for a tool call, `once` and `deny` for a step." }
         trace_id: { type: string }
         session_id: { type: string }
         agent: { type: string }
-        tool: { type: string }
+        tool: { type: string, description: "The tool called; for a step, the tool of the parent call." }
+        parent_tool: { type: string, description: "A step only: the tool of the call it belongs to." }
+        call_id: { type: string, description: "A step only: the id of the call it belongs to." }
+        step_kind: { type: string, description: "A step only: what kind of step, from its tool's closed set (for `browser.do`: `purchase`, `send`, `delete`, `account`)." }
         summary: { type: string }
         guard_score: { type: number, format: double, description: "The guard's score for the call, 0 to 1; absent when the guard gave no verdict" }
         guard_label: { type: string, enum: [benign, destructive, exfiltration, escape, injection, unparseable], description: "What kind of call the guard found; absent when it gave no verdict or no label (a chat guard labels only a destructive call or an answer it could not read)" }

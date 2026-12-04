@@ -16,6 +16,30 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+// Defines values for ApprovalAnswers.
+const (
+	ApprovalAnswersAlways  ApprovalAnswers = "always"
+	ApprovalAnswersDeny    ApprovalAnswers = "deny"
+	ApprovalAnswersOnce    ApprovalAnswers = "once"
+	ApprovalAnswersSession ApprovalAnswers = "session"
+)
+
+// Valid indicates whether the value is a known member of the ApprovalAnswers enum.
+func (e ApprovalAnswers) Valid() bool {
+	switch e {
+	case ApprovalAnswersAlways:
+		return true
+	case ApprovalAnswersDeny:
+		return true
+	case ApprovalAnswersOnce:
+		return true
+	case ApprovalAnswersSession:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ApprovalChoice.
 const (
 	ApprovalChoiceAlways  ApprovalChoice = "always"
@@ -61,6 +85,24 @@ func (e ApprovalGuardLabel) Valid() bool {
 	case Injection:
 		return true
 	case Unparseable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ApprovalKind.
+const (
+	ApprovalKindStep ApprovalKind = "step"
+	ApprovalKindTool ApprovalKind = "tool"
+)
+
+// Valid indicates whether the value is a known member of the ApprovalKind enum.
+func (e ApprovalKind) Valid() bool {
+	switch e {
+	case ApprovalKindStep:
+		return true
+	case ApprovalKindTool:
 		return true
 	default:
 		return false
@@ -908,12 +950,18 @@ type AgentInfo struct {
 	Tools  []string          `json:"tools"`
 }
 
-// Approval A human decision on a tool call.
+// Approval A human decision on a tool call, or on one step of a running call.
 type Approval struct {
 	Agent *string `json:"agent,omitempty"`
 
+	// Answers The answers it takes: `once`, `session`, `always` and `deny` for a tool call, `once` and `deny` for a step.
+	Answers []ApprovalAnswers `json:"answers"`
+
 	// ArgsExcerpt An excerpt of the call's arguments, for a person to read: the raw JSON cut at 16 KiB, so it may not parse. Clients must not parse it.
 	ArgsExcerpt *string `json:"args_excerpt,omitempty"`
+
+	// CallId A step only: the id of the call it belongs to.
+	CallId *string `json:"call_id,omitempty"`
 
 	// Choice How it was approved; absent when denied or expired.
 	Choice    *ApprovalChoice `json:"choice,omitempty"`
@@ -927,6 +975,12 @@ type Approval struct {
 	GuardScore *float64 `json:"guard_score,omitempty"`
 	Id         string   `json:"id"`
 
+	// Kind `tool` asks for a whole call; `step` for one step of a running call, which takes only `once` or deny and never becomes a grant.
+	Kind ApprovalKind `json:"kind"`
+
+	// ParentTool A step only: the tool of the call it belongs to.
+	ParentTool *string `json:"parent_tool,omitempty"`
+
 	// Requesters Identity ids of the people who asked
 	Requesters *[]string  `json:"requesters,omitempty"`
 	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
@@ -935,16 +989,27 @@ type Approval struct {
 	ResolvedBy *string        `json:"resolved_by,omitempty"`
 	SessionId  *string        `json:"session_id,omitempty"`
 	Status     ApprovalStatus `json:"status"`
-	Summary    *string        `json:"summary,omitempty"`
-	Tool       *string        `json:"tool,omitempty"`
-	TraceId    *string        `json:"trace_id,omitempty"`
+
+	// StepKind A step only: what kind of step, from its tool's closed set (for `browser.do`: `purchase`, `send`, `delete`, `account`).
+	StepKind *string `json:"step_kind,omitempty"`
+	Summary  *string `json:"summary,omitempty"`
+
+	// Tool The tool called; for a step, the tool of the parent call.
+	Tool    *string `json:"tool,omitempty"`
+	TraceId *string `json:"trace_id,omitempty"`
 }
+
+// ApprovalAnswers defines model for Approval.Answers.
+type ApprovalAnswers string
 
 // ApprovalChoice How it was approved; absent when denied or expired.
 type ApprovalChoice string
 
 // ApprovalGuardLabel What kind of call the guard found; absent when it gave no verdict or no label (a chat guard labels only a destructive call or an answer it could not read)
 type ApprovalGuardLabel string
+
+// ApprovalKind `tool` asks for a whole call; `step` for one step of a running call, which takes only `once` or deny and never becomes a grant.
+type ApprovalKind string
 
 // ApprovalStatus defines model for Approval.Status.
 type ApprovalStatus string

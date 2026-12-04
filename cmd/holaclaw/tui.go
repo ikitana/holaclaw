@@ -553,19 +553,20 @@ func (m *chatUI) paletteKey(msg tea.KeyMsg) tea.Cmd {
 
 // approvalKey is the modal: one letter, or escape to refuse.
 func (m *chatUI) approvalKey(msg tea.KeyMsg) tea.Cmd {
-	local := m.approval.local
 	var ans approvalAnswer
-	switch strings.ToLower(msg.String()) {
+	key := strings.ToLower(msg.String())
+	switch key {
 	case "y":
 		ans = approvalAnswer{approve: true, choice: choiceOnce}
-	case "s":
-		ans = approvalAnswer{approve: true, choice: choiceSession}
-	case "a":
-		if local {
-			// There is nowhere to persist an "always" in the in-process mode.
+	case "s", "a":
+		choice := choiceSession
+		if key == "a" {
+			choice = choiceAlways
+		}
+		if !m.approval.takes(choice) {
 			return nil
 		}
-		ans = approvalAnswer{approve: true, choice: choiceAlways}
+		ans = approvalAnswer{approve: true, choice: choice}
 	case "n", "esc", "ctrl+c":
 		ans = approvalAnswer{}
 	default:

@@ -291,8 +291,8 @@ func (cs *channels) typing(ctx context.Context, target event.Origin) (stop func(
 	return func() {}
 }
 
-// Emit watches for tool approvals raised in a channel conversation and shows
-// the buttons there, for the turn's requesters to answer. An approval with
+// Emit watches for approvals raised in a channel conversation and shows the
+// answers each one takes there, for the turn's requesters to answer. An approval with
 // none, a guest's, is shown nowhere.
 func (cs *channels) Emit(ctx context.Context, e event.Event) {
 	if e.SessionID == "" {
@@ -333,13 +333,13 @@ func (cs *channels) prompt(ctx context.Context, e event.Event) {
 	target.PlatformMsgID = "" // a prompt is never a reply
 	text := "Allow: " + a.Summary + "?" + cs.forRequesters(ctx, sess, a.Requesters, "answer")
 	if buttons {
-		err = p.PromptApproval(ctx, target, a.ID, text, []string{"once", "session", "always", "deny"})
+		err = p.PromptApproval(ctx, target, a.ID, text, a.Answers)
 	} else {
 		// No buttons: the prompt is text, answered by a reaction to it.
 		err = cs.sendPrompt(ctx, target, "", e.TraceID, event.Message{
 			// No ID: the prompt is never in the transcript.
 			Schema: event.SchemaVersion, SessionID: sess.ID, TraceID: e.TraceID,
-			Role: event.RoleAssistant, Text: text + "\n\n" + reactToAnswer, CreatedAt: time.Now().UTC(),
+			Role: event.RoleAssistant, Text: text + "\n\n" + reactToAnswer(a.Answers), CreatedAt: time.Now().UTC(),
 		}, a.ID)
 	}
 	if err != nil {
@@ -369,8 +369,19 @@ func (cs *channels) forRequesters(ctx context.Context, sess store.Session, reque
 	return " (for " + strings.Join(names, " or ") + " to " + do + ")"
 }
 
-// reactToAnswer closes an approval prompt on a channel without buttons.
-const reactToAnswer = "React to this message to answer: 👍 allow once · 🔁 allow for this session · ✅ always allow · 👎 deny"
+// reactToAnswer closes an approval prompt on a channel without buttons: the
+// reactions for the answers it takes.
+func reactToAnswer(answers []string) string {
+	label := map[string]string{
+		"once": "👍 allow once", "session": "🔁 allow for this session",
+		"always": "✅ always allow", "deny": "👎 deny",
+	}
+	var parts []string
+	for _, a := range answers {
+		parts = append(parts, label[a])
+	}
+	return "React to this message to answer: " + strings.Join(parts, " · ")
+}
 
 // reactionChoice maps a reaction to an approval choice, or "" for an emoji
 // that answers nothing. It compares emoji.Base, so 👍🏽 is 👍.
@@ -519,6 +530,9 @@ func (cs *channels) approve(ctx context.Context, channelName string, id event.ID
 		case errors.Is(err, approval.ErrNotRequester):
 			// Anyone in a room can react to a prompt: routine, not a warning.
 			cs.d.log.Debug("approval answer ignored: not a requester", "approval", id)
+		case errors.Is(err, approval.ErrAnswerNotOffered):
+			// A 🔁 or ✅ on a step, which takes only once or deny.
+			cs.d.log.Debug("approval answer ignored: not offered", "approval", id)
 		default:
 			cs.d.log.Warn("approval resolve failed", "approval", id, "err", err)
 		}

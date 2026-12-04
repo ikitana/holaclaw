@@ -407,8 +407,8 @@ linked owner or admin @-mentions it there or someone sends a room invite
 ### Approvals from Chat
 
 A tool call that needs your approval shows up in the conversation you asked
-for it in as a card with four buttons: once, session, always and deny. Press
-one. The card is then rewritten to show the outcome (§7).
+for it in as a card with a button per answer it takes: once, session, always
+and deny, or once and deny for a step of a running call. Press one. The card is then rewritten to show the outcome (§7).
 
 ## 7. Daily use
 
@@ -421,7 +421,8 @@ one. The card is then rewritten to show the outcome (§7).
   space keep their own session; a space with no threads is one session for
   the whole room.
 - **Approvals arrive as cards.** A tool call needing approval posts a card
-  with four buttons (once / session / always / deny). Only a press from
+  with a button per answer it takes (once / session / always / deny; once /
+  deny for a step). Only a press from
   the person who asked for the call counts. Once a press is accepted, the
   card is rewritten in place to "`Approved (<choice>) by <name>`" or "`Denied by <name>`" and the
   buttons are gone. A press that is not accepted (someone else, or an

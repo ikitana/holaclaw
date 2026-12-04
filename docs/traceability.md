@@ -23,6 +23,10 @@ channel.received → router.resolved → media.* → context.built → model.req
   → reply → channel.sent
 ```
 
+A step approval a tool raises while it runs sits between that call's
+`tool.call` and `tool.result`, its `approval.*` events naming the call
+(`parent_tool`, `call_id`) and the step (`step_kind`).
+
 A task run, a compaction and a memory reindex get traces of their own.
 
 - **One copy.** Messages, model replies, tool calls and results are stored as

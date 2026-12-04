@@ -79,9 +79,21 @@ type approvalReq struct {
 	args    string    // raw JSON, already capped by whoever asked
 	expires time.Time // zero when nobody said
 	local   bool      // in-process: a choice lasts for this run only
+	// answers are the answers the approval takes; empty, from an older
+	// daemon, means all of them.
+	answers []string
 }
 
-// The three things a person can say yes with, as the API spells them.
+// takes reports whether a can be answered with choice. Local mode has
+// nowhere to persist an "always".
+func (a approvalReq) takes(choice string) bool {
+	if a.local && choice == choiceAlways {
+		return false
+	}
+	return len(a.answers) == 0 || slices.Contains(a.answers, choice)
+}
+
+// The answers a person can give, as the API spells them.
 const (
 	choiceOnce    = "once"
 	choiceSession = "session"
@@ -278,7 +290,10 @@ func (e *attachedEngine) resolve(ctx context.Context, sink chatSink, ev gen.Even
 	if id == "" || !e.mine(ctx, id) {
 		return nil
 	}
-	req := approvalReq{id: id, tool: evAttr(ev, "tool"), summary: evAttr(ev, "summary"), args: evAttr(ev, "args_excerpt")}
+	req := approvalReq{
+		id: id, tool: evAttr(ev, "tool"), summary: evAttr(ev, "summary"), args: evAttr(ev, "args_excerpt"),
+		answers: evList(ev, "answers"),
+	}
 	if req.summary == "" {
 		req.summary = req.tool
 	}
@@ -665,10 +680,12 @@ func (e *localEngine) Request(ctx context.Context, a tool.Approval) (tool.Approv
 	if sink == nil {
 		return a, nil
 	}
-	ans := sink.approve(ctx, approvalReq{
+	req := approvalReq{
 		tool: a.Tool, summary: a.Summary, args: a.Args, expires: a.ExpiresAt, local: true,
-	})
-	if !ans.approve {
+		answers: a.Kind.Answers(),
+	}
+	ans := sink.approve(ctx, req)
+	if !ans.approve || !req.takes(ans.choice) {
 		return a, nil
 	}
 	switch ans.choice {
@@ -752,6 +769,21 @@ func evAttr(ev gen.Event, key string) string {
 		return v
 	}
 	return ""
+}
+
+// evList reads one string-list attribute of an event.
+func evList(ev gen.Event, key string) []string {
+	if ev.Attrs == nil {
+		return nil
+	}
+	vs, _ := (*ev.Attrs)[key].([]any)
+	var out []string
+	for _, v := range vs {
+		if s, ok := v.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // conversationBase is what a new conversation's key starts with when there

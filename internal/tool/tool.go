@@ -74,6 +74,22 @@ type Call struct {
 	Partition  string   // memory partition key of this conversation
 	Workspace  string   // absolute path of the agent workspace
 	CanReact   bool     // the conversation's channel takes reactions (the `react` tool)
+	// Steps asks the requesters to allow one step of this call while it
+	// runs. The gate sets it; nil, outside a gate, denies every step.
+	Steps Stepper
+}
+
+// Step is one action inside a running call that a person must allow.
+type Step struct {
+	Kind    string // from the tool's closed set
+	Summary string // the tool's fixed wording, never model or page text
+}
+
+// Stepper asks the requesters of a running call to allow one step of it. It
+// reports false when the step is denied, times out or nobody can be asked,
+// and an error when it could not ask or the call has ended.
+type Stepper interface {
+	Ask(ctx context.Context, s Step) (bool, error)
 }
 
 // Result is what a tool returns to the model.
