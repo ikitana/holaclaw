@@ -50,7 +50,9 @@ What matters for the policy gate:
 
 - **A turn runs under one role.** That of the sender of the messages it
   answers. A turn that coalesced messages from several senders runs under the
-  strictest of them, so a user's message can't ride on an admin's.
+  strictest of them, so a user's message can't ride on an admin's. With the
+  default guest policy, a stranger writing in an open room at the same time
+  as a user takes every tool away from that turn.
 - **A pending sender runs as `guest`.** So does a sender that no longer
   exists. A room identity holds no role and grants nothing.
 - **The default guest policy is deny** (§4). Guests get no grants (§5),
@@ -221,7 +223,7 @@ tools at all.
 | Block | Judges |
 |---|---|
 | `[policy]` | owners, admins and users in a conversation |
-| `[policy.guest]` | guests (§2); an `ask` there, or one a later step raises, is a `deny`: a guest never answers an approval |
+| `[policy.guest]` | guests (§2); an `ask` there, or one a later step raises, is a `deny`, except that the deprecated `guard_mode = "auto"` hands it to the guard |
 | `[policy.task]` | detached task runs; an `ask` there is a `deny` unless a grant answers it (§5) |
 | both `guest` and `task` | a task run as a guest: the stricter decision of the two, per class, `deny` before `ask` before `guard` before `allow` |
 
@@ -241,8 +243,7 @@ Every tool call goes through these steps, in order. Each step is a
 5. rules        on an ask or a guard: exec_allow, then grants (§5)
 6. guard        when a guard is set, for anything but deny, and but read
                 unless the class is guard (§6)
-7. final        allow runs the tool; deny refuses it; ask asks a person (§5),
-                but is a deny for a guest or a detached run without a grant
+7. final        allow runs the tool; deny refuses it; ask asks a person (§5)
 ```
 
 A refused call reaches the model as `denied by policy: <tool> (<reason>)`,

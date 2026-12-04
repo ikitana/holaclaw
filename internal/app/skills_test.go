@@ -121,6 +121,32 @@ func TestRunSkillsEligibility(t *testing.T) {
 	}
 }
 
+// A guest's Ask hides a skill, unless the allow-list or the auto guard mode
+// may still let the call run; anyone else's Ask never does.
+func TestDeniedForGuestAsk(t *testing.T) {
+	ask := tool.Classes{Read: tool.Allow, Write: tool.Ask, External: tool.Allow, Exec: tool.Ask}
+	guest := tool.Call{Role: tool.RoleGuest}
+	for _, tc := range []struct {
+		name string
+		p    tool.Policy
+		c    tool.Call
+		risk tool.Risk
+		want bool
+	}{
+		{"guest class ask", tool.Policy{Guest: ask}, guest, tool.RiskWrite, true},
+		{"guest override ask", tool.Policy{Guest: ask, Tools: map[string]tool.Decision{"t": tool.Ask}}, guest, tool.RiskRead, true},
+		{"guest allow", tool.Policy{Guest: ask}, guest, tool.RiskRead, false},
+		{"guest exec ask with an allow-list", tool.Policy{Guest: ask, ExecAllow: []string{"ls"}}, guest, tool.RiskExec, false},
+		{"guest exec ask without one", tool.Policy{Guest: ask}, guest, tool.RiskExec, true},
+		{"guest ask under auto guard mode", tool.Policy{Guest: ask, GuardMode: tool.GuardAuto}, guest, tool.RiskWrite, false},
+		{"user ask", tool.Policy{Default: ask}, tool.Call{Role: "user"}, tool.RiskWrite, false},
+	} {
+		if got := deniedFor(tc.p, tc.c, "t", tc.risk); got != tc.want {
+			t.Errorf("%s: denied = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestRunSkillsNoneIsNonNil(t *testing.T) {
 	a, _ := skillApp(t)
 	a.Config.Dir = t.TempDir()

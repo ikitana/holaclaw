@@ -314,8 +314,7 @@ holaclaw identity set ops --name platform-ops
 
 When a pending identity turns out to be an existing confirmed one (a new
 Telegram binding that is really Carla), an admin assigns it with
-`identity assign <pending> --to carla`. In one transaction, its bindings move to the target, the approvals it
-requested name the target, its memory is re-owned by the
+`identity assign <pending> --to carla`. In one transaction, its bindings move to the target, its memory is re-owned by the
 target ([memory.md](memory.md)), its DM sessions are ended (never rekeyed),
 and the pending identity, now with no bindings, is deleted. Room identities
 are never assigned, and only the owner may assign onto the owner.

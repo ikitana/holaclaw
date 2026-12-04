@@ -26,8 +26,8 @@ type Assigned struct {
 // Assign moves a pending identity's bindings onto an existing user: the case
 // of a known person writing from a new account (docs/identity.md §2). In one
 // transaction the bindings move, the memory in the guest's DM partition is
-// re-owned by the target, the approvals it requested name the target, the
-// guest's DM sessions are ended (never rekeyed) and the guest row is deleted. by is the caller; only an owner may assign
+// re-owned by the target, the guest's DM sessions are ended (never rekeyed)
+// and the guest row is deleted. by is the caller; only an owner may assign
 // onto the owner (ErrOwnerOnly). A confirmed source is ErrNotPending, a pending
 // target ErrPending, a disabled target ErrDisabled. A room on either side is
 // ErrRoomIdentity: rooms are never assigned.
@@ -100,17 +100,6 @@ func assignIn(ctx context.Context, tx *sql.Tx, from, to event.ID, now time.Time)
 	a := Assigned{From: from, To: to}
 	if a.IDs, err = exec(ctx, tx,
 		`UPDATE bindings SET identity_id = ? WHERE identity_id = ?`, string(to), string(from)); err != nil {
-		return Assigned{}, err
-	}
-	// The approvals it requested move with it; one that already names the
-	// target keeps the target's row, since the pair is the key.
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM approval_requesters WHERE identity_id = ? AND approval_id IN
-		 (SELECT approval_id FROM approval_requesters WHERE identity_id = ?)`, string(from), string(to)); err != nil {
-		return Assigned{}, err
-	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE approval_requesters SET identity_id = ? WHERE identity_id = ?`, string(to), string(from)); err != nil {
 		return Assigned{}, err
 	}
 

@@ -554,6 +554,10 @@ func TestGuestAskIsDenied(t *testing.T) {
 			risk: RiskWrite, wantRuns: 1},
 		{name: "a guest task reads as a task", guest: classes(Deny, Ask, Deny, Deny),
 			call: Call{RunKind: RunTask}, risk: RiskWrite, contains: "detached run without grant"},
+		// A stranger coalesced with a confirmed user: the user is a requester,
+		// and the call is still denied.
+		{name: "a mixed turn with a requester", guest: classes(Deny, Ask, Deny, Deny),
+			call: Call{Requesters: []event.ID{"ana"}}, risk: RiskWrite, contains: "guest ask"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
