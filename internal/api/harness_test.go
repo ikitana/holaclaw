@@ -141,6 +141,7 @@ func newHarness(t testing.TB) *harness {
 		Hub:       h.hub,
 		Secrets:   openSecrets(t, dir),
 		Version:   "test",
+		RunID:     "run-1",
 		Started:   time.Now().Add(-time.Minute),
 		Logger:    logger,
 	}

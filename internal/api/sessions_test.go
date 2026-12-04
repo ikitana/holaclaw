@@ -700,6 +700,16 @@ func TestSystemEndpoints(t *testing.T) {
 	if st.PendingApprovals == nil || *st.PendingApprovals != 0 {
 		t.Fatalf("pending approvals = %v", st.PendingApprovals)
 	}
+	// The run id is the run's, not the call's.
+	again := decode[gen.Status](t, h.do(http.MethodGet, "/status", h.ownerToken, nil), http.StatusOK)
+	if st.RunId != "run-1" || again.RunId != st.RunId {
+		t.Fatalf("run ids = %q, %q", st.RunId, again.RunId)
+	}
+	// A backend that names no run still answers.
+	h.b.RunID = ""
+	if st := decode[gen.Status](t, h.do(http.MethodGet, "/status", h.ownerToken, nil), http.StatusOK); st.RunId != "" || st.Version != "test" {
+		t.Fatalf("status without a run id = %+v", st)
+	}
 
 	agents := decode[struct {
 		Agents []gen.AgentInfo `json:"agents"`

@@ -185,12 +185,21 @@ func TestRestartReadsTheConfigAgain(t *testing.T) {
 	if got, _ := tools(); len(got) != 1 {
 		t.Fatalf("tools before the restart = %v", got)
 	}
+	before, err := e.client.Status(ctx)
+	if err != nil || before.RunId == "" {
+		t.Fatalf("status before the restart = %+v, %v", before, err)
+	}
 	writeConfig(t, e, opts{tools: "[]"}, e.model.URL())
 	if err := e.client.Restart(ctx); err != nil {
 		t.Fatalf("Restart: %v", err)
 	}
-	e.await("the daemon to come back on the new config", func() bool {
-		got, ok := tools()
-		return ok && len(got) == 0
+	// The run id is how a client knows the restart is over: the new run has
+	// another one, and already serves the new config.
+	e.await("the run id to change", func() bool {
+		st, err := e.client.Status(ctx)
+		return err == nil && st.RunId != "" && st.RunId != before.RunId
 	})
+	if got, ok := tools(); !ok || len(got) != 0 {
+		t.Fatalf("tools on the new run = %v", got)
+	}
 }

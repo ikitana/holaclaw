@@ -723,6 +723,9 @@ paths:
         daemon back within seconds. A new binary, or anything decided before the
         daemon starts, such as the entrypoint of the container image, needs a
         restart of the service or of the container.
+        To know when the restart has finished, read `run_id` from `/status`
+        before asking, then poll `/status` until it answers with another one:
+        the run that is going away still answers for a moment.
       responses:
         '202': { description: The daemon is restarting }
         default: { $ref: '#/components/responses/Error' }
@@ -1945,9 +1948,10 @@ components:
         detail: { type: string }
     Status:
       type: object
-      required: [version, uptime_seconds, sessions_active]
+      required: [version, run_id, uptime_seconds, sessions_active]
       properties:
         version: { type: string }
+        run_id: { type: string, description: 'Opaque. New each time the daemon starts, a restart in its process (`/restart`, a restore) included.' }
         uptime_seconds: { type: integer }
         sessions_active: { type: integer }
         pending_approvals: { type: integer, description: The pending approvals the caller lists (listApprovals). }

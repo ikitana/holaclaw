@@ -23,7 +23,7 @@ const maxMemoryLimit = 100
 // GetStatus is the cheapest call in the API: it is what the latency budget of
 // docs/reference/api.md (p99 < 1 ms on localhost) is measured on.
 func (h *handlers) GetStatus(w http.ResponseWriter, r *http.Request) {
-	out := gen.Status{Version: h.b.Version}
+	out := gen.Status{Version: h.b.Version, RunId: h.b.RunID}
 	if !h.b.Started.IsZero() {
 		out.UptimeSeconds = int(time.Since(h.b.Started) / time.Second)
 	}

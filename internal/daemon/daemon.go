@@ -184,7 +184,7 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 	d.Backend = &api.Backend{
 		Config: a.Config, Store: a.Store, Auth: d.Auth, Bootstrap: d.Bootstrap, Approvals: d.Approvals,
 		Router: d.Router, Sessions: d.Sessions, Memory: a.Memory, Secrets: a.Secrets,
-		Hub: d.Hub, Version: Version, Started: time.Now(), Logger: d.log,
+		Hub: d.Hub, Version: Version, RunID: string(event.NewID()), Started: time.Now(), Logger: d.log,
 	}
 	d.Backend.ProviderLogin = providerLogin{d}
 	d.Backend.StoreCredentials = d.storeCredentials

@@ -948,6 +948,26 @@ func TestDaemonWarnsOfGuardMode(t *testing.T) {
 	}
 }
 
+// Every daemon New builds is a run of its own, and says so on /status.
+func TestEachDaemonHasItsOwnRunID(t *testing.T) {
+	a, b := start(t, opts{}), start(t, opts{})
+	ctx := context.Background()
+	sa, err := a.client.Status(ctx)
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	sb, err := b.client.Status(ctx)
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if sa.RunId == "" || sb.RunId == "" || sa.RunId == sb.RunId {
+		t.Fatalf("run ids = %q, %q", sa.RunId, sb.RunId)
+	}
+	if again, err := a.client.Status(ctx); err != nil || again.RunId != sa.RunId {
+		t.Fatalf("the run id of one run changed: %q then %q (%v)", sa.RunId, again.RunId, err)
+	}
+}
+
 // --- small helpers -------------------------------------------------------------
 
 func ptrOf[T any](v T) *T { return &v }
