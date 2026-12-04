@@ -269,8 +269,7 @@ func TestApprovalAnsweredByItsRequester(t *testing.T) {
 	}
 }
 
-// An approval nobody may answer, a guest's, is denied at once and never
-// prompted.
+// An approval nobody may answer is denied at once and never prompted.
 func TestApprovalWithoutRequestersIsNotPrompted(t *testing.T) {
 	rc := &reactChannel{}
 	rr := newReactRig(t, buttonChannel{rc}, rc)

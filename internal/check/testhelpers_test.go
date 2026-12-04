@@ -36,7 +36,7 @@ func minimalConfig() *config.Config {
 				Models: config.Roles{Chat: "gemma"},
 				Policy: config.Policy{
 					Classes: config.Classes{Read: "allow", Write: "allow", External: "allow", Exec: "deny"},
-					Guest:   config.Classes{Read: "allow", Write: "deny", External: "deny", Exec: "deny"},
+					Guest:   config.Classes{Read: "deny", Write: "deny", External: "deny", Exec: "deny"},
 					Task:    config.Classes{Read: "allow", Write: "allow", External: "allow", Exec: "deny"},
 				},
 				Prompt: "You are Hola.",

@@ -165,7 +165,9 @@ func (a *App) skillEnv(c tool.Call) skill.Env {
 
 // deniedFor mirrors the gate's static steps (class by origin, then the
 // per-tool override) for a Deny only: an Ask can still be approved, so it
-// never hides a skill.
+// never hides a skill. A guest's Ask is never approved, so it is a Deny
+// unless the exec allow-list or the deprecated auto guard mode may still
+// let the call run.
 func deniedFor(p tool.Policy, c tool.Call, name string, risk tool.Risk) bool {
 	guest, task := c.Role == tool.RoleGuest, c.RunKind == tool.RunTask
 	var d tool.Decision
@@ -182,10 +184,13 @@ func deniedFor(p tool.Policy, c tool.Call, name string, risk tool.Risk) bool {
 	default:
 		d = p.Default.For(risk)
 	}
-	if d == tool.Deny {
+	if d == tool.Deny || p.Tools[name] == tool.Deny {
 		return true
 	}
-	return p.Tools[name] == tool.Deny
+	if !guest || (d != tool.Ask && p.Tools[name] != tool.Ask) {
+		return false
+	}
+	return p.GuardMode != tool.GuardAuto && (risk != tool.RiskExec || len(p.ExecAllow) == 0)
 }
 
 // warnSkillProblems logs each load problem once per process, with its code.

@@ -557,6 +557,22 @@ func TestDaemonStopsPromptlyWithAnOpenEventStream(t *testing.T) {
 
 // --- (4) open mode: a guest, with the guest policy ------------------------------
 
+// The default guest policy denies even the read tools.
+func TestChannelOpenModeGuestCannotRead(t *testing.T) {
+	e := startTG(t, tgOpts{dm: "open", tools: `["files","memory"]`},
+		testmodel.Step{ToolCalls: []provider.ToolCall{call("c1", "files.read", `{"path":"notes.txt"}`)}},
+		testmodel.Step{Text: "I am not allowed to do that"},
+	)
+	evs := e.watch("")
+	e.fake.pushDM(mallory, 777, "read notes.txt please")
+	evs.await(event.Reply)
+
+	results := e.toolResults(e.tgSession("777").Id)
+	if len(results) != 1 || !strings.Contains(results[0], "denied") {
+		t.Errorf("tool results = %q, want one policy denial", results)
+	}
+}
+
 func TestChannelOpenModeGuestCannotWrite(t *testing.T) {
 	e := startTG(t, tgOpts{dm: "open", tools: `["files","memory"]`},
 		testmodel.Step{ToolCalls: []provider.ToolCall{call("c1", "files.write", `{"path":"guest.txt","content":"nope"}`)}},

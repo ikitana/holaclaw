@@ -446,8 +446,8 @@ decides a call, in order:
    that sets no hints. `show` prints the class of each tool.
 2. **The class policy** of the agent, `[policy]` in `agent.toml`. With the
    defaults, `read` and `external` are both `allow`, so the owner's calls run
-   without asking. Guests have `external = "deny"` by default
-   (`[policy.guest]`): their agent can only call the `read` tools. Detached task runs
+   without asking. Guests are denied every class by default
+   (`[policy.guest]`): their agent can call no connector tool. Detached task runs
    allow both by default.
 3. **Per-tool overrides**, `[policy.tools]` (below).
 4. **Always-ask tools.** A tool the server marks destructive

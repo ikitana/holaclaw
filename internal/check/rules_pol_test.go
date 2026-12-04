@@ -24,6 +24,36 @@ func TestPOL001(t *testing.T) {
 	})
 }
 
+func TestPOL004(t *testing.T) {
+	t.Run("guest denied everything", func(t *testing.T) {
+		if fs := pol004Rule().Run(context.Background(), &Input{Config: minimalConfig()}); len(fs) != 0 {
+			t.Fatalf("findings = %v, want none", fs)
+		}
+	})
+	t.Run("one finding per open class", func(t *testing.T) {
+		cfg := minimalConfig()
+		a := cfg.Agents["main"]
+		a.Policy.Guest.Read, a.Policy.Guest.Exec, a.Policy.Guest.Write = "allow", "ask", "guard"
+		cfg.Agents["main"] = a
+		fs := pol004Rule().Run(context.Background(), &Input{Config: cfg})
+		want := []string{"policy.guest.read", "policy.guest.write", "policy.guest.exec"}
+		if len(fs) != len(want) {
+			t.Fatalf("findings = %+v", fs)
+		}
+		for i, k := range want {
+			if fs[i].ID != "POL004" || fs[i].Severity != SeverityWarning || fs[i].Key != k ||
+				fs[i].File != "agents/main/agent.toml" {
+				t.Errorf("finding %d = %+v, want key %s", i, fs[i], k)
+			}
+		}
+	})
+	t.Run("no config", func(t *testing.T) {
+		if fs := pol004Rule().Run(context.Background(), &Input{}); fs != nil {
+			t.Fatalf("findings = %v", fs)
+		}
+	})
+}
+
 func TestPOL003(t *testing.T) {
 	guarded := func(guard string) *Input {
 		cfg := minimalConfig()

@@ -74,7 +74,7 @@ func TestLoadMinimal(t *testing.T) {
 	if a.Policy.Read != "allow" || a.Policy.Write != "allow" || a.Policy.External != "allow" || a.Policy.Exec != "deny" {
 		t.Errorf("policy defaults = %+v", a.Policy.Classes)
 	}
-	if a.Policy.Guest != (Classes{Read: "allow", Write: "deny", External: "deny", Exec: "deny"}) {
+	if a.Policy.Guest != (Classes{Read: "deny", Write: "deny", External: "deny", Exec: "deny"}) {
 		t.Errorf("guest defaults = %+v", a.Policy.Guest)
 	}
 	if a.Policy.Task != a.Policy.Classes {

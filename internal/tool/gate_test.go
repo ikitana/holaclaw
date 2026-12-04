@@ -302,9 +302,9 @@ func TestGateDecisionTable(t *testing.T) {
 		},
 		call:     Call{Role: "guest"},
 		risk:     RiskWrite,
-		approver: false,
-		want:     Deny, // still Ask, and no approver configured
-		contains: "no approver",
+		approver: true, approval: ApprovalApproved,
+		want:     Deny, // still Ask, and a guest's ask is a deny
+		contains: "guest ask",
 	}, {
 		name: "guest override may still tighten to deny",
 		policy: Policy{
@@ -527,6 +527,90 @@ func TestGateDecisionTable(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// --- guests ---------------------------------------------------------------
+
+// A guest never reaches an approval: whatever raised the ask (the class, taint,
+// a guarded call the guard could not clear), the gate denies it.
+func TestGuestAskIsDenied(t *testing.T) {
+	cases := []struct {
+		name     string
+		guest    Classes
+		taint    bool
+		guard    *fakeGuard
+		call     Call
+		risk     Risk
+		contains string
+		wantRuns int
+	}{
+		{name: "class ask", guest: classes(Deny, Ask, Deny, Deny), risk: RiskWrite, contains: "guest ask"},
+		{name: "taint escalates allow", guest: classes(Deny, Deny, Deny, Allow), taint: true,
+			call: Call{Tainted: true}, risk: RiskExec, contains: "guest ask"},
+		{name: "guarded and destructive", guest: classes(Deny, Guarded, Deny, Deny), guard: &fakeGuard{v: unsafeVerdict()},
+			risk: RiskWrite, contains: "guest ask"},
+		{name: "guarded and cleared runs", guest: classes(Deny, Guarded, Deny, Deny), guard: &fakeGuard{v: safeVerdict()},
+			risk: RiskWrite, wantRuns: 1},
+		{name: "a guest task reads as a task", guest: classes(Deny, Ask, Deny, Deny),
+			call: Call{RunKind: RunTask}, risk: RiskWrite, contains: "detached run without grant"},
+		// A stranger coalesced with a confirmed user: the user is a requester,
+		// and the call is still denied.
+		{name: "a mixed turn with a requester", guest: classes(Deny, Ask, Deny, Deny),
+			call: Call{Requesters: []event.ID{"ana"}}, risk: RiskWrite, contains: "guest ask"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			inner := newInner(fakeTool{name: "t", risk: tc.risk})
+			rec := &recorder{}
+			ap := &fakeApprover{status: ApprovalApproved}
+			cfg := GateConfig{
+				Policy:   Policy{Default: classes(Allow, Allow, Allow, Allow), Guest: tc.guest, TaintEscalates: tc.taint},
+				Events:   rec,
+				Approver: ap,
+			}
+			if tc.guard != nil {
+				cfg.Guard = tc.guard
+			}
+			c := tc.call
+			c.Name, c.Role = "t", RoleGuest
+			res, err := NewGate(inner, cfg).Execute(context.Background(), c)
+			if err != nil {
+				t.Fatalf("execute: %v", err)
+			}
+			if got := inner.count(); got != tc.wantRuns {
+				t.Fatalf("runs = %d, want %d (%q, steps %v)", got, tc.wantRuns, res.Text, rec.steps())
+			}
+			if ap.calls != 0 {
+				t.Fatalf("approver asked %d times for a guest", ap.calls)
+			}
+			if tc.wantRuns > 0 {
+				return
+			}
+			if !res.IsError || !strings.Contains(res.Text, tc.contains) {
+				t.Fatalf("result %q, want a denial containing %q", res.Text, tc.contains)
+			}
+			steps := rec.steps()
+			if len(steps) == 0 || steps[len(steps)-1] != string(event.PolicyDecision)+"/final/"+string(Deny) {
+				t.Fatalf("steps = %v, want a final deny", steps)
+			}
+		})
+	}
+}
+
+// The default guest policy denies every class.
+func TestGuestDefaultsDenyEveryClass(t *testing.T) {
+	for _, r := range []Risk{RiskRead, RiskWrite, RiskExternal, RiskExec} {
+		inner := newInner(fakeTool{name: "t", risk: r})
+		ap := &fakeApprover{status: ApprovalApproved}
+		g := NewGate(inner, GateConfig{
+			Policy:   Policy{Default: classes(Allow, Allow, Allow, Allow), Guest: classes(Deny, Deny, Deny, Deny)},
+			Approver: ap,
+		})
+		res, _ := g.Execute(context.Background(), Call{Name: "t", Role: RoleGuest})
+		if !res.IsError || !strings.Contains(res.Text, "class:guest") || inner.count() != 0 || ap.calls != 0 {
+			t.Fatalf("%s: result %q, runs %d, asked %d", r, res.Text, inner.count(), ap.calls)
+		}
 	}
 }
 
