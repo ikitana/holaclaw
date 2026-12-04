@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -16,8 +17,10 @@ import (
 	"holaclaw/internal/api"
 	"holaclaw/internal/app"
 	"holaclaw/internal/approval"
+	"holaclaw/internal/auth"
 	"holaclaw/internal/browser"
 	"holaclaw/internal/browser/client"
+	"holaclaw/internal/browser/live"
 	"holaclaw/internal/browser/proto"
 	"holaclaw/internal/channel"
 	"holaclaw/internal/config"
@@ -45,6 +48,7 @@ func browserDaemon(t *testing.T) *Daemon {
 	a := &app.App{Store: st, Events: st}
 	return &Daemon{
 		App:       a,
+		Auth:      auth.New(st),
 		Approvals: approval.New(st.DB(), st, approval.WithTimeout(time.Minute)),
 		log:       slog.New(slog.DiscardHandler),
 	}
@@ -437,6 +441,94 @@ func TestHumansTakeoverErrorWithNoWatcherFailsFast(t *testing.T) {
 	if time.Since(start) > time.Second {
 		t.Fatalf("took %s; must not wait for a takeover", time.Since(start))
 	}
+}
+
+// Driving needs a paired device. With none among the requesters, a login fails
+// at once with ErrNoDriver, no request is made, and the chat gets why with a
+// screenshot: a plain user is sent to an administrator, an admin to pair a
+// device. One requester on a paired device and the request goes out.
+func TestHumansTakeoverNeedsAPairedDevice(t *testing.T) {
+	setup := func(t *testing.T, role store.Role) (*Daemon, store.Session, *fakeChannel, *int) {
+		t.Helper()
+		d := browserDaemon(t)
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /sessions/{agent}/screenshot", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write([]byte("\xff\xd8\xff"))
+		})
+		c := fakeSidecar(t, mux)
+		reqs := 0
+		var mu sync.Mutex
+		d.App.Events = event.SinkFunc(func(_ context.Context, e event.Event) {
+			if e.Type == event.BrowserTakeoverRequest {
+				mu.Lock()
+				reqs++
+				mu.Unlock()
+			}
+		})
+		d.browser = &browserWiring{client: c, live: live.New(live.Options{
+			Sidecar: live.FromClient(c), Events: d.App.Events, TakeoverTimeout: 50 * time.Millisecond,
+		})}
+		sess := seedConversation(t, d, role)
+		ch := &fakeChannel{}
+		d.channels = &channels{d: d, byName: map[string]channel.Channel{"fake": ch}}
+		return d, sess, ch, &reqs
+	}
+	task := func(sess store.Session) browser.Task {
+		return browser.Task{Agent: "main", TraceID: "tr1", SessionID: sess.ID, Requesters: []event.ID{sess.UserID}}
+	}
+	notice := func(t *testing.T, ch *fakeChannel) event.Message {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for len(ch.messages()) == 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		msgs := ch.messages()
+		if len(msgs) != 1 {
+			t.Fatalf("%d messages, want 1", len(msgs))
+		}
+		if len(msgs[0].Attachments) != 1 {
+			t.Errorf("the notice has no screenshot")
+		}
+		return msgs[0]
+	}
+
+	for _, tc := range []struct {
+		role store.Role
+		want string
+	}{
+		{store.RoleUser, "Ask your administrator"},
+		{store.RoleAdmin, "Pair a device"},
+	} {
+		t.Run(string(tc.role)+" without a device", func(t *testing.T) {
+			d, sess, ch, reqs := setup(t, tc.role)
+			ok, err := humans{d}.Takeover(context.Background(), task(sess), browser.BlockLogin)
+			if ok || !errors.Is(err, browser.ErrNoDriver) || *reqs != 0 {
+				t.Fatalf("ok=%v err=%v requests=%d, want false, ErrNoDriver, 0", ok, err, *reqs)
+			}
+			if m := notice(t, ch); !strings.Contains(m.Text, "can't be controlled from this chat") || !strings.Contains(m.Text, tc.want) {
+				t.Fatalf("text = %q", m.Text)
+			}
+		})
+	}
+
+	t.Run("with a paired device", func(t *testing.T) {
+		d, sess, _, reqs := setup(t, store.RoleUser)
+		ctx := context.Background()
+		code, _, err := d.Auth.CreateInvite(ctx, auth.InviteSpec{
+			Channel: event.ChannelHolaclaw, UserID: sess.UserID, CreatorRole: store.RoleOwner,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := d.Auth.Pair(ctx, code, "Phone", "ios", "192.0.2.1"); err != nil {
+			t.Fatal(err)
+		}
+		ok, err := humans{d}.Takeover(ctx, task(sess), browser.BlockLogin)
+		if ok || err != nil || *reqs != 1 {
+			t.Fatalf("ok=%v err=%v requests=%d, want a request nobody took", ok, err, *reqs)
+		}
+	})
 }
 
 // A run nobody may take over, a guest's, fails at once even on a login: no

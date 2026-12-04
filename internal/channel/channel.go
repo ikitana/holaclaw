@@ -135,6 +135,21 @@ var ErrLinkConflict = errors.New("channel: link conflict")
 // ErrBadPhone is a Link refusal because the phone number is malformed.
 var ErrBadPhone = errors.New("channel: malformed phone number")
 
+// ApprovalOutcome is what a button press on an approval prompt did, which
+// decides whether the prompt keeps its buttons.
+type ApprovalOutcome int
+
+const (
+	// ApprovalRefused: the press answered nothing (not a requester, unknown
+	// sender or choice); the buttons stay for the requesters.
+	ApprovalRefused ApprovalOutcome = iota
+	// ApprovalAccepted: the press resolved the approval.
+	ApprovalAccepted
+	// ApprovalSettled: the approval was answered elsewhere or expired; the
+	// buttons go.
+	ApprovalSettled
+)
+
 // ApprovalPrompter renders an approval request with buttons in the channel.
 // The adapter reports the choice through the resolve callback given at
 // construction.

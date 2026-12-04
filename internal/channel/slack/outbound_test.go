@@ -247,9 +247,9 @@ func TestInteractiveApprovalFlow(t *testing.T) {
 	}
 	got := make(chan decision, 1)
 	a := mappingAdapter(t, f, func(o *Options) {
-		o.OnApproval = func(_ context.Context, id event.ID, choice string, aliases []string) bool {
+		o.OnApproval = func(_ context.Context, id event.ID, choice string, aliases []string) channel.ApprovalOutcome {
 			got <- decision{id, choice, aliases}
-			return true
+			return channel.ApprovalAccepted
 		}
 	})
 
@@ -298,7 +298,10 @@ func TestInteractiveIgnoresForeignAction(t *testing.T) {
 	f := newFakeSlack(t)
 	called := false
 	a := mappingAdapter(t, f, func(o *Options) {
-		o.OnApproval = func(context.Context, event.ID, string, []string) bool { called = true; return true }
+		o.OnApproval = func(context.Context, event.ID, string, []string) channel.ApprovalOutcome {
+			called = true
+			return channel.ApprovalAccepted
+		}
 	})
 	payload := map[string]any{
 		"type":    "block_actions",
@@ -313,13 +316,13 @@ func TestInteractiveIgnoresForeignAction(t *testing.T) {
 	}
 }
 
-// A refused press (not a requester, or settled already) leaves the buttons
-// for the requesters.
-func TestInteractiveRefusedPressKeepsTheButtons(t *testing.T) {
+// press presses the allow button as U3, with OnApproval reporting out.
+func press(t *testing.T, out channel.ApprovalOutcome) *fakeSlack {
+	t.Helper()
 	f := newFakeSlack(t)
 	called := 0
 	a := mappingAdapter(t, f, func(o *Options) {
-		o.OnApproval = func(context.Context, event.ID, string, []string) bool { called++; return false }
+		o.OnApproval = func(context.Context, event.ID, string, []string) channel.ApprovalOutcome { called++; return out }
 	})
 	payload := map[string]any{
 		"type":    "block_actions",
@@ -333,8 +336,31 @@ func TestInteractiveRefusedPressKeepsTheButtons(t *testing.T) {
 	if called != 1 {
 		t.Fatalf("OnApproval calls = %d", called)
 	}
+	return f
+}
+
+// A refused press leaves the buttons for the requesters.
+func TestInteractiveRefusedPressKeepsTheButtons(t *testing.T) {
+	f := press(t, channel.ApprovalRefused)
 	if n := len(f.callsFor("chat.update")); n != 0 {
 		t.Fatalf("the buttons were removed (%d chat.update calls)", n)
+	}
+}
+
+// A press on an approval settled elsewhere removes the buttons and says so,
+// without a choice.
+func TestInteractiveSettledPressRemovesTheButtons(t *testing.T) {
+	f := press(t, channel.ApprovalSettled)
+	upd := f.callsFor("chat.update")
+	if len(upd) != 1 {
+		t.Fatalf("chat.update calls = %d", len(upd))
+	}
+	txt, _ := upd[0].JSON["text"].(string)
+	if !strings.Contains(txt, "Already answered.") || strings.Contains(txt, "allow") || strings.Contains(txt, "U3") {
+		t.Fatalf("text = %q", txt)
+	}
+	if blocks, _ := upd[0].JSON["blocks"].([]any); len(blocks) != 1 {
+		t.Fatalf("buttons not removed: %v", blocks)
 	}
 }
 

@@ -280,14 +280,14 @@ func TestApprovalButtonAnsweredByItsRequester(t *testing.T) {
 	}
 	ctx := context.Background()
 	for _, from := range []string{"fake:1", "fake:9"} { // the owner, a stranger
-		if rr.cs.resolveApproval(ctx, "fake", a.ID, "once", []string{from}) {
+		if rr.cs.resolveApproval(ctx, "fake", a.ID, "once", []string{from}) != channel.ApprovalRefused {
 			t.Fatalf("a press from %s was accepted", from)
 		}
 	}
 	if got := rr.status(t, a.ID); got.Status != tool.ApprovalPending {
 		t.Fatalf("status = %s", got.Status)
 	}
-	if !rr.cs.resolveApproval(ctx, "fake", a.ID, "once", []string{"fake:2"}) {
+	if rr.cs.resolveApproval(ctx, "fake", a.ID, "once", []string{"fake:2"}) != channel.ApprovalAccepted {
 		t.Fatal("the requester's press was refused")
 	}
 	if got := rr.status(t, a.ID); got.Status != tool.ApprovalApproved || got.ResolvedBy != rr.user {

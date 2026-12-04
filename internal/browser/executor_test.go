@@ -663,13 +663,16 @@ func TestBlockedByAPageThatNeedsAPerson(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		detached bool
+		err      error
 		notes    string
 	}{
-		{"detached", true, notesNeedsPerson(BlockLogin, true)},
-		{"nobody came", false, notesNeedsPerson(BlockLogin, false)},
+		{"detached", true, nil, notesNeedsPerson(BlockLogin, endDetached)},
+		{"nobody came", false, nil, notesNeedsPerson(BlockLogin, endNobody)},
+		{"nobody can drive", false, ErrNoDriver, notesNeedsPerson(BlockLogin, endNoDriver)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, nil)
+			r.humans.takeoverErr = tc.err
 			r.searchSite()
 			r.chat.replies = []string{moveJSON(t, false, string(BlockLogin))}
 

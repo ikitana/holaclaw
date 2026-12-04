@@ -38,9 +38,10 @@ type BrowserBackend interface {
 	// RedeemTicket consumes a ticket and returns who it was issued to. A
 	// wrong, used or expired value is simply not ok.
 	RedeemTicket(value string) (agent string, identityID event.ID, ok bool)
-	// Takeover takes the lock for identityID: ErrBrowserNotRequester when no
-	// pending takeover request names it, ErrBrowserHeld when somebody else
-	// holds it, ErrBrowserNoSession when the agent has no browser.
+	// Takeover takes the lock for identityID: ErrBrowserNotRequested when no
+	// takeover is pending, ErrBrowserNotRequester when the pending one does
+	// not name it, ErrBrowserHeld when somebody else holds it,
+	// ErrBrowserNoSession when the agent has no browser.
 	Takeover(ctx context.Context, agent string, identityID event.ID) error
 	// Release hands the browser back. ErrBrowserNotHolder for anyone else.
 	Release(ctx context.Context, agent string, identityID event.ID) error
@@ -97,6 +98,8 @@ var (
 	// ErrBrowserNotRequester means no pending takeover request names the
 	// caller.
 	ErrBrowserNotRequester = errors.New("browser: not a requester")
+	// ErrBrowserNotRequested means no takeover is pending.
+	ErrBrowserNotRequested = errors.New("browser: no takeover requested")
 )
 
 // maxBrowserStreamMessage caps one message read from a viewer: pointer and key
@@ -274,6 +277,8 @@ func (h *handlers) failBrowser(w http.ResponseWriter, what string, err error) {
 		writeError(w, http.StatusForbidden, CodeForbidden, "another user holds the browser")
 	case errors.Is(err, ErrBrowserNotRequester):
 		writeError(w, http.StatusForbidden, CodeForbidden, "no takeover was asked of you")
+	case errors.Is(err, ErrBrowserNotRequested):
+		writeError(w, http.StatusConflict, CodeConflict, "no takeover is pending")
 	default:
 		h.b.fail(w, what, err)
 	}

@@ -91,9 +91,9 @@ func (cs *channels) build(name string, cc config.Channel) (channel.Channel, erro
 		b, err := a.Store.PutBlob(ctx, r, mime)
 		return b.ID, b.Size, err
 	}
-	// A button prompt loses its buttons only when the press resolved the
-	// approval, so a requester can still answer after someone else pressed.
-	onApproval := func(ctx context.Context, id event.ID, choice string, from []string) bool {
+	// A button prompt keeps its buttons after a refused press, so a requester
+	// can still answer after someone else pressed.
+	onApproval := func(ctx context.Context, id event.ID, choice string, from []string) channel.ApprovalOutcome {
 		return cs.resolveApproval(ctx, name, id, choice, from)
 	}
 	// The bot was added to a room: the gate decides whether that approves it.
@@ -401,8 +401,8 @@ func (cs *channels) answerByReaction(ctx context.Context, env event.Envelope, se
 	if choice == "" {
 		return
 	}
-	i, ok := cs.approve(ctx, env.Origin.Channel, sent.ApprovalID, choice, env.Sender.Aliases)
-	if !ok {
+	i, out := cs.approve(ctx, env.Origin.Channel, sent.ApprovalID, choice, env.Sender.Aliases)
+	if out != channel.ApprovalAccepted {
 		return
 	}
 	sess, err := cs.d.App.Store.GetSession(ctx, sent.SessionID)
@@ -486,18 +486,18 @@ func (cs *channels) React(ctx context.Context, c tool.Call, e string) error {
 
 // resolveApproval handles a button press. The presser is identified from the
 // platform callback, never from the button payload, and must be one of the
-// approval's requesters. It reports whether the press resolved the approval.
-func (cs *channels) resolveApproval(ctx context.Context, channelName string, id event.ID, choice string, from []string) bool {
-	_, ok := cs.approve(ctx, channelName, id, choice, from)
-	return ok
+// approval's requesters. It reports what the press did to the prompt.
+func (cs *channels) resolveApproval(ctx context.Context, channelName string, id event.ID, choice string, from []string) channel.ApprovalOutcome {
+	_, out := cs.approve(ctx, channelName, id, choice, from)
+	return out
 }
 
 // approve is resolveApproval that also names who answered.
-func (cs *channels) approve(ctx context.Context, channelName string, id event.ID, choice string, from []string) (store.Identity, bool) {
+func (cs *channels) approve(ctx context.Context, channelName string, id event.ID, choice string, from []string) (store.Identity, channel.ApprovalOutcome) {
 	i, err := cs.d.Auth.Resolve(ctx, channelName, from)
 	if err != nil || i.Disabled() {
 		cs.d.log.Debug("approval answer ignored: unknown or disabled sender", "channel", channelName)
-		return store.Identity{}, false
+		return store.Identity{}, channel.ApprovalRefused
 	}
 	var approve bool
 	scope := tool.GrantOnce
@@ -507,22 +507,24 @@ func (cs *channels) approve(ctx context.Context, channelName string, id event.ID
 	case "deny":
 	default:
 		cs.d.log.Warn("approval press ignored: unknown choice", "channel", channelName)
-		return store.Identity{}, false
+		return store.Identity{}, channel.ApprovalRefused
 	}
 	if _, err := cs.d.Approvals.Resolve(ctx, id, approve, scope, i.ID); err != nil {
 		switch {
 		case errors.Is(err, approval.ErrNotPending):
-			// Settled already: a second press or a later reaction.
+			// Settled already: a second press, a later reaction, an answer
+			// over the API, or expired.
 			cs.d.log.Debug("approval already settled", "approval", id)
+			return store.Identity{}, channel.ApprovalSettled
 		case errors.Is(err, approval.ErrNotRequester):
 			// Anyone in a room can react to a prompt: routine, not a warning.
 			cs.d.log.Debug("approval answer ignored: not a requester", "approval", id)
 		default:
 			cs.d.log.Warn("approval resolve failed", "approval", id, "err", err)
 		}
-		return store.Identity{}, false
+		return store.Identity{}, channel.ApprovalRefused
 	}
-	return i, true
+	return i, channel.ApprovalAccepted
 }
 
 // blobOpener lets adapters read attachment bytes for delivery.

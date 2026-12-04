@@ -1237,15 +1237,18 @@ const notesTriedScreen = "read this page off the screen"
 func (e *Executor) person(ctx context.Context, r *run, why Blocker, takeovers *int) (Result, bool) {
 	e.emitBlocked(ctx, r, string(why))
 	if r.task.Detached {
-		return r.result(OutcomeBlocked, notesNeedsPerson(why, true)), false
+		return r.result(OutcomeBlocked, notesNeedsPerson(why, endDetached)), false
 	}
 	*takeovers++
 	if *takeovers > maxTakeovers {
-		return r.result(OutcomeBlocked, notesNeedsPerson(why, false)), false
+		return r.result(OutcomeBlocked, notesNeedsPerson(why, endNobody)), false
 	}
 	ok, err := e.o.Humans.Takeover(ctx, r.task, why)
+	if errors.Is(err, ErrNoDriver) {
+		return r.result(OutcomeBlocked, notesNeedsPerson(why, endNoDriver)), false
+	}
 	if err != nil || !ok {
-		return r.result(OutcomeBlocked, notesNeedsPerson(why, false)), false
+		return r.result(OutcomeBlocked, notesNeedsPerson(why, endNobody)), false
 	}
 	r.stats.Rungs[rungPerson]++
 	return Result{}, true
@@ -1473,8 +1476,15 @@ func safeRole(role string) string {
 	return "other"
 }
 
+// How a run that needed a person ended, for notesNeedsPerson.
+const (
+	endDetached = "this run has nobody watching"
+	endNobody   = "nobody took over in time"
+	endNoDriver = "it can't be done from this channel"
+)
+
 // notesNeedsPerson is the one line a blocked task reports. Fixed words only.
-func notesNeedsPerson(b Blocker, detached bool) string {
+func notesNeedsPerson(b Blocker, end string) string {
 	what := map[Blocker]string{
 		BlockLogin:   "a sign-in",
 		BlockCaptcha: "a captcha",
@@ -1483,8 +1493,5 @@ func notesNeedsPerson(b Blocker, detached bool) string {
 	if what == "" {
 		what = "a person"
 	}
-	if detached {
-		return "the site asked for " + what + " and this run has nobody watching"
-	}
-	return "the site asked for " + what + " and nobody took over in time"
+	return "the site asked for " + what + " and " + end
 }

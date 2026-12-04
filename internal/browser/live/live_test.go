@@ -405,8 +405,11 @@ func TestLock(t *testing.T) {
 		t.Fatalf("unknown agent: err = %v", err)
 	}
 	// Nobody takes over a run that asked nobody.
-	if err := h.svc.Takeover(ctx, "main", "u1"); !errors.Is(err, ErrNotRequester) {
+	if err := h.svc.Takeover(ctx, "main", "u1"); !errors.Is(err, ErrNotRequested) {
 		t.Fatalf("no request: err = %v", err)
+	}
+	if err := h.svc.Takeover(ctx, "main", ""); !errors.Is(err, ErrNotRequester) {
+		t.Fatalf("no request, no identity: err = %v", err)
 	}
 	h.asked("main", "u1", "u2")
 	if err := h.svc.Takeover(ctx, "main", "u3"); !errors.Is(err, ErrNotRequester) {
@@ -544,35 +547,110 @@ func TestRequestTakeoverHandedBack(t *testing.T) {
 	if err != nil || list[0].TakeoverRequested != "" {
 		t.Fatalf("status = %+v, %v", list, err)
 	}
-	if err := h.svc.Takeover(ctx, "main", "u1"); !errors.Is(err, ErrNotRequester) {
+	if err := h.svc.Takeover(ctx, "main", "u1"); !errors.Is(err, ErrNotRequested) {
 		t.Fatalf("after the request: err = %v", err)
 	}
 }
 
-// TestRequestTakeoverAlreadyHeld: a lock taken before the request counts once
-// it is released.
-func TestRequestTakeoverAlreadyHeld(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	ctx := context.Background()
-	h.asked("main", "u1") // an earlier request, still held after it timed out
-	if err := h.svc.Takeover(ctx, "main", "u1"); err != nil {
-		t.Fatalf("takeover: %v", err)
-	}
+// request runs RequestTakeover in the background and waits until it asks.
+func (h *harness) request(t testing.TB, ctx context.Context) <-chan bool {
+	t.Helper()
 	done := make(chan bool, 1)
 	go func() {
 		ok, _ := h.svc.RequestTakeover(ctx, "main", browser.Block2FA, "", "", []event.ID{"u1"})
 		done <- ok
 	}()
 	waitFor(t, func() bool {
-		list, _ := h.svc.Sessions(ctx)
+		list, _ := h.svc.Sessions(context.Background())
 		return len(list) == 1 && list[0].TakeoverRequested == string(browser.Block2FA)
 	})
+	return done
+}
+
+// TestRequestTakeoverHoldExpires: a person who takes the browser and never
+// hands it back loses it after HoldTimeout, and the run fails.
+func TestRequestTakeoverHoldExpires(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(o *Options) { o.HoldTimeout = 50 * time.Millisecond })
+	ctx := context.Background()
+	done := h.request(t, ctx)
+	if err := h.svc.Takeover(ctx, "main", "u1"); err != nil {
+		t.Fatalf("takeover: %v", err)
+	}
+	if ok := <-done; ok {
+		t.Fatal("an expired hold is not a hand back")
+	}
+	if h.svc.Held("main") {
+		t.Fatalf("still held by %q", h.svc.Holder("main"))
+	}
+	ended := h.evs.byType(event.BrowserTakeoverEnded)
+	if len(ended) != 1 {
+		t.Fatalf("%d takeover.ended events, want 1", len(ended))
+	}
+	var attrs map[string]any
+	if err := json.Unmarshal(ended[0].Attrs, &attrs); err != nil {
+		t.Fatalf("attrs: %v", err)
+	}
+	if attrs["agent"] != "main" || attrs["user_id"] != "u1" || attrs["reason"] != "expired" {
+		t.Fatalf("attrs = %v", attrs)
+	}
+	// The next run waits for nobody, and the old hold does not answer it.
+	if err := h.svc.WaitReleased(ctx, "main"); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	if err := h.svc.Takeover(ctx, "main", "u1"); !errors.Is(err, ErrNotRequested) {
+		t.Fatalf("after the request: err = %v", err)
+	}
+}
+
+// TestRequestTakeoverHoldOutlivesTheWait: once taken, the takeover timeout no
+// longer applies; the hand back after it still lets the run go on.
+func TestRequestTakeoverHoldOutlivesTheWait(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(o *Options) { o.TakeoverTimeout = 300 * time.Millisecond })
+	ctx := context.Background()
+	done := h.request(t, ctx)
+	time.Sleep(150 * time.Millisecond)
+	if err := h.svc.Takeover(ctx, "main", "u1"); err != nil {
+		t.Fatalf("takeover: %v", err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	select {
+	case ok := <-done:
+		t.Fatalf("returned %v while held", ok)
+	default:
+	}
 	if err := h.svc.Release(ctx, "main", "u1"); err != nil {
 		t.Fatalf("release: %v", err)
 	}
 	if ok := <-done; !ok {
 		t.Fatal("want true once the holder handed back")
+	}
+	if n := len(h.evs.byType(event.BrowserTakeoverEnded)); n != 1 {
+		t.Fatalf("%d takeover.ended events, want the holder's", n)
+	}
+}
+
+// TestRequestTakeoverCancelledWhileHeld: a run that ends while a person holds
+// the browser takes it back.
+func TestRequestTakeoverCancelledWhileHeld(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := h.request(t, ctx)
+	if err := h.svc.Takeover(context.Background(), "main", "u1"); err != nil {
+		t.Fatalf("takeover: %v", err)
+	}
+	cancel()
+	if ok := <-done; ok {
+		t.Fatal("a cancelled request is not a hand back")
+	}
+	if h.svc.Held("main") {
+		t.Fatalf("still held by %q", h.svc.Holder("main"))
+	}
+	ended := h.evs.byType(event.BrowserTakeoverEnded)
+	if len(ended) != 1 || !strings.Contains(string(ended[0].Attrs), `"reason":"cancelled"`) {
+		t.Fatalf("ended = %s", h.evs.dump())
 	}
 }
 

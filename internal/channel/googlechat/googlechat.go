@@ -64,10 +64,10 @@ type Options struct {
 	// PutBlob stores an inbound file and returns its content address.
 	PutBlob func(ctx context.Context, r io.Reader, mime string) (blobID string, size int64, err error)
 	// OnApproval is called when an approval button is pressed. fromAliases
-	// come from the event's authenticated user, never from the button. It
-	// reports whether the press resolved the approval; only then is the card
-	// rewritten without its buttons.
-	OnApproval func(ctx context.Context, approvalID event.ID, choice string, fromAliases []string) (accepted bool)
+	// come from the event's authenticated user, never from the button. The
+	// card is rewritten without its buttons unless it reports the press
+	// refused.
+	OnApproval func(ctx context.Context, approvalID event.ID, choice string, fromAliases []string) channel.ApprovalOutcome
 	// OnJoined is called when the app is added to a space (not a DM).
 	OnJoined    func(ctx context.Context, space string, byAliases []string)
 	HTTPClient  *http.Client

@@ -1004,21 +1004,21 @@ func TestChannelApprovalButtonFromStrangerIsIgnored(t *testing.T) {
 		t.Errorf("the write happened anyway (stat err = %v)", err)
 	}
 
-	// resolveApproval says whether a press was accepted (Google Chat rewrites
-	// its card only then): a stranger or an unknown choice is not, the
-	// owner's deny is, and a second press on a settled approval is not.
+	// resolveApproval says what a press did to the prompt: a stranger's or an
+	// unknown choice is refused, the owner's deny is accepted, and a second
+	// press finds the approval settled.
 	cs := e.daemon.channels
-	if cs.resolveApproval(e.ctx, "tg", event.ID(id), "once", []string{"tg:9"}) {
-		t.Error("a stranger's press was reported as accepted")
+	if got := cs.resolveApproval(e.ctx, "tg", event.ID(id), "once", []string{"tg:9"}); got != channel.ApprovalRefused {
+		t.Errorf("a stranger's press = %v", got)
 	}
-	if cs.resolveApproval(e.ctx, "tg", event.ID(id), "maybe", []string{"tg:7"}) {
-		t.Error("an unknown choice was reported as accepted")
+	if got := cs.resolveApproval(e.ctx, "tg", event.ID(id), "maybe", []string{"tg:7"}); got != channel.ApprovalRefused {
+		t.Errorf("an unknown choice = %v", got)
 	}
-	if !cs.resolveApproval(e.ctx, "tg", event.ID(id), "deny", []string{"tg:7"}) {
-		t.Fatal("the owner's deny was not accepted")
+	if got := cs.resolveApproval(e.ctx, "tg", event.ID(id), "deny", []string{"tg:7"}); got != channel.ApprovalAccepted {
+		t.Fatalf("the owner's deny = %v", got)
 	}
-	if cs.resolveApproval(e.ctx, "tg", event.ID(id), "once", []string{"tg:7"}) {
-		t.Error("a press on a settled approval was reported as accepted")
+	if got := cs.resolveApproval(e.ctx, "tg", event.ID(id), "once", []string{"tg:7"}); got != channel.ApprovalSettled {
+		t.Errorf("a press on a settled approval = %v", got)
 	}
 	evs.await(event.Reply)
 	if _, err := os.Stat(e.workspaceFile("stranger.txt")); !os.IsNotExist(err) {

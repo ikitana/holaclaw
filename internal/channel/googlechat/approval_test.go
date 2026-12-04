@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"holaclaw/internal/channel"
 	"holaclaw/internal/event"
 )
 
@@ -73,11 +74,11 @@ func TestCardClickUsesEventUserAndPatchesCard(t *testing.T) {
 	var mu sync.Mutex
 	var got []pressRec
 	a, _ := newAdapter(t, f, func(o *Options) {
-		o.OnApproval = func(_ context.Context, id event.ID, choice string, from []string) bool {
+		o.OnApproval = func(_ context.Context, id event.ID, choice string, from []string) channel.ApprovalOutcome {
 			mu.Lock()
 			defer mu.Unlock()
 			got = append(got, pressRec{id, choice, strings.Join(from, ",")})
-			return true
+			return channel.ApprovalAccepted
 		}
 	})
 	ev := clickEvent("hb_approval", map[string]string{
@@ -121,7 +122,10 @@ func TestCardClickFromCommonLayout(t *testing.T) {
 	f := newFake(t)
 	called := 0
 	a, _ := newAdapter(t, f, func(o *Options) {
-		o.OnApproval = func(context.Context, event.ID, string, []string) bool { called++; return true }
+		o.OnApproval = func(context.Context, event.ID, string, []string) channel.ApprovalOutcome {
+			called++
+			return channel.ApprovalAccepted
+		}
 	})
 	ev := clickEvent("", nil, alice)
 	delete(ev, "action")
@@ -135,13 +139,39 @@ func TestCardClickFromCommonLayout(t *testing.T) {
 	}
 }
 
-// A press core refuses (not an owner or admin, or already settled) leaves the
-// card and its buttons in place for an admin to answer.
+// A press on an approval settled elsewhere removes the buttons and says so,
+// without a choice.
+func TestCardClickSettledClearsCard(t *testing.T) {
+	f := newFake(t)
+	a, _ := newAdapter(t, f, func(o *Options) {
+		o.OnApproval = func(context.Context, event.ID, string, []string) channel.ApprovalOutcome {
+			return channel.ApprovalSettled
+		}
+	})
+	deliver(t, a, clickEvent("hb_approval", map[string]string{"approval_id": string(approvalID), "choice": "once"}, alice))
+	p := f.records("patch")
+	if len(p) != 1 {
+		t.Fatalf("patches = %d", len(p))
+	}
+	body := p[0].json(t)
+	if body["text"] != "Allow: exec?\n\n_Already answered._" {
+		t.Errorf("patched text = %q", body["text"])
+	}
+	if cards, ok := body["cardsV2"].([]any); !ok || len(cards) != 0 {
+		t.Errorf("cardsV2 must be sent empty to remove the buttons: %v", body["cardsV2"])
+	}
+}
+
+// A press core refuses (not a requester) leaves the card and its buttons in
+// place for a requester to answer.
 func TestCardClickNotAcceptedLeavesCard(t *testing.T) {
 	f := newFake(t)
 	called := 0
 	a, _ := newAdapter(t, f, func(o *Options) {
-		o.OnApproval = func(context.Context, event.ID, string, []string) bool { called++; return false }
+		o.OnApproval = func(context.Context, event.ID, string, []string) channel.ApprovalOutcome {
+			called++
+			return channel.ApprovalRefused
+		}
 	})
 	deliver(t, a, clickEvent("hb_approval", map[string]string{"approval_id": string(approvalID), "choice": "once"}, alice))
 	if called != 1 {
@@ -159,7 +189,10 @@ func TestCardClickJunkIgnored(t *testing.T) {
 	f := newFake(t)
 	called := 0
 	a, _ := newAdapter(t, f, func(o *Options) {
-		o.OnApproval = func(context.Context, event.ID, string, []string) bool { called++; return true }
+		o.OnApproval = func(context.Context, event.ID, string, []string) channel.ApprovalOutcome {
+			called++
+			return channel.ApprovalAccepted
+		}
 	})
 	bot := map[string]any{"name": "users/999", "type": "BOT"}
 	for _, ev := range []map[string]any{
@@ -183,7 +216,9 @@ func TestCardClickJunkIgnored(t *testing.T) {
 func TestSettleDefusesDisplayName(t *testing.T) {
 	f := newFake(t)
 	a, _ := newAdapter(t, f, func(o *Options) {
-		o.OnApproval = func(context.Context, event.ID, string, []string) bool { return true }
+		o.OnApproval = func(context.Context, event.ID, string, []string) channel.ApprovalOutcome {
+			return channel.ApprovalAccepted
+		}
 	})
 	evil := human("666", "*<users/all>*", "")
 	deliver(t, a, clickEvent("hb_approval", map[string]string{"approval_id": string(approvalID), "choice": "deny"}, evil))

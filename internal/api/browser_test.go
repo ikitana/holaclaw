@@ -267,6 +267,14 @@ func TestTakeoverAndRelease(t *testing.T) {
 	h.fake.mu.Unlock()
 	errorBody(t, h.do(http.MethodPost, "/browser/sessions/main/takeover", h.adminToken, nil), http.StatusForbidden, CodeForbidden)
 
+	// With no takeover pending, there is nothing to take.
+	h.fake.mu.Lock()
+	h.fake.takeover = ErrBrowserNotRequested
+	h.fake.mu.Unlock()
+	if e := decode[gen.Error](t, h.do(http.MethodPost, "/browser/sessions/main/takeover", h.adminToken, nil), http.StatusConflict); e.Code != CodeConflict || e.Message != "no takeover is pending" {
+		t.Fatalf("error = %+v", e)
+	}
+
 	// A client token takes over for its own identity: the backend decides
 	// whether the run asked it.
 	h.fake.mu.Lock()
