@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -192,11 +193,12 @@ func TestBrowserResultIsTainted(t *testing.T) {
 	steps := &denySteps{}
 
 	res := rig.run(t, tool.Call{
-		Args:    json.RawMessage(`{"intent":"find the widget price","url":"https://shop.example/"}`),
-		Role:    "user",
-		RunKind: tool.RunInteractive,
-		UserID:  event.NewID(),
-		Steps:   steps,
+		Args:       json.RawMessage(`{"intent":"find the widget price","url":"https://shop.example/"}`),
+		Role:       "user",
+		RunKind:    tool.RunInteractive,
+		UserID:     event.NewID(),
+		Requesters: []event.ID{"u1"},
+		Steps:      steps,
 	})
 	if res.IsError {
 		t.Fatalf("result %+v", res)
@@ -224,6 +226,8 @@ func TestBrowserResultIsTainted(t *testing.T) {
 		t.Error("an interactive run must not be detached")
 	case task.Steps != steps:
 		t.Error("the call's stepper did not reach the task")
+	case !slices.Equal(task.Requesters, []event.ID{"u1"}):
+		t.Errorf("task requesters %v", task.Requesters)
 	}
 }
 

@@ -242,8 +242,9 @@ func TestBrowserStepApproval(t *testing.T) {
 // once and nothing is filed.
 func TestBrowserStepNobodyToAsk(t *testing.T) {
 	for name, edit := range map[string]func(*tool.Call){
-		"task":  func(c *tool.Call) { c.RunKind, c.TaskID = tool.RunTask, "t1" },
-		"guest": func(c *tool.Call) { c.Role, c.Requesters = tool.RoleGuest, nil },
+		"task":           func(c *tool.Call) { c.RunKind, c.TaskID = tool.RunTask, "t1" },
+		"guest":          func(c *tool.Call) { c.Role, c.Requesters = tool.RoleGuest, nil },
+		"guest and user": func(c *tool.Call) { c.Role = tool.RoleGuest }, // a coalesced turn keeps the user
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := browserDaemon(t)

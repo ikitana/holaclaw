@@ -45,6 +45,8 @@ func TestGateStep(t *testing.T) {
 		{name: "after an approved call", approver: approved(), class: Ask, want: true, asks: 2},
 		{name: "task run", edit: func(c *Call) { c.RunKind = RunTask }, approver: approved(), class: Allow},
 		{name: "no requester", edit: func(c *Call) { c.Requesters = nil }, approver: approved(), class: Allow},
+		// A guest turn coalesced with a user's still names that user.
+		{name: "guest with a requester", edit: func(c *Call) { c.Role = RoleGuest }, approver: approved(), class: Allow},
 		{name: "no approver", class: Allow},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -52,7 +54,7 @@ func TestGateStep(t *testing.T) {
 			var err error
 			inner := newInner(stepperTool{fakeTool{"mail", RiskExternal}, &ok, &err})
 			allow := classes(Allow, Allow, Allow, Allow)
-			p := Policy{Default: allow, Task: allow}
+			p := Policy{Default: allow, Guest: allow, Task: allow}
 			p.Default.External = tc.class
 			rec := &recorder{}
 			cfg := GateConfig{Policy: p, Events: rec}
@@ -81,6 +83,13 @@ func TestGateStep(t *testing.T) {
 			}
 			if tc.approver.calls != tc.asks {
 				t.Fatalf("%d approvals requested, want %d", tc.approver.calls, tc.asks)
+			}
+			answer := "policy.decision/step/deny"
+			if tc.want {
+				answer = "policy.decision/step/allow"
+			}
+			if !slices.Contains(rec.steps(), answer) {
+				t.Fatalf("the step's answer left no %s: %v", answer, rec.steps())
 			}
 			a := tc.approver.last
 			if a.Kind != ApprovalStep || a.Tool != "mail" || a.CallID != "c1" || a.StepKind != "send" ||

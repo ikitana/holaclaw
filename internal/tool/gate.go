@@ -489,6 +489,8 @@ func (s *stepper) Ask(ctx context.Context, st Step) (bool, error) {
 		reason = "step without kind"
 	case s.c.RunKind == RunTask:
 		reason = "detached run"
+	case s.c.Role == RoleGuest:
+		reason = "guest step"
 	case len(s.c.Requesters) == 0:
 		reason = "no requester"
 	case s.g.cfg.Approver == nil:
@@ -502,19 +504,29 @@ func (s *stepper) Ask(ctx context.Context, st Step) (bool, error) {
 
 	// A tool may ask with a context not derived from the call's: the wait
 	// still ends with the call.
-	ctx, cancel := context.WithCancel(ctx)
+	wait, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(s.call, cancel)()
 
-	a, err := s.g.cfg.Approver.Request(ctx, Approval{
+	a, err := s.g.cfg.Approver.Request(wait, Approval{
 		Kind: ApprovalStep, TraceID: s.c.TraceID, SessionID: s.c.SessionID,
 		Agent: s.c.Agent, Tool: s.c.Name, CallID: s.c.CallID, StepKind: st.Kind,
 		Summary: plainSummary(Cap(st.Summary, maxSummaryArgs)), Requesters: s.c.Requesters,
 	})
 	if err != nil {
+		s.g.emit(ctx, event.PolicyDecision, s.c, s.risk, "step", Deny, "approval failed")
 		return false, err
 	}
-	return a.Status == ApprovalApproved, nil
+	switch a.Status {
+	case ApprovalApproved:
+		s.g.emit(ctx, event.PolicyDecision, s.c, s.risk, "step", Allow, "approved")
+		return true, nil
+	case ApprovalExpired:
+		s.g.emit(ctx, event.PolicyDecision, s.c, s.risk, "step", Deny, "approval timed out")
+	default:
+		s.g.emit(ctx, event.PolicyDecision, s.c, s.risk, "step", Deny, "approval denied")
+	}
+	return false, nil
 }
 
 // summary is what a human sees on their phone: the tool, and for exec the

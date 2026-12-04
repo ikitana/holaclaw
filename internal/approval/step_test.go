@@ -44,6 +44,10 @@ func TestStepApproval(t *testing.T) {
 	if err != nil || out.Status != tool.ApprovalApproved || out.Choice != tool.GrantOnce {
 		t.Fatalf("Resolve once = %+v, %v", out, err)
 	}
+	// Settled already: that is the more useful answer than one not offered.
+	if _, err := s.Resolve(ctx, a.ID, true, tool.GrantAlways, "u1"); !errors.Is(err, ErrNotPending) {
+		t.Fatalf("always on a settled step = %v, want ErrNotPending", err)
+	}
 	if gs, _ := s.ListGrants(ctx, "a"); len(gs) != 0 {
 		t.Fatalf("a step left grants: %+v", gs)
 	}

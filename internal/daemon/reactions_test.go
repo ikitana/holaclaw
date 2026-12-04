@@ -486,11 +486,11 @@ func TestStepApprovalButtons(t *testing.T) {
 		t.Fatalf("step buttons = %v", rc.choices)
 	}
 	for _, choice := range []string{"session", "always"} {
-		if rr.cs.resolveApproval(context.Background(), "fake", a.ID, choice, []string{"fake:1"}) {
+		if got := rr.cs.resolveApproval(context.Background(), "fake", a.ID, choice, []string{"fake:1"}); got != channel.ApprovalRefused {
 			t.Fatalf("a %s press resolved a step", choice)
 		}
 	}
-	if !rr.cs.resolveApproval(context.Background(), "fake", a.ID, "once", []string{"fake:1"}) {
+	if got := rr.cs.resolveApproval(context.Background(), "fake", a.ID, "once", []string{"fake:1"}); got != channel.ApprovalAccepted {
 		t.Fatal("a once press did not resolve the step")
 	}
 	if gs, _ := rr.d.Approvals.ListGrants(context.Background(), "main"); len(gs) != 0 {

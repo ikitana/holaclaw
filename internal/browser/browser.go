@@ -32,6 +32,8 @@ type Task struct {
 	SessionID event.ID
 	UserID    event.ID
 	Role      string
+	// Requesters take over the live view: the turn's senders, guests left out.
+	Requesters []event.ID
 	// Steps asks the call's requesters to allow a risky step; nil denies
 	// every one.
 	Steps tool.Stepper

@@ -188,6 +188,8 @@ func (s *Service) Resolve(ctx context.Context, id event.ID, approve bool, choice
 				return tool.Approval{}, err
 			case !slices.Contains(a.Requesters, by):
 				return tool.Approval{}, ErrNotRequester
+			case a.Status != tool.ApprovalPending:
+				return tool.Approval{}, ErrNotPending
 			case !slices.Contains(a.Answers, string(choice)):
 				return tool.Approval{}, ErrAnswerNotOffered
 			}
