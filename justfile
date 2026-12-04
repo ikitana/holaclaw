@@ -47,6 +47,16 @@ release version="dev":
         -o dist/holaclaw-linux-$arch ./cmd/holaclaw; \
     done
 
+# Add the section of a release (vX.Y.Z) to CHANGELOG.md, from the commits
+# since the last one (DEVELOPMENT.md, "Releasing").
+changelog version:
+    scripts/changelog.sh add {{version}}
+
+# Tests scripts/changelog.sh and cliff.toml on a throwaway repository.
+changelog-test:
+    shellcheck scripts/changelog.sh scripts/changelog-test.sh
+    scripts/changelog-test.sh
+
 # Regenerate docs/reference from schema and code (ARCHITECTURE.md §7).
 docs:
     go run ./tools/docgen --out docs/reference

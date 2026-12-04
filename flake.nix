@@ -103,7 +103,8 @@
           curl             # scripts/report.sh
           jq               # scripts/report.sh
           docker-client    # deploy/test/install-e2e.sh, against the system's rootful daemon
-          shellcheck       # deploy/install.sh, deploy/test/install-e2e.sh
+          shellcheck       # deploy/install.sh, deploy/test/install-e2e.sh, scripts/changelog.sh
+          git-cliff        # scripts/changelog.sh: CHANGELOG.md and the release notes
         ]
         # Browser (docs/browser.md): tests drive a real Chromium on a virtual
         # display. Both are Linux-only in nixpkgs; elsewhere the browser

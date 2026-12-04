@@ -1,7 +1,8 @@
 # Releases: the binaries, the systemd units, install.sh and SHA256SUMS on a
 # GitHub release, and the container images on ghcr.io, all signed keyless
 # with cosign as this workflow (docs/security.md#9-deployment says how to
-# verify them).
+# verify them). The notes of the release are its section of CHANGELOG.md
+# (DEVELOPMENT.md, "Releasing").
 #
 # Three jobs, so that nothing that builds can sign:
 #
@@ -63,7 +64,10 @@ jobs:
       INPUT_TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      # The whole history: the notes of a pre-release are read from it.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/ci-setup
         with:
           go-cache-key: release
@@ -98,6 +102,20 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+      # Before anything is built: a release whose section is missing from
+      # CHANGELOG.md fails here. Kept out of the checkout and of dist, so it
+      # is neither built from nor signed.
+      - name: Release notes
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: nix develop --command scripts/changelog.sh notes "$TAG" > "$RUNNER_TEMP/release-notes.md"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
 
       - name: Build
         run: |
@@ -274,6 +292,11 @@ jobs:
           name: signatures
           path: dist
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+          path: notes
+
       # Every file and its signature. A file without one fails the release
       # rather than going out unsigned.
       # gh is not in the dev shell; take it from the flake's pinned nixpkgs.
@@ -288,7 +311,7 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "$TAG" \
-              --generate-notes \
+              --notes-file notes/release-notes.md \
               --prerelease="$PRERELEASE"
 
       # latest and slim follow the newest release that is not a pre-release,
