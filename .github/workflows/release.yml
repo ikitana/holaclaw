@@ -63,7 +63,7 @@ jobs:
       INPUT_TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/ci-setup
         with:
           go-cache-key: release
@@ -108,7 +108,7 @@ jobs:
           cp deploy/holaclaw.service deploy/holaclaw-browser.service deploy/install.sh dist/
           cd dist && sha256sum holaclaw-linux-* holaclaw.service holaclaw-browser.service install.sh > SHA256SUMS
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
@@ -166,12 +166,12 @@ jobs:
       DIGEST_LATEST: ${{ needs.build.outputs.digest-latest }}
       DIGEST_SLIM: ${{ needs.build.outputs.digest-slim }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@v31
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist
@@ -222,13 +222,13 @@ jobs:
 
       - name: Provenance of the files
         if: env.PUBLIC == 'true'
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-checksums: dist/SHA256SUMS
 
       - name: Provenance of the image
         if: env.PUBLIC == 'true'
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ needs.build.outputs.digest-latest }}
@@ -236,13 +236,13 @@ jobs:
 
       - name: Provenance of the slim image
         if: env.PUBLIC == 'true'
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ needs.build.outputs.digest-slim }}
           push-to-registry: true
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: signatures
           path: dist/*.sigstore.json
@@ -259,17 +259,17 @@ jobs:
       TAG: ${{ needs.build.outputs.tag }}
       PRERELEASE: ${{ needs.build.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@v31
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: dist
           path: dist
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: signatures
           path: dist
