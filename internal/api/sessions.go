@@ -71,8 +71,8 @@ func (h *handlers) CreateSession(w http.ResponseWriter, r *http.Request) {
 	if created {
 		status = http.StatusCreated
 	}
-	// No totals here: a failure to sum must not turn a session that was just
-	// created into an error, and a new one has none.
+	// No totals or last message here: a failure to read them must not turn a
+	// session that was just created into an error, and a new one has none.
 	writeJSON(w, status, h.session(sess))
 }
 
@@ -89,10 +89,18 @@ func (h *handlers) ListSessions(w http.ResponseWriter, r *http.Request, params g
 		h.b.fail(w, "list sessions", err)
 		return
 	}
-	// The totals of every session in one grouped pass, not a query per row.
+	// The totals and last message of every session in one pass each, not a
+	// query per row.
 	var usage map[event.ID]event.Usage
 	if ul, ok := h.b.Store.(store.UsageLister); ok {
 		if usage, err = ul.SessionUsage(r.Context()); err != nil {
+			h.b.fail(w, "list sessions", err)
+			return
+		}
+	}
+	var last map[event.ID]event.Message
+	if ll, ok := h.b.Store.(store.LastMessageLister); ok {
+		if last, err = ll.LastMessages(r.Context()); err != nil {
 			h.b.fail(w, "list sessions", err)
 			return
 		}
@@ -103,7 +111,7 @@ func (h *handlers) ListSessions(w http.ResponseWriter, r *http.Request, params g
 			continue
 		}
 		if visible(p, s) {
-			out = append(out, withUsage(h.session(s), usage, s.ID))
+			out = append(out, withLastMessage(withUsage(h.session(s), usage, s.ID), last, s.ID))
 		}
 	}
 	writeJSON(w, http.StatusOK, struct {
@@ -582,18 +590,36 @@ func (h *handlers) session(s store.Session) gen.Session {
 	return out
 }
 
-// writeSession answers with one session and its totals, asked for that
-// session alone.
+// writeSession answers with one session, its totals and its last message,
+// asked for that session alone.
 func (h *handlers) writeSession(w http.ResponseWriter, r *http.Request, status int, s store.Session) {
-	var usage map[event.ID]event.Usage
+	var (
+		usage map[event.ID]event.Usage
+		last  map[event.ID]event.Message
+		err   error
+	)
 	if ul, ok := h.b.Store.(store.UsageLister); ok {
-		var err error
 		if usage, err = ul.SessionUsage(r.Context(), s.ID); err != nil {
 			h.b.fail(w, "get session", err)
 			return
 		}
 	}
-	writeJSON(w, status, withUsage(h.session(s), usage, s.ID))
+	if ll, ok := h.b.Store.(store.LastMessageLister); ok {
+		if last, err = ll.LastMessages(r.Context(), s.ID); err != nil {
+			h.b.fail(w, "get session", err)
+			return
+		}
+	}
+	writeJSON(w, status, withLastMessage(withUsage(h.session(s), usage, s.ID), last, s.ID))
+}
+
+// withLastMessage fills a session's preview. A session missing from the map,
+// or a nil map (a store that cannot read it), leaves it out.
+func withLastMessage(out gen.Session, last map[event.ID]event.Message, id event.ID) gen.Session {
+	if m, ok := last[id]; ok {
+		out.LastMessage = ptr(toGenMessage(m))
+	}
+	return out
 }
 
 // withUsage fills a session's totals from what the store summed. A nil map

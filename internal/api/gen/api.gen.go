@@ -1740,7 +1740,10 @@ type Session struct {
 	Id        string           `json:"id"`
 	Key       string           `json:"key"`
 	Kind      SessionKind      `json:"kind"`
-	Origin    Origin           `json:"origin"`
+
+	// LastMessage The newest user or assistant message of the transcript, as listMessages returns it; pending, tool and system messages are skipped. Absent when the session has none, when the store cannot read it, and on createSession.
+	LastMessage *Message `json:"last_message,omitempty"`
+	Origin      Origin   `json:"origin"`
 
 	// PromptTokens What the session's model calls used, summed over all its events under the one accounting rule (each call counted once, by the event types marked counted in the event reference). Absent, with the other totals, when the store cannot total it, and on createSession.
 	PromptTokens *int `json:"prompt_tokens,omitempty"`
