@@ -1,10 +1,12 @@
 # Release notes
 
-What the people who run HolaClaw should hear about the next release, written
-with each change and merged in the same PR. `just changelog` moves the notes
-that wait here to the top of the release's section of `CHANGELOG.md`, above
-the list of changes, and the release workflow publishes that section
-([DEVELOPMENT.md](../DEVELOPMENT.md), "Releasing").
+What the people who run HolaClaw should hear about a release, written with
+each change and merged in the same PR. The release workflow prints the notes
+added since the last release at the top of the release on GitHub, above the
+list of changes ([DEVELOPMENT.md](../DEVELOPMENT.md), "Releasing").
+
+The files stay here after their release. A release takes only the ones it
+adds, so an older note that is edited or removed changes no release.
 
 ## When a change gets one
 
@@ -14,9 +16,9 @@ the list of changes, and the release workflow publishes that section
 - It asks the reader to do something: migrate, change a setting, stop using
   what is now deprecated.
 - It adds something they would want to try and would not find from one line
-  of the changelog.
+  of the list of changes.
 
-Most changes get none: a fix says enough in its changelog entry, and a
+Most changes get none: a fix says enough in its entry of the list, and a
 refactor, a test or a CI change says nothing to a user.
 
 ## Format
@@ -38,6 +40,5 @@ guests should keep.
   changed.
 - Synthetic examples only: no real names, hosts or credentials.
 
-The notes of a release are printed in the order of their file names. Edit the
-section in `CHANGELOG.md` to reorder or reword them when the release is
-prepared.
+The notes of a release are printed in the order of their file names.
+`just release-notes vX.Y.Z` prints what a release tagged now would say.

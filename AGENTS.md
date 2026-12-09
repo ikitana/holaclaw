@@ -41,7 +41,7 @@ the doc for each part. The docs under `docs/` describe the code as it is.
 - Write commit messages in the [Conventional Commits](https://www.conventionalcommits.org/)
   format (`feat: ...`, `fix(scope): ...`).
 - The subject that lands on `main` (the PR title, on a squash merge) is the
-  release's changelog entry ([DEVELOPMENT.md](DEVELOPMENT.md), "Releasing").
+  release's entry in its notes ([DEVELOPMENT.md](DEVELOPMENT.md), "Releasing").
   Write it for someone upgrading: what changes for them, not how the code
   changed.
 - The type decides whether it is listed: `feat`, `fix`, `perf` and `docs`

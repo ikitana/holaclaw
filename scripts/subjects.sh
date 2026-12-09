@@ -2,7 +2,7 @@
 # Checks what a PR adds to the next release (DEVELOPMENT.md, "Releasing").
 #
 # What it lands on main is a Conventional Commit subject (AGENTS.md):
-# git-cliff leaves any other subject out of the changelog without a word. A
+# git-cliff leaves any other subject out of the release notes without a word. A
 # squash merge lands the PR's title, or the subject of its only commit; a
 # rebase merge lands every commit.
 #

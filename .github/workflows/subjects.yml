@@ -1,5 +1,5 @@
 # The title and the commits of a PR are Conventional Commit subjects
-# (AGENTS.md): one of them lands on main, where it is the changelog entry of
+# (AGENTS.md): one of them lands on main, where it is the entry of
 # the next release (DEVELOPMENT.md, "Releasing"). A breaking change among
 # them adds a release note.
 #
