@@ -101,14 +101,7 @@ func cmdConfigEdit(ctx context.Context, c *cli, cn *conn, in gen.ConfigEdit) err
 		return err
 	}
 	out, err := client.EditConfig(ctx, in)
-	var ce *api.ClientError
-	if errors.As(err, &ce) && len(ce.Problems) > 0 {
-		ps := make(config.Problems, 0, len(ce.Problems))
-		for _, p := range ce.Problems {
-			ps = append(ps, config.Problem{
-				Code: p.Code, Severity: config.SeverityError, File: p.File, Key: deref(p.Key), Message: p.Message, Hint: deref(p.Hint),
-			})
-		}
+	if ps := editProblems(err); len(ps) > 0 {
 		return ps
 	}
 	if err != nil {
@@ -120,6 +113,22 @@ func cmdConfigEdit(ctx context.Context, c *cli, cn *conn, in gen.ConfigEdit) err
 	}
 	_, _ = fmt.Fprintf(c.stdout, "%s changed; restart the daemon to apply it: holaclaw restart\n", in.File)
 	return nil
+}
+
+// editProblems is the config.Problems the daemon refused an edit for, when
+// err is such a refusal.
+func editProblems(err error) config.Problems {
+	var ce *api.ClientError
+	if !errors.As(err, &ce) {
+		return nil
+	}
+	ps := make(config.Problems, 0, len(ce.Problems))
+	for _, p := range ce.Problems {
+		ps = append(ps, config.Problem{
+			Code: p.Code, Severity: config.SeverityError, File: p.File, Key: deref(p.Key), Message: p.Message, Hint: deref(p.Hint),
+		})
+	}
+	return ps
 }
 
 // newConfigEnvCmd prints the keys an environment variable may set, with

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -15,11 +16,20 @@ import (
 
 	"holaclaw/internal/api"
 	"holaclaw/internal/api/gen"
+	"holaclaw/internal/config"
 )
 
 // loginPoll is how often a login is polled while the user acts on the code.
 // A var so a test can shorten it; it is not configuration.
 var loginPoll = 3 * time.Second
+
+// restartWait is how long `login codex` waits for the daemon it restarted,
+// and restartPoll how often it asks whether it is back. Vars for the tests,
+// as loginPoll.
+var (
+	restartWait = 30 * time.Second
+	restartPoll = 200 * time.Millisecond
+)
 
 // The login and logout commands have one subcommand per type, each with its
 // own flags. Both flows run inside the daemon — the single owner of the
@@ -43,7 +53,10 @@ func newLoginCodexCmd(c *cli) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "codex",
 		Short: "sign a codex provider in with a device code",
-		Args:  nameNotArg,
+		Long: "sign a codex provider in with a device code\n\n" +
+			"a provider the daemon does not have is added to config.toml through the\n" +
+			"daemon, which then restarts to read it",
+		Args: nameNotArg,
 	}
 	cn := c.connFlags(cmd)
 	// The daemon lists no providers by type, so there is no single one to
@@ -169,15 +182,18 @@ func loginLine(typ, name string) string {
 }
 
 // providerLogin runs a device-code login for a subscription provider (Codex).
+// A provider the daemon does not have is added to config.toml first.
 func providerLogin(ctx context.Context, c *cli, client *api.Client, provider string) error {
 	st, err := client.StartProviderLogin(ctx, provider)
-	if err != nil {
-		var ce *api.ClientError
-		if errors.As(err, &ce) && ce.Status == http.StatusNotFound {
-			return fmt.Errorf("no codex provider named %s on this daemon; pass --name <provider>\n"+
-				"add it to config.toml and restart `holaclaw run`:\n\n"+
-				"    [providers.%s]\n    type = \"codex\"\n    auth = \"subscription\"", provider, provider)
+	if notFound(err) {
+		if err := addCodexProvider(ctx, c, client, provider); err != nil {
+			return interrupted(ctx, err)
 		}
+		if st, err = client.StartProviderLogin(ctx, provider); notFound(err) {
+			return missingProvider(provider)
+		}
+	}
+	if err != nil {
 		return interrupted(ctx, err)
 	}
 	if st.UserCode != nil && st.VerificationUrl != nil {
@@ -206,6 +222,95 @@ func providerLogin(ctx context.Context, c *cli, client *api.Client, provider str
 			return nil
 		case gen.DeviceLoginStateFailed, gen.DeviceLoginStateNone:
 			return fmt.Errorf("%s: %s", provider, detailOr(st, "login failed"))
+		}
+	}
+}
+
+func notFound(err error) bool {
+	var ce *api.ClientError
+	return errors.As(err, &ce) && ce.Status == http.StatusNotFound
+}
+
+// missingProvider is what a login without its provider ends with when the
+// command cannot add it: the table to write by hand.
+func missingProvider(name string) error {
+	return fmt.Errorf("no codex provider named %s on this daemon; pass --name <provider>\n"+
+		"add it to config.toml and restart `holaclaw run`:\n\n"+
+		"    [providers.%s]\n    type = \"codex\"\n    auth = \"subscription\"", name, name)
+}
+
+// addCodexProvider gives the daemon the codex provider a login asked for and
+// it does not have: the table is written to config.toml through the config
+// API, unless the file already has it, and the daemon, which reads its
+// config only at start, is restarted. A name config.toml gives to a provider
+// of another type is an error, never overwritten, and an edit the daemon
+// does not make ends in missingProvider, with its reason as a note.
+func addCodexProvider(ctx context.Context, c *cli, client *api.Client, name string) error {
+	refused := func(err error) error {
+		var ce *api.ClientError
+		if !errors.As(err, &ce) {
+			return err
+		}
+		reason := printable(ce.Message)
+		if ps := editProblems(err); len(ps) > 0 {
+			reason = ps.Error()
+		}
+		_, _ = fmt.Fprintln(c.stderr, "note: the daemon did not add the provider: "+reason)
+		return missingProvider(name)
+	}
+	files, err := client.Config(ctx)
+	if err != nil {
+		return refused(err)
+	}
+	written := false
+	for _, f := range files.Files {
+		providers, _ := f.Values["providers"].(map[string]any)
+		p, ok := providers[name].(map[string]any)
+		if f.File != config.FileConfig || !ok {
+			continue
+		}
+		if typ, _ := p["type"].(string); typ != "codex" {
+			return fmt.Errorf("%q is a %s provider, not a codex one; pass --name <provider>", name, printable(typ))
+		}
+		written = true
+	}
+	if !written {
+		table := map[string]any{"type": "codex", "auth": "subscription"}
+		if _, err := client.EditConfig(ctx, gen.ConfigEdit{File: config.FileConfig, Set: &map[string]any{`providers."` + name + `"`: table}}); err != nil {
+			return refused(err)
+		}
+		_, _ = fmt.Fprintf(c.stderr, "added [providers.%s] to %s\n", name, config.FileConfig)
+	}
+
+	again := loginLine("codex", name)
+	if os.Getenv("HOLACLAW_CONTAINER") != "" {
+		return fmt.Errorf("[providers.%s] is in %s, and the daemon reads it only at start\n%w\nthen run `%s` again",
+			name, config.FileConfig, errInContainer, again)
+	}
+	before, err := client.Status(ctx)
+	if err == nil {
+		err = client.Restart(ctx)
+	}
+	if err != nil {
+		return fmt.Errorf("[providers.%s] is in %s, but the daemon did not restart to read it: %w\nrestart it, then run `%s` again",
+			name, config.FileConfig, err, again)
+	}
+	_, _ = fmt.Fprintln(c.stderr, "restarting the daemon, which reads its config at start…")
+	deadline := time.NewTimer(restartWait)
+	defer deadline.Stop()
+	tick := time.NewTicker(restartPoll)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			return fmt.Errorf("the daemon is not back after %s; once it runs, run `%s` again", restartWait, again)
+		case <-tick.C:
+		}
+		// The run id is new once the restarted daemon answers.
+		if st, err := client.Status(ctx); err == nil && st.RunId != before.RunId {
+			return nil
 		}
 	}
 }
