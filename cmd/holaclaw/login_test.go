@@ -6,12 +6,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"holaclaw/internal/api/gen"
+	"holaclaw/internal/config"
 )
 
 // loginReply is one answer of the fake daemon: a body, or an error.
@@ -428,17 +430,9 @@ func TestLoginCodex(t *testing.T) {
 
 	f = &loginFake{providers: []string{"work"}}
 	code, _, errOut = runCLI(t, "", "login", "codex", "--name", "work", "--addr", f.serve(t))
-	if code != 1 || !strings.Contains(errOut, "holaclaw: work: login failed\n") || !f.touched("/v1/credentials/work/login") {
+	// The daemon has the provider, so the config is neither read nor edited.
+	if code != 1 || !strings.Contains(errOut, "holaclaw: work: login failed\n") || !f.touched("/v1/credentials/work/login") || f.touched("/v1/config") {
 		t.Errorf("named: exit = %d, stderr = %q, calls = %v", code, errOut, f.calls)
-	}
-
-	f = &loginFake{providers: []string{"work"}}
-	code, _, errOut = runCLI(t, "", "login", "codex", "--addr", f.serve(t))
-	want := "holaclaw: no codex provider named codex on this daemon; pass --name <provider>\n" +
-		"add it to config.toml and restart `holaclaw run`:\n\n" +
-		"    [providers.codex]\n    type = \"codex\"\n    auth = \"subscription\"\n"
-	if code != 1 || errOut != want {
-		t.Errorf("404: exit = %d, stderr = %q", code, errOut)
 	}
 
 	// A pending login's detail is what the provider says the sign-in needs:
@@ -465,6 +459,280 @@ func TestLoginCodex(t *testing.T) {
 	// --phone belongs to whatsapp only.
 	if code, _, errOut := runCLI(t, "", "login", "codex", "--phone", "1"); code != 2 || !strings.Contains(errOut, "unknown flag: --phone") {
 		t.Errorf("--phone: exit = %d, stderr = %q", code, errOut)
+	}
+}
+
+// codexFake is a daemon without the codex provider a login names: it has
+// the config API and a restart, after which it knows the provider unless
+// lost is set.
+type codexFake struct {
+	providers map[string]any // the providers of config.toml on disk
+	config    loginReply     // the refusal of GET /config, when set
+	edit      string         // the refusal of PATCH /config as a JSON body, when set
+	editCode  int
+	restart   int  // the status of POST /restart; 202 when 0
+	down      bool // the restarted daemon never answers
+	lost      bool // the restarted daemon still lacks the provider
+
+	mu    sync.Mutex
+	calls []string
+	edits []gen.ConfigEdit
+	runs  int
+}
+
+func (f *codexFake) serve(t *testing.T) string {
+	t.Helper()
+	old, oldPoll := restartWait, restartPoll
+	restartWait, restartPoll = 200*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { restartWait, restartPoll = old, oldPoll })
+	fail := func(w http.ResponseWriter, status int, body any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		if s, ok := body.(string); ok {
+			_, _ = w.Write([]byte(s))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(body)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if r.URL.Path == "/v1/status" {
+			if f.down && f.runs > 0 {
+				fail(w, http.StatusServiceUnavailable, gen.Error{Code: "internal", Message: "down"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(gen.Status{RunId: "run-" + strings.Repeat("i", f.runs)})
+			return
+		}
+		f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/config":
+			if f.config.status != 0 {
+				fail(w, f.config.status, f.config.err)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(gen.ConfigFiles{
+				Files: []gen.ConfigFile{
+					{File: "channels.toml", Values: map[string]any{}},
+					{File: "config.toml", Values: map[string]any{"version": 1, "providers": f.providers}},
+				},
+				Overrides: []gen.ConfigOverride{},
+			})
+		case "PATCH /v1/config":
+			if f.edit != "" {
+				fail(w, f.editCode, f.edit)
+				return
+			}
+			var in gen.ConfigEdit
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			f.edits = append(f.edits, in)
+			_ = json.NewEncoder(w).Encode(gen.ConfigEdited{RestartRequired: true})
+		case "POST /v1/restart":
+			if f.restart != 0 {
+				fail(w, f.restart, gen.Error{Code: "not_implemented", Message: "restart is not available"})
+				return
+			}
+			f.runs++
+			w.WriteHeader(http.StatusAccepted)
+		default: // the provider's login: unknown until a restart
+			if f.runs == 0 || f.lost {
+				fail(w, http.StatusNotFound, gen.Error{Code: "not_found", Message: "not found"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(gen.DeviceLogin{State: gen.DeviceLoginStateDone})
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// called counts the calls of one "METHOD path".
+func (f *codexFake) called(call string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if c == call {
+			n++
+		}
+	}
+	return n
+}
+
+// byHand is what `login codex` ends with when it cannot add the provider.
+func byHand(name string) string {
+	return "holaclaw: no codex provider named " + name + " on this daemon; pass --name <provider>\n" +
+		"add it to config.toml and restart `holaclaw run`:\n\n" +
+		"    [providers." + name + "]\n    type = \"codex\"\n    auth = \"subscription\"\n"
+}
+
+// A provider the daemon lacks is added to config.toml through the config
+// API, the daemon restarted, and the login run.
+func TestLoginCodexAddsTheProvider(t *testing.T) {
+	fastPoll(t)
+	f := &codexFake{providers: map[string]any{"other": map[string]any{"type": "openai-compatible"}}}
+	code, out, errOut := runCLI(t, "", "login", "codex", "--addr", f.serve(t))
+	if code != 0 || out != "codex: logged in\n" {
+		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, out, errOut)
+	}
+	if !strings.HasPrefix(errOut, "added [providers.codex] to config.toml\nrestarting the daemon, which reads its config at start…\n") {
+		t.Errorf("stderr = %q", errOut)
+	}
+	want := map[string]any{`providers."codex"`: map[string]any{"type": "codex", "auth": "subscription"}}
+	if len(f.edits) != 1 || f.edits[0].File != "config.toml" || f.edits[0].Unset != nil ||
+		f.edits[0].Set == nil || !reflect.DeepEqual(*f.edits[0].Set, want) {
+		t.Errorf("edits = %+v, want one that sets %v", f.edits, want)
+	}
+	if f.called("POST /v1/restart") != 1 || f.called("POST /v1/credentials/codex/login") != 2 {
+		t.Errorf("calls = %v", f.calls)
+	}
+
+	// Another name, as --name gives it.
+	f = &codexFake{}
+	code, out, _ = runCLI(t, "", "login", "codex", "--name", "work", "--addr", f.serve(t))
+	if code != 0 || out != "work: logged in\n" || len(f.edits) != 1 || (*f.edits[0].Set)[`providers."work"`] == nil {
+		t.Errorf("named: exit = %d, stdout = %q, edits = %+v", code, out, f.edits)
+	}
+
+	// The table is in config.toml and the daemon started before it was: no
+	// edit, only the restart.
+	f = &codexFake{providers: map[string]any{"codex": map[string]any{"type": "codex", "auth": "subscription", "base_url": "http://127.0.0.1:1"}}}
+	code, out, errOut = runCLI(t, "", "login", "codex", "--addr", f.serve(t))
+	if code != 0 || out != "codex: logged in\n" || f.called("PATCH /v1/config") != 0 || f.called("POST /v1/restart") != 1 ||
+		strings.Contains(errOut, "added") {
+		t.Errorf("on disk: exit = %d, stdout = %q, stderr = %q, calls = %v", code, out, errOut, f.calls)
+	}
+}
+
+// Where the edit cannot be made the command ends as it did before there was
+// a config API, with the table to write by hand and the daemon's reason.
+func TestLoginCodexCannotAddTheProvider(t *testing.T) {
+	problems := `{"code":"bad_request","message":"the change does not validate; nothing was written","problems":[` +
+		`{"code":"CFG010","file":"config.toml","key":"providers.codex.auth","message":"auth \"subscription\" is not allowed here"}]}`
+	for _, tc := range []struct {
+		name string
+		f    *codexFake
+		note string
+	}{
+		{"config API off", &codexFake{config: refused(http.StatusForbidden, "forbidden",
+			"the config API is off (`server.config_api = false`): edit the config files on the host")},
+			"note: the daemon did not add the provider: the config API is off (`server.config_api = false`): edit the config files on the host\n"},
+		{"no config API", &codexFake{config: refused(http.StatusNotImplemented, "not_implemented", "the config API is not available")},
+			"note: the daemon did not add the provider: the config API is not available\n"},
+		{"file does not parse", &codexFake{config: refused(http.StatusConflict, "conflict", "config: the file does not parse; fix it by hand")},
+			"note: the daemon did not add the provider: config: the file does not parse; fix it by hand\n"},
+		{"hand-managed", &codexFake{editCode: http.StatusConflict,
+			edit: `{"code":"conflict","message":"config: the file is a symlink the daemon does not write: config.toml"}`},
+			"note: the daemon did not add the provider: config: the file is a symlink the daemon does not write: config.toml\n"},
+		{"problems", &codexFake{editCode: http.StatusBadRequest, edit: problems},
+			"note: the daemon did not add the provider: CFG010 error: config.toml: providers.codex.auth: auth \"subscription\" is not allowed here\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out, errOut := runCLI(t, "", "login", "codex", "--addr", tc.f.serve(t))
+			if code != 1 || out != "" || errOut != tc.note+byHand("codex") {
+				t.Errorf("exit = %d, stdout = %q, stderr =\n%s\nwant\n%s", code, out, errOut, tc.note+byHand("codex"))
+			}
+			if len(tc.f.edits) != 0 || tc.f.called("POST /v1/restart") != 0 {
+				t.Errorf("calls = %v, want no edit made and no restart", tc.f.calls)
+			}
+		})
+	}
+
+	// The restarted daemon still lacks it.
+	f := &codexFake{lost: true}
+	code, _, errOut := runCLI(t, "", "login", "codex", "--addr", f.serve(t))
+	if code != 1 || !strings.HasSuffix(errOut, byHand("codex")) || f.called("POST /v1/restart") != 1 {
+		t.Errorf("lost: exit = %d, stderr = %q, calls = %v", code, errOut, f.calls)
+	}
+}
+
+// A name config.toml gives to a provider of another type is not overwritten.
+func TestLoginCodexKeepsAnotherProvider(t *testing.T) {
+	f := &codexFake{providers: map[string]any{"codex": map[string]any{"type": "openai-compatible\x1b[2J", "base_url": "http://127.0.0.1:1"}}}
+	code, out, errOut := runCLI(t, "", "login", "codex", "--addr", f.serve(t))
+	if code != 1 || out != "" || errOut != "holaclaw: \"codex\" is a openai-compatible provider, not a codex one; pass --name <provider>\n" {
+		t.Errorf("exit = %d, stdout = %q, stderr = %q", code, out, errOut)
+	}
+	if f.called("PATCH /v1/config") != 0 || f.called("POST /v1/restart") != 0 {
+		t.Errorf("calls = %v, want neither an edit nor a restart", f.calls)
+	}
+}
+
+// The provider is written, and the restart is left to whoever can do it.
+func TestLoginCodexCannotRestart(t *testing.T) {
+	// In the container image it is the container that restarts.
+	t.Run("container", func(t *testing.T) {
+		t.Setenv("HOLACLAW_CONTAINER", "1")
+		f := &codexFake{}
+		code, out, errOut := runCLI(t, "", "login", "codex", "--name", "work", "--addr", f.serve(t))
+		want := "added [providers.work] to config.toml\n" +
+			"holaclaw: [providers.work] is in config.toml, and the daemon reads it only at start\n" +
+			"this is a container: restart it from the host instead (`docker restart <container>`), so that its entrypoint runs again\n" +
+			"then run `holaclaw login codex --name work` again\n"
+		if code != 1 || out != "" || errOut != want || len(f.edits) != 1 || f.called("POST /v1/restart") != 0 {
+			t.Errorf("exit = %d, stdout = %q, stderr = %q, calls = %v", code, out, errOut, f.calls)
+		}
+	})
+
+	t.Run("refused", func(t *testing.T) {
+		f := &codexFake{restart: http.StatusNotImplemented}
+		code, _, errOut := runCLI(t, "", "login", "codex", "--addr", f.serve(t))
+		if code != 1 || len(f.edits) != 1 ||
+			!strings.Contains(errOut, "holaclaw: [providers.codex] is in config.toml, but the daemon did not restart to read it: ") ||
+			!strings.Contains(errOut, "not_implemented") || !strings.HasSuffix(errOut, "\nrestart it, then run `holaclaw login codex` again\n") {
+			t.Errorf("exit = %d, stderr = %q, calls = %v", code, errOut, f.calls)
+		}
+	})
+
+	t.Run("not back", func(t *testing.T) {
+		f := &codexFake{down: true}
+		code, _, errOut := runCLI(t, "", "login", "codex", "--addr", f.serve(t))
+		if code != 1 || !strings.HasSuffix(errOut, "holaclaw: the daemon is not back after 200ms; once it runs, run `holaclaw login codex` again\n") ||
+			f.called("POST /v1/credentials/codex/login") != 1 {
+			t.Errorf("exit = %d, stderr = %q, calls = %v", code, errOut, f.calls)
+		}
+	})
+
+	// Ctrl-C while the daemon restarts is a quiet exit.
+	t.Run("interrupted", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		f := &codexFake{down: true}
+		addr := f.serve(t)
+		restartWait = time.Minute
+		go func() {
+			for f.called("POST /v1/restart") == 0 {
+				time.Sleep(time.Millisecond)
+			}
+			cancel()
+		}()
+		var out, errOut strings.Builder
+		code := run(ctx, []string{"login", "codex", "--addr", addr}, strings.NewReader(""), &out, &errOut)
+		if code != 130 || strings.Contains(errOut.String(), "holaclaw:") {
+			t.Errorf("exit = %d, stderr = %q; want 130 and quiet", code, errOut.String())
+		}
+	})
+}
+
+// Against a real daemon the table passes the validation of config.Apply and
+// lands in config.toml; this daemon was not started by `holaclaw run`, so it
+// cannot restart itself.
+func TestLoginCodexEditsTheConfigOfADaemon(t *testing.T) {
+	e := startDaemon(t, "", "")
+	for i, edited := range []bool{true, false} { // the second run finds the table on disk
+		code, _, errOut := runCLI(t, "", "login", "codex", "--config", e.dir)
+		if code != 1 || strings.Contains(errOut, "added [providers.codex] to config.toml\n") != edited ||
+			!strings.Contains(errOut, "the daemon did not restart to read it") {
+			t.Fatalf("run %d: exit = %d, stderr = %q", i, code, errOut)
+		}
+	}
+	cfg, err := config.Load(e.dir)
+	if err != nil {
+		t.Fatalf("the edited config does not load: %v", err)
+	}
+	if got := cfg.Providers["codex"]; got.Type != "codex" || got.Auth != "subscription" {
+		t.Errorf("providers.codex = %+v, want a codex provider with auth = subscription", got)
 	}
 }
 

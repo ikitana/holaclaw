@@ -133,6 +133,11 @@ tools    = true
 `context` is an estimate, because OpenAI does not publish the window sizes.
 Restart, then sign in with `holaclaw login codex` (section 3).
 
+`holaclaw login codex` writes the `[providers.codex]` table itself when the
+daemon has no such provider, and restarts the daemon to read it. In a
+container it writes the table and asks you to restart the container. It does
+not add the model.
+
 ### An OpenAI-compatible endpoint with an API key
 
 This covers OpenAI's API, OpenRouter, and any other endpoint that speaks the
