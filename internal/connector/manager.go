@@ -79,10 +79,13 @@ type Manager struct {
 	refused map[string]bool // issuers that refused the metadata document
 }
 
-// conn is one connector. Lock order: refreshMu, then mu, then Manager.mu.
-// Network calls never run under mu.
+// conn is one connector. Lock order: listMu, then refreshMu, then mu, then
+// Manager.mu. Network calls never run under mu.
 type conn struct {
-	id        string
+	id string
+	// listMu serializes tools/list with the write of its answer, so an
+	// older listing never replaces a newer one.
+	listMu    sync.Mutex
 	refreshMu sync.Mutex // serializes refreshes and the code exchange
 
 	mu       sync.Mutex

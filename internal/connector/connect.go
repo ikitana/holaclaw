@@ -734,6 +734,8 @@ func expiry(t time.Time) *time.Time {
 // refreshInfo reads the server name and tools from cl into c's row. With
 // force the row is written even when cl is not c's client yet.
 func (m *Manager) refreshInfo(ctx context.Context, c *conn, cl *mcp.Client, force bool) error {
+	c.listMu.Lock()
+	defer c.listMu.Unlock()
 	listed, err := cl.ListTools(ctx)
 	if err != nil {
 		return err

@@ -354,6 +354,32 @@ func TestOpenServerListChanged(t *testing.T) {
 	eventually(t, "the new tool list", func() bool { tools, _ := h.m.Tools("homes"); return len(tools) == 2 })
 }
 
+// Listings of one connector never overlap, so a slow one cannot write its
+// older answer over a newer one: a check waits for the listing in flight.
+func TestListingsSerialized(t *testing.T) {
+	t.Parallel()
+	h := openConnectors(t, "homes")
+	c := h.conn("homes")
+	c.listMu.Lock() // a listing in flight
+	h.srv.SetTools(mcptest.TextTool("echo", "hello"), mcptest.TextTool("two", "2"))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.m.Check(h.ctx)
+	}()
+	select {
+	case <-done:
+		c.listMu.Unlock()
+		t.Fatal("the check listed during another listing")
+	case <-time.After(200 * time.Millisecond):
+	}
+	c.listMu.Unlock()
+	<-done
+	if tools, _ := h.m.Tools("homes"); len(tools) != 2 {
+		t.Fatalf("tools = %+v", tools)
+	}
+}
+
 // A redial while a trailing refresh is due: the change seen by the new
 // client is listed from it once the interval ends, and the old client is
 // never asked. A client that is not the connector's arms nothing.

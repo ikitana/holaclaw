@@ -491,6 +491,8 @@ func (m *Manager) toolsChanged(c *conn, cl *mcp.Client) {
 // refreshTools lists cl's tools into c's cache row, when cl is still c's
 // client.
 func (m *Manager) refreshTools(ctx context.Context, c *conn, cl *mcp.Client) error {
+	c.listMu.Lock()
+	defer c.listMu.Unlock()
 	listed, err := cl.ListTools(ctx)
 	if err != nil {
 		return err
