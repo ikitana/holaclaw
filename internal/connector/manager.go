@@ -170,7 +170,7 @@ func New(ctx context.Context, o Options) (*Manager, error) {
 // check to settle.
 func (m *Manager) startState(c *conn) (store.ConnectorState, string) {
 	r := c.row
-	if c.cfg.Auth == "bearer" {
+	if c.cfg.Auth == config.ConnectorAuthBearer {
 		key, _ := m.o.Secrets.Get(secrets.Connectors, c.id, secrets.ConnectorAccessToken)
 		switch {
 		case key == "":
@@ -179,7 +179,7 @@ func (m *Manager) startState(c *conn) (store.ConnectorState, string) {
 			return store.ConnectorPending, ""
 		}
 	}
-	if c.cfg.Auth == "oauth" {
+	if c.cfg.Auth == config.ConnectorAuthOAuth {
 		am := parseAuthMeta(r.AuthMeta)
 		tok, _ := m.o.Secrets.Get(secrets.Connectors, c.id, secrets.ConnectorRefreshToken)
 		if access, _ := m.o.Secrets.Get(secrets.Connectors, c.id, secrets.ConnectorAccessToken); access != "" {
@@ -452,7 +452,7 @@ func (m *Manager) dial(ctx context.Context, c *conn, cfg config.Connector) (*mcp
 			m.toolsChanged(c, cl)
 		}
 	}
-	if cfg.Auth == "oauth" || cfg.Auth == "bearer" {
+	if cfg.Auth == config.ConnectorAuthOAuth || cfg.Auth == config.ConnectorAuthBearer {
 		o.Token = m.tokenSource(c)
 	}
 	cl, err := mcp.Dial(ctx, o)

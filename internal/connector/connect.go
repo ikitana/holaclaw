@@ -128,7 +128,7 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (Started, error) 
 		}
 		return Started{}, err
 	}
-	if r.Auth == "bearer" {
+	if r.Auth == config.ConnectorAuthBearer {
 		return m.openBearer(ctx, c, in, r.Token)
 	}
 	return m.open(ctx, c, in, r.RedirectURI)
@@ -167,11 +167,11 @@ func (m *Manager) Reconnect(ctx context.Context, id string, r ReconnectRequest) 
 		cfg, in.create, in.secret = old.cfg, old.create, old.secret
 		in.prevState, in.prevDetail = old.prevState, old.prevDetail
 	}
-	if cfg.Auth == "none" && old == nil {
+	if cfg.Auth == config.ConnectorAuthNone && old == nil {
 		c.mu.Unlock()
 		return m.redialOpen(ctx, c)
 	}
-	if cfg.Auth == "bearer" {
+	if cfg.Auth == config.ConnectorAuthBearer {
 		c.mu.Unlock()
 		return m.redialBearer(ctx, c)
 	}
@@ -210,11 +210,11 @@ func (m *Manager) open(ctx context.Context, c *conn, in *intent, redirect string
 	switch {
 	case err != nil:
 		return Started{}, m.failOpen(ctx, c, in, DetailUnreachable, fmt.Errorf("%w: %s", ErrUnreachable, cause(err)))
-	case cl != nil && cfg.Auth != "oauth":
+	case cl != nil && cfg.Auth != config.ConnectorAuthOAuth:
 		return m.finishOpen(ctx, c, in, cl)
 	case cl != nil:
 		_ = cl.Close() // auth = "oauth" on a server that answered without a token: look for metadata
-	case cfg.Auth == "none":
+	case cfg.Auth == config.ConnectorAuthNone:
 		return Started{}, m.failOpen(ctx, c, in, DetailAuthMismatch, ErrAuthMismatch)
 	}
 	if redirect == "" {
@@ -246,7 +246,7 @@ func (m *Manager) open(ctx context.Context, c *conn, in *intent, redirect string
 	if c.deleted || c.intent != in {
 		return Started{}, ErrNoIntent
 	}
-	in.cfg.Auth = "oauth"
+	in.cfg.Auth = config.ConnectorAuthOAuth
 	in.meta, in.ident, in.auth = meta, ident, auth
 	in.expires = m.now().Add(IntentTTL)
 	in.ready = true
@@ -283,7 +283,7 @@ func (m *Manager) openBearer(ctx context.Context, c *conn, in *intent, key strin
 // openFailure is connectFailure for cfg: on a bearer connector a 401 is the
 // server's answer to the key.
 func openFailure(cfg config.Connector, err error) (string, error) {
-	if cfg.Auth == "bearer" && errors.Is(err, mcp.ErrUnauthorized) {
+	if cfg.Auth == config.ConnectorAuthBearer && errors.Is(err, mcp.ErrUnauthorized) {
 		return DetailKeyRejected, ErrKeyRejected
 	}
 	return connectFailure(err)
@@ -293,7 +293,7 @@ func openFailure(cfg config.Connector, err error) (string, error) {
 // open server answers both and its client is returned; a protected one
 // answers 401 to either, and its WWW-Authenticate starts discovery.
 func (m *Manager) probe(ctx context.Context, c *conn, cfg config.Connector) (*mcp.Client, string, error) {
-	cl, err := m.dial(ctx, c, config.Connector{URL: cfg.URL, Auth: "none", AllowInsecureTransport: cfg.AllowInsecureTransport})
+	cl, err := m.dial(ctx, c, config.Connector{URL: cfg.URL, Auth: config.ConnectorAuthNone, AllowInsecureTransport: cfg.AllowInsecureTransport})
 	var ue *mcp.UnauthorizedError
 	if errors.As(err, &ue) {
 		return nil, ue.WWWAuthenticate, nil
@@ -372,8 +372,8 @@ func (m *Manager) finishOpen(ctx context.Context, c *conn, in *intent, cl *mcp.C
 		m.endIntentLocked(ctx, c, in, DetailUnreachable)
 		return Started{}, ErrNotFound
 	}
-	if in.cfg.Auth != "bearer" {
-		in.cfg.Auth = "none"
+	if in.cfg.Auth != config.ConnectorAuthBearer {
+		in.cfg.Auth = config.ConnectorAuthNone
 	}
 	if err := m.writeEntry(in.cfg); err != nil {
 		go func() { _ = cl.Close() }()
@@ -861,21 +861,21 @@ func validCreate(r CreateRequest) error {
 		return fmt.Errorf("%w: id must be [a-z0-9-], at most 32 characters", ErrInvalid)
 	case !validURL(r.URL, r.AllowInsecureTransport):
 		return fmt.Errorf("%w: url must be https, or http on a loopback host without allow_insecure_transport", ErrInvalid)
-	case r.Auth != "" && r.Auth != "none" && r.Auth != "oauth" && r.Auth != "bearer":
+	case r.Auth != "" && r.Auth != config.ConnectorAuthNone && r.Auth != config.ConnectorAuthOAuth && r.Auth != config.ConnectorAuthBearer:
 		return fmt.Errorf("%w: auth must be none, oauth or bearer", ErrInvalid)
-	case r.Auth == "bearer" && !validToken(r.Token):
+	case r.Auth == config.ConnectorAuthBearer && !validToken(r.Token):
 		return fmt.Errorf("%w: auth = \"bearer\" needs a token of visible ASCII, at most %d bytes", ErrInvalid, maxToken)
-	case r.Auth != "bearer" && r.Token != "":
+	case r.Auth != config.ConnectorAuthBearer && r.Token != "":
 		return fmt.Errorf("%w: token needs auth = \"bearer\"", ErrInvalid)
-	case r.Auth == "bearer" && (r.Scopes != nil || r.ClientID != ""):
+	case r.Auth == config.ConnectorAuthBearer && (r.Scopes != nil || r.ClientID != ""):
 		return fmt.Errorf("%w: auth = \"bearer\" takes no scopes or client_id", ErrInvalid)
 	case r.Scopes != nil && !validScopes(r.Scopes):
 		return fmt.Errorf("%w: bad scopes", ErrInvalid)
 	case r.ClientSecret != "" && r.ClientID == "":
 		return fmt.Errorf("%w: client_secret needs client_id", ErrInvalid)
-	case r.ClientID != "" && (r.Auth == "none" || !printable(r.ClientID)):
+	case r.ClientID != "" && (r.Auth == config.ConnectorAuthNone || !printable(r.ClientID)):
 		return fmt.Errorf("%w: bad client_id", ErrInvalid)
-	case r.Auth == "oauth" && r.RedirectURI == "":
+	case r.Auth == config.ConnectorAuthOAuth && r.RedirectURI == "":
 		return fmt.Errorf("%w: redirect_uri is required", ErrInvalid)
 	case r.RedirectURI != "" && !validRedirect(r.RedirectURI):
 		return errBadRedirect

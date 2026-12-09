@@ -20,6 +20,7 @@ import (
 
 	"holaclaw/internal/api"
 	"holaclaw/internal/api/gen"
+	"holaclaw/internal/config"
 	"holaclaw/internal/connector"
 	"holaclaw/internal/connector/oauth"
 )
@@ -75,9 +76,9 @@ func newConnectorsCmd(c *cli) *cobra.Command {
 	co.flags(create, "every scope the server offers")
 	create.RunE = func(cmd *cobra.Command, args []string) error {
 		switch {
-		case *auth != "" && *auth != "none" && *auth != "oauth" && *auth != "bearer":
+		case *auth != "" && *auth != config.ConnectorAuthNone && *auth != config.ConnectorAuthOAuth && *auth != config.ConnectorAuthBearer:
 			return usagef(cmd, "--auth must be none, oauth or bearer")
-		case (*auth == "bearer") != *tokenStdin:
+		case (*auth == config.ConnectorAuthBearer) != *tokenStdin:
 			return usagef(cmd, "--auth bearer and --token-stdin go together")
 		case *tokenStdin && co.secretStdin:
 			return usagef(cmd, "--token-stdin and --client-secret-stdin both read stdin")

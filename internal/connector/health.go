@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"holaclaw/internal/auth/secrets"
+	"holaclaw/internal/config"
 	"holaclaw/internal/connector/mcp"
 	"holaclaw/internal/connector/oauth"
 	"holaclaw/internal/event"
@@ -55,7 +56,7 @@ func (m *Manager) check(ctx context.Context, c *conn) {
 	c.mu.Lock()
 	m.sweepLocked(ctx, c)
 	skip := c.deleted || !c.inConfig || c.intent != nil || c.row.State == store.ConnectorExpired
-	oauthAuth := c.cfg.Auth == "oauth"
+	oauthAuth := c.cfg.Auth == config.ConnectorAuthOAuth
 	c.mu.Unlock()
 	if skip {
 		return
@@ -162,7 +163,7 @@ func (m *Manager) checkFailed(ctx context.Context, c *conn, err error, detail st
 		c.mu.Lock()
 		auth := c.cfg.Auth
 		c.mu.Unlock()
-		if auth != "oauth" {
+		if auth != config.ConnectorAuthOAuth {
 			m.unauthorized(ctx, c, auth)
 			return
 		}
@@ -201,7 +202,7 @@ func (m *Manager) failed(ctx context.Context, c *conn, detail string) {
 // reported, never guessed around.
 func (m *Manager) unauthorized(ctx context.Context, c *conn, auth string) {
 	state, detail := store.ConnectorDegraded, DetailOpenUnauthorized
-	if auth == "bearer" {
+	if auth == config.ConnectorAuthBearer {
 		state, detail = store.ConnectorExpired, DetailKeyRejected
 	}
 	c.mu.Lock()
@@ -218,7 +219,7 @@ func (m *Manager) unauthorized(ctx context.Context, c *conn, auth string) {
 // runs it again.
 func (m *Manager) withRefresh(ctx context.Context, c *conn, f func() error) error {
 	c.mu.Lock()
-	gen, isOAuth := c.gen, c.cfg.Auth == "oauth"
+	gen, isOAuth := c.gen, c.cfg.Auth == config.ConnectorAuthOAuth
 	c.mu.Unlock()
 	err := f()
 	if !isOAuth || !errors.Is(err, mcp.ErrUnauthorized) {
@@ -240,7 +241,7 @@ func (m *Manager) client(ctx context.Context, c *conn) (*mcp.Client, error) {
 		return cl, nil
 	}
 	cl, err := m.dial(ctx, c, cfg)
-	if errors.Is(err, mcp.ErrUnauthorized) && cfg.Auth == "oauth" {
+	if errors.Is(err, mcp.ErrUnauthorized) && cfg.Auth == config.ConnectorAuthOAuth {
 		if rerr := m.refresh(ctx, c, gen); rerr != nil {
 			return nil, rerr
 		}
@@ -411,7 +412,7 @@ func (m *Manager) CallTool(ctx context.Context, id, tool string, args json.RawMe
 	}
 	cl, err := m.client(ctx, c)
 	if err != nil {
-		if errors.Is(err, mcp.ErrUnauthorized) && auth == "bearer" {
+		if errors.Is(err, mcp.ErrUnauthorized) && auth == config.ConnectorAuthBearer {
 			m.unauthorized(ctx, c, auth)
 			return mcp.Result{}, &StateError{ID: id, State: store.ConnectorExpired}
 		}
@@ -428,9 +429,9 @@ func (m *Manager) CallTool(ctx context.Context, id, tool string, args json.RawMe
 		if errors.As(err, &se) {
 			return mcp.Result{}, se
 		}
-		if errors.Is(err, mcp.ErrUnauthorized) && auth != "oauth" {
+		if errors.Is(err, mcp.ErrUnauthorized) && auth != config.ConnectorAuthOAuth {
 			m.unauthorized(ctx, c, auth)
-			if auth == "bearer" {
+			if auth == config.ConnectorAuthBearer {
 				return mcp.Result{}, &StateError{ID: id, State: store.ConnectorExpired}
 			}
 		}

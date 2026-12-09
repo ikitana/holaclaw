@@ -58,6 +58,13 @@ type Connector struct {
 	AllowInsecureTransport bool
 }
 
+// The values of Connector.Auth.
+const (
+	ConnectorAuthNone   = "none"
+	ConnectorAuthOAuth  = "oauth"
+	ConnectorAuthBearer = "bearer"
+)
+
 // connectorID is the shape of a connector id: it becomes the prefix of every
 // tool name the connector registers, `<id>.<tool>` (docs/connectors.md §5).
 var connectorID = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
