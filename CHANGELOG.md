@@ -1,8 +1,9 @@
 # Changelog
 
 What changed in each HolaClaw release. `just changelog` writes each section
-from the commit subjects on `main`, and the release workflow publishes it as
-the notes of the release.
+from the release notes merged with the changes (`release-notes/`) and the
+commit subjects on `main`, and the release workflow publishes it as the notes
+of the release.
 
 ## v1.2.0 (2026-12-04)
 

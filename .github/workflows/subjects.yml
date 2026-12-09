@@ -1,0 +1,29 @@
+# The title and the commits of a PR are Conventional Commit subjects
+# (AGENTS.md): one of them lands on main, where it is the changelog entry of
+# the next release (DEVELOPMENT.md, "Releasing"). A breaking change among
+# them adds a release note.
+#
+# Apart from ci.yml so that it also runs when the title is edited, without
+# running the build and the tests again.
+name: subjects
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  subjects:
+    runs-on: ubuntu-latest
+    steps:
+      # The whole history: the commits of the PR are read from it.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: scripts/subjects.sh "$BASE..$HEAD" "$TITLE"

@@ -40,6 +40,22 @@ the doc for each part. The docs under `docs/` describe the code as it is.
 - Do not commit, push or rewrite history unless you are asked to.
 - Write commit messages in the [Conventional Commits](https://www.conventionalcommits.org/)
   format (`feat: ...`, `fix(scope): ...`).
+- The subject that lands on `main` (the PR title, on a squash merge) is the
+  release's changelog entry ([DEVELOPMENT.md](DEVELOPMENT.md), "Releasing").
+  Write it for someone upgrading: what changes for them, not how the code
+  changed.
+- The type decides whether it is listed: `feat`, `fix`, `perf` and `docs`
+  are, the rest are not. Pick it by what a user sees, not by what the diff
+  looks like.
+- A change that users should hear more about than one line gets a release
+  note, `release-notes/<short-name>.md`, in the same PR: it asks them to do
+  something, or adds something they would want to try. Most changes get
+  none. [release-notes/README.md](release-notes/README.md) has the criteria
+  and the format.
+- A change that makes a working setup behave differently (a removed or
+  renamed config key, flag, endpoint or event, a changed default) is
+  breaking: `!` in the subject, and a release note that says what to do
+  about it. CI fails a breaking change without one.
 - Do not add AI attribution anywhere: no `Co-Authored-By: Claude ...` or
   similar trailers on commits, and no "Generated with ..." footers or other
   AI credits in issues, pull requests, comments or reviews.

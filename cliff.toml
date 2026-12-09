@@ -1,5 +1,5 @@
-# git-cliff writes CHANGELOG.md and the notes of each GitHub release from the
-# Conventional Commit subjects on main (DEVELOPMENT.md, "Releasing"). It reads
+# git-cliff writes the list of changes in CHANGELOG.md and in the notes of
+# each GitHub release from the Conventional Commit subjects on main (DEVELOPMENT.md, "Releasing"). It reads
 # the git history only: no GitHub API, no token.
 
 [changelog]
@@ -7,11 +7,13 @@ header = """
 # Changelog
 
 What changed in each HolaClaw release. `just changelog` writes each section
-from the commit subjects on `main`, and the release workflow publishes it as
-the notes of the release.
+from the release notes merged with the changes (`release-notes/`) and the
+commit subjects on `main`, and the release workflow publishes it as the notes
+of the release.
 """
-# One section per release. A breaking change is listed once, at the top, with
-# the text of its `BREAKING CHANGE:` footer when the commit has one.
+# One section per release. A breaking change is listed once, at the top: what
+# to do about it is in its release note, which scripts/changelog.sh puts
+# above the list.
 body = """
 {%- macro entry(commit) -%}
 {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.message | split(pat="\n") | first | trim }}
@@ -24,10 +26,6 @@ body = """
 
 {% for commit in breaking -%}
 - {{ self::entry(commit=commit) }}
-{%- if commit.breaking_description and commit.breaking_description != commit.message %}
-
-  {{ commit.breaking_description | trim | replace(from="\n", to="\n  ") }}
-{%- endif %}
 {% endfor -%}
 {% endif -%}
 {% for group, commits in commits | filter(attribute="breaking", value=false) | group_by(attribute="group") %}
