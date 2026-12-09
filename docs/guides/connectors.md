@@ -246,7 +246,8 @@ pass it to `holaclaw connectors code` as in §3.2.
 
 - `--auth none` or `--auth oauth` states what you expect. Without it,
   holaclaw uses what the server answers. Given, a server that disagrees fails
-  the create with `server does not use the requested auth`.
+  the create with `server does not use the requested auth`. `--auth bearer`
+  is for a server with a static API key (§3.5).
 - `--scopes a,b` asks for these scopes only, comma separated, for example
   `--scopes issues:read`. Without it, the scopes the server asks for when it
   answers without a sign-in, or else every scope it offers. A `reconnect`
@@ -287,6 +288,31 @@ pass it to `holaclaw connectors code` as in §3.2.
   verify, for example `http://10.0.4.20:8765/mcp`. The connector keeps it
   as `allow_insecure_transport = true`. Anyone on the way can read the
   traffic, a sign-in token included; the sign-in itself always needs https.
+
+### 3.5 A server with a static API key
+
+Some servers, internal ones especially, have no sign-in: they take an API
+key as `Authorization: Bearer <key>`. `inspect` cannot tell them apart from
+a broken OAuth server (it fails with `discovery failed`), so you say it with
+`--auth bearer`, and pipe the key in with `--token-stdin`:
+
+```
+pass show crm/mcp-key | holaclaw connectors create crm https://crm.internal.example/mcp \
+  --auth bearer --token-stdin
+```
+
+The key never goes on the command line, and never `echo` it into the pipe.
+The daemon stores it in `auth.toml` as `access_token` under
+`[connectors.crm]`, checks the server with it and prints:
+
+```
+crm: connected to example-crm
+```
+
+A key the server refuses fails the create with
+`crm: the server refused the key`, and nothing is kept. There are no scopes
+and no `--client-id`: the key is all the server knows. To change it later,
+see §7.
 
 The client id goes to `connectors.toml`; the tokens and the secret go to
 `auth.toml`, which no API answer, trace or prompt ever shows.
@@ -563,6 +589,21 @@ issuer or client`: run it again with the secret on stdin:
 holaclaw connectors reconnect corp --client-secret-stdin < ~/.config/corp-mcp-secret
 ```
 
+**A static API key.** The daemon cannot renew a key. When the server answers
+"unauthorized" to it, on a health check or on an agent's call, the connector
+is `expired` with `key_rejected` at once, and every call answers the agent
+"connector crm needs to be reconnected by an admin". Store the new key, then
+reconnect, which reads `auth.toml` again and checks the server with it:
+
+```
+pass show crm/mcp-key | holaclaw auth set connectors.crm access_token
+holaclaw connectors reconnect crm
+```
+
+Do the same to rotate a key that still works. `reconnect` prints
+`crm: connected to example-crm`, or `crm: the server refused the key` and
+leaves the connector `expired`.
+
 **An open server.** There is no sign-in: `reconnect` runs one health check
 at once and prints the state after it, such as `weather: connected to
 example-weather`. One failed check does not change the state (it takes three
@@ -579,7 +620,7 @@ version = 1
 
 [connectors.tracker]
 url    = "https://mcp.example.com/mcp"
-auth   = "oauth"                    # or "none" for an open server
+auth   = "oauth"                    # or "none" for an open server, "bearer" for an API key
 scopes = ["issues:read"]            # optional; absent = the server's default
 # client_id = "my-app-id"           # only for a pre-registered app
 ```
@@ -589,6 +630,11 @@ entry connects on the first check, right after the start. An
 `auth = "oauth"` entry has no credentials yet: `status` shows it `expired`
 with `needs_reconnect`, and `holaclaw connectors reconnect tracker` gives it
 its first sign-in (with `--client-secret-stdin` if its app has a secret).
+An `auth = "bearer"` entry takes no `scopes` or `client_id`, and its key is
+not in this file: store it with
+`holaclaw auth set connectors.<id> access_token` before the restart and it
+connects on the first check. Without the key it is `expired` with
+`needs_reconnect`: store it, then `reconnect` or restart.
 
 The daemon rewrites `connectors.toml` whole when it changes it: other entries
 and their keys, `trusted` included, are kept, but comments are not, and the
@@ -720,6 +766,8 @@ findings today. Each line reads `<rule> <severity>: <file>: <key>: <message>
 | `CFG011` error | `CFG011 error: connectors.toml: connectors.memory: connector id "memory" is a built-in tool or group name (fix: choose another id)` | An id in `connectors.toml` that is a built-in tool or group name. | Rename it, as above. |
 | `BUD002` warning | `BUD002 warning: agents/main/agent.toml: connectors: connector tools are <n> tokens, over 1/4 of the <model> window (<window>) (fix: grant fewer connectors, or use a model with a larger window)` | The agent's connector tools take more than a quarter of its chat model's window. Counted from the tool lists the daemon cached. | Grant fewer connectors, or use a model with a larger window. |
 | `CON001` error | ``CON001 error: connectors.toml: connectors.tracker.auth: connector "tracker" has auth = "oauth" but no grant in auth.toml (fix: run `holaclaw connectors reconnect tracker`)`` | An `auth = "oauth"` connector has no `access_token` in `auth.toml`: the sign-in was never finished, or its entry was removed. | Sign in again with `holaclaw connectors reconnect tracker`. |
+| `CON001` error | ``CON001 error: connectors.toml: connectors.crm.auth: connector "crm" has auth = "bearer" but no access_token in auth.toml (fix: run `holaclaw auth set connectors.crm access_token`, then `holaclaw connectors reconnect crm`)`` | An `auth = "bearer"` connector has no key in `auth.toml`: it was written by hand without one, or its entry was removed. | Store the key and reconnect (§7). |
+| `CON002` warning | ``CON002 warning: connectors.toml: connectors.crm: connector "crm" is expired: the server refused its key, or it has none (fix: run `holaclaw auth set connectors.crm access_token`, then `holaclaw connectors reconnect crm`)`` | The server answered "unauthorized" to the key of an `auth = "bearer"` connector, or the connector has none, so the daemon marked it `expired` (§7). | Store a key the server takes and reconnect (§7). |
 | `CON002` warning | ``CON002 warning: connectors.toml: connectors.tracker: connector "tracker" is expired: its sign-in can no longer be refreshed (fix: run `holaclaw connectors reconnect tracker`)`` | The server refused the refresh token, so the daemon marked the connector `expired` (§8). | Sign in again with `holaclaw connectors reconnect tracker`. |
 | `CON002` warning | ``CON002 warning: connectors.toml: connectors.tracker: connector "tracker" is degraded: ping_failed (fix: run `holaclaw connectors show tracker`; reconnect if it persists)`` | Three health checks in a row failed, so the daemon marked the connector `degraded` (§8). The word after the colon is the row's `detail`, left out when there is none. Calls still try the server. | Look at `holaclaw connectors show tracker`; if the server stays down or refuses, reconnect. |
 | `CON003` error | `CON003 error: connectors.toml: connectors.tracker.url: "http://tracker.example.com/mcp" sends the connector's results and tokens in clear text (fix: use an https URL, or a loopback address)` | The connector URL is plain `http` on a host that is not loopback, whatever its `auth`, and the entry has no `allow_insecure_transport = true`. `create` refuses such a URL without `--allow-insecure-transport`, so it comes from a hand edit of `connectors.toml`. | Put an `https` URL in `connectors.toml`, or a loopback one such as `http://127.0.0.1:8080/mcp`, and restart the daemon. For an `oauth` connector, then run `holaclaw connectors reconnect tracker`: a token is bound to one URL. |
@@ -773,7 +821,8 @@ connector (`tracker: …`). Config errors are the exception: they print as
 | `refresh_rejected` | The service rejected the refresh: the sign-in is dead (`expired`). | `reconnect` (§7). |
 | `unauthorized` | The server still answered "unauthorized" after a refresh. | `reconnect`. |
 | `open_server_unauthorized` | A server connected as open now asks for a sign-in. | Delete it and create it again (§8). |
-| `needs_reconnect` | An OAuth entry with no credentials, such as one written by hand. | `reconnect` (§7). |
+| `key_rejected` | The server refused the API key of an `auth = "bearer"` connector (`expired`). | Store a new key and `reconnect` (§7). |
+| `needs_reconnect` | An OAuth entry with no credentials, such as one written by hand, or an `auth = "bearer"` one with no key. | `reconnect` (§7); for a key, store it first. |
 | `url_changed` | The URL changed and the tokens belong to the old one. | `reconnect` (§7). |
 | `config_write_failed` | `connectors.toml` or `auth.toml` could not be written. | Check the files and their directory are writable; not a symlink (§9). |
 | `cache_write_failed` | The daemon's database could not be written. | Check the data directory (`holaclaw check`, `DAT001`). |
@@ -804,6 +853,9 @@ connector (`tracker: …`). Config errors are the exception: they print as
 | `tracker: invalid request: client_secret needs client_id` | `create --client-secret-stdin` without `--client-id`. | Add `--client-id`. |
 | `tracker: invalid request: client_secret needs a pre-registered client_id` | `reconnect --client-secret-stdin` on a connector with no `client_id` in `connectors.toml`. | Drop `--client-secret-stdin`, or add `client_id` to the entry by hand and restart. |
 | `--client-secret-stdin: stdin is empty` | Nothing was piped in. | Pipe the secret (§3.4). |
+| `crm: the server refused the key` | The server answered "unauthorized" to the API key, from `create --auth bearer` or from `reconnect`. | Check the key; after a `reconnect`, store the right one first (§7). |
+| `--auth bearer and --token-stdin go together` | One was given without the other. | Give both, and pipe the key (§3.5). |
+| `--token-stdin: stdin is empty` | Nothing was piped in. | Pipe the key (§3.5). |
 | `tracker: degraded (server_unreachable)` | The sign-in worked, but the server failed right after. The credentials are kept. | Wait for the next check (§8). |
 | `--listen: ports 26500 to 26504 on 127.0.0.1 are all in use; free one, or run without --listen` | Five other listeners. | Free a port, or use the default mode. |
 | `the authorization expired before the browser came back; run the command again` | `--listen` waited 15 minutes. | Run the command again. |

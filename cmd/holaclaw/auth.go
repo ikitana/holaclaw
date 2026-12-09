@@ -27,7 +27,7 @@ import (
 func newAuthCmd(c *cli) *cobra.Command {
 	cmd := &cobra.Command{Use: "auth", Short: "manage the secrets in auth.toml"}
 	set := &cobra.Command{
-		Use:   "set <providers|channels>.<name> <key> [value]",
+		Use:   "set <providers|channels|connectors>.<name> <key> [value]",
 		Short: "store one secret",
 		Long: "store one secret\n\n" +
 			"with no value the secret is read from stdin: printf %s \"$KEY\" | holaclaw auth set providers.openrouter api_key\n" +

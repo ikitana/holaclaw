@@ -262,7 +262,7 @@ usage: holaclaw auth
 store one secret
 
 ```
-usage: holaclaw auth set <providers|channels>.<name> <key> [value] [flags]
+usage: holaclaw auth set <providers|channels|connectors>.<name> <key> [value] [flags]
 
 with no value the secret is read from stdin: printf %s "$KEY" | holaclaw auth set providers.openrouter api_key
 a multi-line secret (a service-account key) is read whole from stdin: holaclaw auth set channels.googlechat service_account < key.json
@@ -618,18 +618,22 @@ a server that needs a sign-in answers with an authorization URL. By default the 
 and returns: open it in any browser, sign in, and pass the address the browser lands on to
 `holaclaw connectors code`. With --listen the command receives that redirect itself on 127.0.0.1,
 ports 26500 to 26504, and waits until the connector is connected
+
+a server that takes a static API key needs no sign-in: --auth bearer --token-stdin reads the key
+from stdin and connects at once: printf %s "$KEY" | holaclaw connectors create <id> <url> --auth bearer --token-stdin
 ```
 
 | Flag | Default | Description |
 |---|---|---|
 | `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
 | `--allow-insecure-transport` |  | reach the server over plain http on any host, or https with a certificate that does not verify |
-| `--auth string` |  | none or oauth; what discovery finds when omitted |
+| `--auth string` |  | none, oauth or bearer; what discovery finds, none or oauth, when omitted |
 | `--client-id string` |  | a client id registered with the authorization server |
 | `--client-secret-stdin` |  | read the secret of the pre-registered client from stdin |
 | `--listen` |  | receive the redirect on 127.0.0.1 and wait until connected |
 | `--scopes stringSlice` | `[]` | scopes to ask for, comma separated; every scope the server offers when omitted |
 | `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
+| `--token-stdin` |  | read the API key of --auth bearer from stdin |
 
 #### `holaclaw connectors reconnect`
 
@@ -638,7 +642,9 @@ sign in to a connector again, optionally with other scopes
 ```
 usage: holaclaw connectors reconnect <id> [flags]
 
-the old sign-in serves until the new one is done. The modes are those of create
+the old sign-in serves until the new one is done. The modes are those of create.
+a connector with a static API key is checked again with the key auth.toml holds now:
+set a new one first with `holaclaw auth set connectors.<id> access_token`
 ```
 
 | Flag | Default | Description |

@@ -42,9 +42,13 @@ type intent struct {
 type CreateRequest struct {
 	ID  string
 	URL string
-	// Auth is "none" or "oauth"; "" takes what discovery finds. Given, it
-	// makes the create fail when the server disagrees.
-	Auth   string
+	// Auth is "none", "oauth" or "bearer"; "" takes what discovery finds,
+	// which is never "bearer". Given, it makes the create fail when the
+	// server disagrees.
+	Auth string
+	// Token is the static key of auth = "bearer", required with it and
+	// refused without; it goes to auth.toml.
+	Token  string
 	Scopes []string // nil = every scope the server offers
 	// RedirectURI is the client's loopback listener, required unless the
 	// server is open.
@@ -74,15 +78,16 @@ type ReconnectRequest struct {
 type Started struct {
 	Connector Connector
 	// AuthorizationURL is what the person opens; empty when the connector
-	// is connected already (an open server).
+	// is connected already (an open server, a bearer key).
 	AuthorizationURL string
 	ExpiresAt        time.Time // of the intent; zero without a URL
 }
 
 // Create opens a new connector: it refuses an id in use, runs discovery
 // and either connects an open server at once or answers the authorization
-// URL of a fresh intent. A failed create leaves nothing and emits state
-// "deleted" with the reason.
+// URL of a fresh intent. A bearer connector skips discovery: its key is
+// stored and the server checked with it. A failed create leaves nothing and
+// emits state "deleted" with the reason.
 func (m *Manager) Create(ctx context.Context, r CreateRequest) (Started, error) {
 	if err := validCreate(r); err != nil {
 		return Started{}, err
@@ -123,13 +128,17 @@ func (m *Manager) Create(ctx context.Context, r CreateRequest) (Started, error) 
 		}
 		return Started{}, err
 	}
+	if r.Auth == config.ConnectorAuthBearer {
+		return m.openBearer(ctx, c, in, r.Token)
+	}
 	return m.open(ctx, c, in, r.RedirectURI)
 }
 
 // Reconnect opens a new intent on a connector, optionally with new
 // scopes. The old tokens serve until the new code is exchanged; a failed
 // or expired intent returns the connector to its state. It is also how an
-// entry written by hand gets credentials. An open server is redialed.
+// entry written by hand gets credentials. An open server is redialed, and
+// so is a bearer one, with the key auth.toml holds now.
 func (m *Manager) Reconnect(ctx context.Context, id string, r ReconnectRequest) (Started, error) {
 	if r.Scopes != nil && !validScopes(r.Scopes) {
 		return Started{}, fmt.Errorf("%w: bad scopes", ErrInvalid)
@@ -158,9 +167,13 @@ func (m *Manager) Reconnect(ctx context.Context, id string, r ReconnectRequest) 
 		cfg, in.create, in.secret = old.cfg, old.create, old.secret
 		in.prevState, in.prevDetail = old.prevState, old.prevDetail
 	}
-	if cfg.Auth == "none" && old == nil {
+	if cfg.Auth == config.ConnectorAuthNone && old == nil {
 		c.mu.Unlock()
 		return m.redialOpen(ctx, c)
+	}
+	if cfg.Auth == config.ConnectorAuthBearer {
+		c.mu.Unlock()
+		return m.redialBearer(ctx, c)
 	}
 	switch {
 	case r.RedirectURI == "":
@@ -197,11 +210,11 @@ func (m *Manager) open(ctx context.Context, c *conn, in *intent, redirect string
 	switch {
 	case err != nil:
 		return Started{}, m.failOpen(ctx, c, in, DetailUnreachable, fmt.Errorf("%w: %s", ErrUnreachable, cause(err)))
-	case cl != nil && cfg.Auth != "oauth":
+	case cl != nil && cfg.Auth != config.ConnectorAuthOAuth:
 		return m.finishOpen(ctx, c, in, cl)
 	case cl != nil:
 		_ = cl.Close() // auth = "oauth" on a server that answered without a token: look for metadata
-	case cfg.Auth == "none":
+	case cfg.Auth == config.ConnectorAuthNone:
 		return Started{}, m.failOpen(ctx, c, in, DetailAuthMismatch, ErrAuthMismatch)
 	}
 	if redirect == "" {
@@ -233,7 +246,7 @@ func (m *Manager) open(ctx context.Context, c *conn, in *intent, redirect string
 	if c.deleted || c.intent != in {
 		return Started{}, ErrNoIntent
 	}
-	in.cfg.Auth = "oauth"
+	in.cfg.Auth = config.ConnectorAuthOAuth
 	in.meta, in.ident, in.auth = meta, ident, auth
 	in.expires = m.now().Add(IntentTTL)
 	in.ready = true
@@ -253,11 +266,34 @@ func (m *Manager) open(ctx context.Context, c *conn, in *intent, redirect string
 	return Started{Connector: c.viewLocked(), AuthorizationURL: auth.URL, ExpiresAt: in.expires}, nil
 }
 
+// openBearer stores the key of a bearer create and connects with it: no
+// probe, discovery or authorization.
+func (m *Manager) openBearer(ctx context.Context, c *conn, in *intent, key string) (Started, error) {
+	if err := m.writeGrant(c.id, map[string]string{secrets.ConnectorAccessToken: key}); err != nil {
+		return Started{}, m.failOpen(ctx, c, in, DetailConfigWrite, fmt.Errorf("connector %s: write auth.toml: %w", c.id, err))
+	}
+	cl, err := m.dial(ctx, c, in.cfg)
+	if err != nil {
+		detail, err := openFailure(in.cfg, err)
+		return Started{}, m.failOpen(ctx, c, in, detail, err)
+	}
+	return m.finishOpen(ctx, c, in, cl)
+}
+
+// openFailure is connectFailure for cfg: on a bearer connector a 401 is the
+// server's answer to the key.
+func openFailure(cfg config.Connector, err error) (string, error) {
+	if cfg.Auth == config.ConnectorAuthBearer && errors.Is(err, mcp.ErrUnauthorized) {
+		return DetailKeyRejected, ErrKeyRejected
+	}
+	return connectFailure(err)
+}
+
 // probe calls the server without a token: initialize, then tools/list. An
 // open server answers both and its client is returned; a protected one
 // answers 401 to either, and its WWW-Authenticate starts discovery.
 func (m *Manager) probe(ctx context.Context, c *conn, cfg config.Connector) (*mcp.Client, string, error) {
-	cl, err := m.dial(ctx, c, config.Connector{URL: cfg.URL, Auth: "none", AllowInsecureTransport: cfg.AllowInsecureTransport})
+	cl, err := m.dial(ctx, c, config.Connector{URL: cfg.URL, Auth: config.ConnectorAuthNone, AllowInsecureTransport: cfg.AllowInsecureTransport})
 	var ue *mcp.UnauthorizedError
 	if errors.As(err, &ue) {
 		return nil, ue.WWWAuthenticate, nil
@@ -321,11 +357,12 @@ func (m *Manager) identityOptions(c *conn, in *intent, meta oauth.Metadata, redi
 	return o, nil
 }
 
-// finishOpen connects an open server found by a create.
+// finishOpen connects the server of a create that needs no authorization:
+// an open one, as discovery found it, or a bearer one.
 func (m *Manager) finishOpen(ctx context.Context, c *conn, in *intent, cl *mcp.Client) (Started, error) {
 	if err := m.refreshInfo(ctx, c, cl, true); err != nil {
 		_ = cl.Close()
-		detail, err := connectFailure(err)
+		detail, err := openFailure(in.cfg, err)
 		return Started{}, m.failOpen(ctx, c, in, detail, err)
 	}
 	c.mu.Lock()
@@ -335,7 +372,9 @@ func (m *Manager) finishOpen(ctx context.Context, c *conn, in *intent, cl *mcp.C
 		m.endIntentLocked(ctx, c, in, DetailUnreachable)
 		return Started{}, ErrNotFound
 	}
-	in.cfg.Auth = "none"
+	if in.cfg.Auth != config.ConnectorAuthBearer {
+		in.cfg.Auth = config.ConnectorAuthNone
+	}
 	if err := m.writeEntry(in.cfg); err != nil {
 		go func() { _ = cl.Close() }()
 		m.endIntentLocked(ctx, c, in, DetailConfigWrite)
@@ -695,6 +734,8 @@ func expiry(t time.Time) *time.Time {
 // refreshInfo reads the server name and tools from cl into c's row. With
 // force the row is written even when cl is not c's client yet.
 func (m *Manager) refreshInfo(ctx context.Context, c *conn, cl *mcp.Client, force bool) error {
+	c.listMu.Lock()
+	defer c.listMu.Unlock()
 	listed, err := cl.ListTools(ctx)
 	if err != nil {
 		return err
@@ -822,15 +863,21 @@ func validCreate(r CreateRequest) error {
 		return fmt.Errorf("%w: id must be [a-z0-9-], at most 32 characters", ErrInvalid)
 	case !validURL(r.URL, r.AllowInsecureTransport):
 		return fmt.Errorf("%w: url must be https, or http on a loopback host without allow_insecure_transport", ErrInvalid)
-	case r.Auth != "" && r.Auth != "none" && r.Auth != "oauth":
-		return fmt.Errorf("%w: auth must be none or oauth", ErrInvalid)
+	case r.Auth != "" && r.Auth != config.ConnectorAuthNone && r.Auth != config.ConnectorAuthOAuth && r.Auth != config.ConnectorAuthBearer:
+		return fmt.Errorf("%w: auth must be none, oauth or bearer", ErrInvalid)
+	case r.Auth == config.ConnectorAuthBearer && !validToken(r.Token):
+		return fmt.Errorf("%w: auth = \"bearer\" needs a token of visible ASCII, at most %d bytes", ErrInvalid, maxToken)
+	case r.Auth != config.ConnectorAuthBearer && r.Token != "":
+		return fmt.Errorf("%w: token needs auth = \"bearer\"", ErrInvalid)
+	case r.Auth == config.ConnectorAuthBearer && (r.Scopes != nil || r.ClientID != ""):
+		return fmt.Errorf("%w: auth = \"bearer\" takes no scopes or client_id", ErrInvalid)
 	case r.Scopes != nil && !validScopes(r.Scopes):
 		return fmt.Errorf("%w: bad scopes", ErrInvalid)
 	case r.ClientSecret != "" && r.ClientID == "":
 		return fmt.Errorf("%w: client_secret needs client_id", ErrInvalid)
-	case r.ClientID != "" && (r.Auth == "none" || !printable(r.ClientID)):
+	case r.ClientID != "" && (r.Auth == config.ConnectorAuthNone || !printable(r.ClientID)):
 		return fmt.Errorf("%w: bad client_id", ErrInvalid)
-	case r.Auth == "oauth" && r.RedirectURI == "":
+	case r.Auth == config.ConnectorAuthOAuth && r.RedirectURI == "":
 		return fmt.Errorf("%w: redirect_uri is required", ErrInvalid)
 	case r.RedirectURI != "" && !validRedirect(r.RedirectURI):
 		return errBadRedirect
@@ -892,8 +939,17 @@ func validScopes(scopes []string) bool {
 }
 
 // printable is non-empty visible ASCII, at most 256 bytes.
-func printable(s string) bool {
-	if s == "" || len(s) > 256 {
+func printable(s string) bool { return visible(s, 256) }
+
+// maxToken caps a bearer key.
+const maxToken = 4 << 10
+
+// validToken is a bearer key that can follow "Authorization: Bearer ".
+func validToken(s string) bool { return visible(s, maxToken) }
+
+// visible is non-empty visible ASCII, at most limit bytes.
+func visible(s string, limit int) bool {
+	if s == "" || len(s) > limit {
 		return false
 	}
 	for i := 0; i < len(s); i++ {

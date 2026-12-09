@@ -10,32 +10,39 @@ import (
 	"holaclaw/internal/store"
 )
 
-// con001Rule: an oauth connector without a grant cannot call its server; the
-// daemon would only find out on the first call (docs/connectors.md §9).
-// Every stored grant has an access token, so that key is the grant; a lone
-// client_secret is left over from registration and is not one.
+// con001Rule: an oauth connector without a grant, or a bearer one without
+// its key, cannot call its server; the daemon would only find out on the
+// first call (docs/connectors.md §9). Every stored grant has an access
+// token, so that key is the grant; a lone client_secret is left over from
+// registration and is not one. A bearer key is stored under the same name.
 func con001Rule() Rule {
 	return Rule{
 		ID:      "CON001",
-		Summary: "an oauth connector has no grant in auth.toml",
+		Summary: "an oauth connector has no grant in auth.toml, or a bearer one no key",
 		Run: func(_ context.Context, in *Input) []Finding {
 			if in.Config == nil {
 				return nil
 			}
 			var out []Finding
 			for _, id := range connectorIDs(in.Config) {
-				if in.Config.Connectors[id].Auth != "oauth" ||
+				auth := in.Config.Connectors[id].Auth
+				if (auth != config.ConnectorAuthOAuth && auth != config.ConnectorAuthBearer) ||
 					secretHas(in.Secrets, secrets.Connectors, id, secrets.ConnectorAccessToken) {
 					continue
 				}
-				out = append(out, Finding{
+				f := Finding{
 					ID:       "CON001",
 					Severity: SeverityError,
 					File:     config.FileConnectors,
 					Key:      "connectors." + id + ".auth",
 					Message:  fmt.Sprintf("connector %q has auth = \"oauth\" but no grant in auth.toml", id),
 					Fix:      fmt.Sprintf("run `holaclaw connectors reconnect %s`", id),
-				})
+				}
+				if auth == config.ConnectorAuthBearer {
+					f.Message = fmt.Sprintf("connector %q has auth = \"bearer\" but no access_token in auth.toml", id)
+					f.Fix = fmt.Sprintf("run `holaclaw auth set connectors.%s access_token`, then `holaclaw connectors reconnect %s`", id, id)
+				}
+				out = append(out, f)
 			}
 			return out
 		},
@@ -89,6 +96,10 @@ func con002Rule() Rule {
 				case store.ConnectorExpired:
 					f.Message = fmt.Sprintf("connector %q is expired: its sign-in can no longer be refreshed", row.ID)
 					f.Fix = fmt.Sprintf("run `holaclaw connectors reconnect %s`", row.ID)
+					if in.Config.Connectors[id].Auth == config.ConnectorAuthBearer {
+						f.Message = fmt.Sprintf("connector %q is expired: the server refused its key, or it has none", row.ID)
+						f.Fix = fmt.Sprintf("run `holaclaw auth set connectors.%s access_token`, then `holaclaw connectors reconnect %s`", row.ID, row.ID)
+					}
 				case store.ConnectorDegraded:
 					f.Message = fmt.Sprintf("connector %q is degraded", row.ID)
 					if row.Detail != "" {

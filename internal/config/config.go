@@ -47,7 +47,7 @@ type Config struct {
 type Connector struct {
 	ID       string
 	URL      string
-	Auth     string   // "none" | "oauth"
+	Auth     string   // "none" | "oauth" | "bearer"
 	Scopes   []string // nil = every scope the server offers
 	ClientID string   // pre-registered client id; "" = CIMD or DCR
 	// Trusted results are still wrapped as untrusted content but never scored,
@@ -57,6 +57,13 @@ type Connector struct {
 	// or https with a certificate that does not verify.
 	AllowInsecureTransport bool
 }
+
+// The values of Connector.Auth.
+const (
+	ConnectorAuthNone   = "none"
+	ConnectorAuthOAuth  = "oauth"
+	ConnectorAuthBearer = "bearer"
+)
 
 // connectorID is the shape of a connector id: it becomes the prefix of every
 // tool name the connector registers, `<id>.<tool>` (docs/connectors.md §5).

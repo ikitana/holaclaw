@@ -219,7 +219,7 @@ var schemas = []fileSchema{
 			{name: "version", kind: kInt, required: true, desc: "config directory version"},
 			{name: "connectors", kind: kMapTable, desc: "named connectors; an id is [a-z0-9-], at most 32 characters", fields: []field{
 				{name: "url", kind: kURL, required: true, desc: "the server's Streamable HTTP endpoint"},
-				{name: "auth", kind: kString, enum: []string{"none", "oauth"}, required: true, desc: "how the daemon authenticates; tokens live in auth.toml"},
+				{name: "auth", kind: kString, enum: []string{ConnectorAuthNone, ConnectorAuthOAuth, ConnectorAuthBearer}, required: true, desc: "how the daemon authenticates; tokens and a bearer key live in auth.toml"},
 				{name: "scopes", kind: kStringList, desc: "OAuth scopes to request; absent = every scope the server offers"},
 				{name: "client_id", kind: kString, desc: "pre-registered client id, only for a server that requires one"},
 				{name: "trusted", kind: kBool, def: "false", desc: "results are still wrapped as untrusted content but never scored or arm the taint"},
