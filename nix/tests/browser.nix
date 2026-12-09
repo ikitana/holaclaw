@@ -40,6 +40,10 @@ pkgs.testers.runNixOSTest {
     machine.succeed("cd /etc/holaclaw && chgrp -R holaclaw-browser config.toml agents && chmod -R g+rX config.toml agents")
     machine.succeed("systemctl restart holaclaw-browser")
     machine.wait_until_succeeds("test -S /run/holaclaw-browser/browser.sock")
+    # What the daemon writes later, as connectors.toml, gets the sidecar's
+    # group from the directory's setgid bit.
+    machine.succeed("runuser -u holaclaw -- touch /etc/holaclaw/later")
+    machine.succeed("test \"$(stat -c %G /etc/holaclaw/later)\" = holaclaw-browser")
     machine.succeed("systemctl restart holaclaw")
     machine.wait_until_succeeds(f"{hb} status")
     machine.fail(f"{hb} check --offline 2>&1 | grep -E '^BRW00[1-4]'")

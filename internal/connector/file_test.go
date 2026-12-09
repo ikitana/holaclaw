@@ -57,7 +57,7 @@ func parseConnectors(t *testing.T, path string) map[string]config.Connector {
 }
 
 // writeEntry sets its own keys and keeps every other key and entry; the
-// rewrite is 0600, drops comments and leaves no temp file.
+// rewrite is 0640, drops comments and leaves no temp file.
 func TestFileWriteEntry(t *testing.T) {
 	m, path := fileManager(t)
 	if ok, err := m.hasEntry("gh"); err != nil || ok {
@@ -79,7 +79,7 @@ func TestFileWriteEntry(t *testing.T) {
 	if got := parseConnectors(t, path); !reflect.DeepEqual(got, want) {
 		t.Errorf("connectors = %+v\nwant %+v", got, want)
 	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
 		t.Errorf("mode = %v, %v", info.Mode(), err)
 	}
 	if b, _ := os.ReadFile(path); !strings.HasPrefix(string(b), fileHeader) || strings.Contains(string(b), "# by hand\n") {
@@ -87,6 +87,25 @@ func TestFileWriteEntry(t *testing.T) {
 	}
 	if tmp, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".connectors*")); len(tmp) != 0 {
 		t.Errorf("temp files left: %v", tmp)
+	}
+
+	// A file someone closed to the group is open to it again after a rewrite,
+	// and so is one the daemon creates.
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.writeEntry(config.Connector{ID: "gh", URL: "https://gh.example/", Auth: "oauth", Scopes: []string{"repo"}, ClientID: "Iv1.old"}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
+		t.Errorf("mode after a 0600 file = %v, %v", info.Mode(), err)
+	}
+	fresh, freshPath := fileManager(t)
+	if err := fresh.writeEntry(homes); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(freshPath); err != nil || info.Mode().Perm() != 0o640 {
+		t.Errorf("mode of a new file = %v, %v", info.Mode(), err)
 	}
 
 	// No scopes: the key goes; a client id comes.

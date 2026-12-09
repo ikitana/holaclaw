@@ -337,7 +337,9 @@ Eight keys in total: `version`; `connectors.<id>.url` and `.auth` (`none` or
 - **The one config file the daemon writes.** The rule that the daemon only
   reads config is relaxed on purpose: everything must be possible from the
   API. Like `auth.toml`, it is a machine file: written whole under a lock,
-  mode `0600`, comments not preserved. A `connectors.toml` that is a symlink
+  comments not preserved. Its mode is `0640`, as it holds no secret and the
+  browser sidecar reads it through its group
+  ([browser.md §2](browser.md)). A `connectors.toml` that is a symlink
   is never written through, and the API answers `409` with what to do by
   hand.
 - **Read at start.** An entry written by hand is loaded at the next start,
