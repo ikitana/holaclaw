@@ -2,7 +2,7 @@
 # Container entrypoint. On first start it seeds a config with no provider and
 # waits, without the daemon, until `holaclaw init` has written one. Then it
 # runs the browser sidecar as its own user when the browser is on, and the
-# daemon as holaclaw. Any other argument is passed to holaclaw as the holaclaw
+# daemon as holaclaw; when the sidecar exits, so does the container. Any other argument is passed to holaclaw as the holaclaw
 # user (e.g. `check`).
 set -eu
 
@@ -73,8 +73,9 @@ if [ "$browser" = off ]; then
   run_as holaclaw "$bin" run
 fi
 
-# The sidecar reads the config, which init writes for holaclaw only.
-for f in config.toml channels.toml agents; do
+# The sidecar loads the whole config, which init and the daemon write for
+# holaclaw only.
+for f in config.toml channels.toml connectors.toml agents; do
   if [ -e "$cfg/$f" ]; then
     chgrp -R holaclaw-browser "$cfg/$f"
     chmod -R g+rX "$cfg/$f"
@@ -93,13 +94,30 @@ run_as holaclaw-browser env STATE_DIRECTORY=/var/lib/holaclaw-browser XDG_RUNTIM
   "$bin" browser &
 sidecar=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if [ -S /run/holaclaw-browser/browser.sock ] || [ -n "$stopping" ]; then break; fi
+  if [ -S /run/holaclaw-browser/browser.sock ] || [ -n "$stopping" ] || ! kill -0 "$sidecar" 2>/dev/null; then break; fi
   sleep 0.5
 done
 status=0
-if [ -z "$stopping" ]; then
+if [ -z "$stopping" ] && kill -0 "$sidecar" 2>/dev/null; then
   run_as holaclaw "$bin" run &
   daemon=$!
+  # sh has no `wait -n`: look once a second for the first of the two to exit.
+  # A signal interrupts the wait.
+  while [ -z "$stopping" ] && kill -0 "$daemon" 2>/dev/null && kill -0 "$sidecar" 2>/dev/null; do
+    sleep 1 &
+    wait $! || true
+  done
+fi
+# A daemon without its sidecar fails every browser call and reports nothing:
+# when the sidecar exits on its own the container stops, with the sidecar's
+# status, so that the logs end with the reason and `--restart` tries again.
+lost=
+if [ -z "$stopping" ] && ! kill -0 "$sidecar" 2>/dev/null; then
+  lost=1
+  echo "holaclaw: the browser sidecar exited (its error is above); stopping the container" >&2
+  kill -TERM $daemon 2>/dev/null || true
+fi
+if [ -n "$daemon" ]; then
   # A signal interrupts wait: wait again until the daemon has stopped.
   wait "$daemon" || status=$?
   while kill -0 "$daemon" 2>/dev/null; do
@@ -108,5 +126,10 @@ if [ -z "$stopping" ]; then
   done
 fi
 kill -TERM "$sidecar" 2>/dev/null || true
-wait "$sidecar" 2>/dev/null || true
+exited=0
+wait "$sidecar" 2>/dev/null || exited=$?
+if [ -n "$lost" ]; then
+  status=$exited
+  [ "$status" -ne 0 ] || status=1
+fi
 exit "$status"
