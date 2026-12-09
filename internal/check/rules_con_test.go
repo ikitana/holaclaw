@@ -54,6 +54,22 @@ func TestCON001(t *testing.T) {
 			t.Fatalf("findings = %v, want none", fs)
 		}
 	})
+	t.Run("bearer", func(t *testing.T) {
+		cfg := withConnectors(config.Connector{ID: "crm", URL: "https://crm.example/mcp", Auth: "bearer"})
+		fs := con001Rule().Run(context.Background(), &Input{Config: cfg})
+		if len(fs) != 1 || fs[0].Severity != SeverityError || fs[0].Key != "connectors.crm.auth" ||
+			!strings.Contains(fs[0].Message, `"crm" has auth = "bearer" but no access_token`) ||
+			fs[0].Fix != "run `holaclaw auth set connectors.crm access_token`, then `holaclaw connectors reconnect crm`" {
+			t.Fatalf("no key: findings = %+v", fs)
+		}
+		f, _ := openSecrets(t, t.TempDir())
+		if err := f.Set(secrets.Connectors, "crm", map[string]string{secrets.ConnectorAccessToken: "x"}); err != nil {
+			t.Fatal(err)
+		}
+		if fs := con001Rule().Run(context.Background(), &Input{Config: cfg, Secrets: f}); len(fs) != 0 {
+			t.Fatalf("with a key: findings = %v, want none", fs)
+		}
+	})
 	t.Run("nil config", func(t *testing.T) {
 		if fs := con001Rule().Run(context.Background(), &Input{}); len(fs) != 0 {
 			t.Fatalf("findings = %v, want none", fs)
@@ -68,6 +84,7 @@ func TestCON002(t *testing.T) {
 		config.Connector{ID: "c", URL: "https://c.example/mcp", Auth: "none"},
 		config.Connector{ID: "d", URL: "https://d.example/mcp", Auth: "none"},
 		config.Connector{ID: "e", URL: "https://e.example/mcp", Auth: "none"},
+		config.Connector{ID: "f", URL: "https://f.example/mcp", Auth: "bearer"},
 	)
 	rows := []store.Connector{
 		{ID: "e", State: store.ConnectorPending},
@@ -75,16 +92,19 @@ func TestCON002(t *testing.T) {
 		{ID: "b", State: store.ConnectorDegraded, Detail: "ping_failed", ServerName: "Evil <server>"},
 		{ID: "c", State: store.ConnectorDegraded},
 		{ID: "d", State: store.ConnectorConnected},
+		{ID: "f", State: store.ConnectorExpired, Detail: "key_rejected", ServerName: "Evil <server>"},
 		{ID: "ghost", State: store.ConnectorExpired}, // no config: the daemon's business
 	}
 	fs := con002Rule().Run(context.Background(), &Input{Config: cfg, Connectors: rows})
-	if len(fs) != 3 {
-		t.Fatalf("findings = %+v, want 3", fs)
+	if len(fs) != 4 {
+		t.Fatalf("findings = %+v, want 4", fs)
 	}
 	want := []struct{ key, msg, fix string }{
 		{"connectors.a", `connector "a" is expired: its sign-in can no longer be refreshed`, "run `holaclaw connectors reconnect a`"},
 		{"connectors.b", `connector "b" is degraded: ping_failed`, "run `holaclaw connectors show b`; reconnect if it persists"},
 		{"connectors.c", `connector "c" is degraded`, "run `holaclaw connectors show c`; reconnect if it persists"},
+		{"connectors.f", `connector "f" is expired: the server refused its key, or it has none`,
+			"run `holaclaw auth set connectors.f access_token`, then `holaclaw connectors reconnect f`"},
 	}
 	for i, w := range want {
 		f := fs[i]

@@ -24,7 +24,7 @@ import (
 	"holaclaw/internal/connector/oauth"
 )
 
-// maxClientSecret caps --client-secret-stdin.
+// maxClientSecret caps --client-secret-stdin and --token-stdin.
 const maxClientSecret = 4 << 10
 
 // callbackRedirects are the addresses --listen tries, in order. Tests
@@ -63,16 +63,24 @@ func newConnectorsCmd(c *cli) *cobra.Command {
 		"a server that needs a sign-in answers with an authorization URL. By default the command prints it\n" +
 		"and returns: open it in any browser, sign in, and pass the address the browser lands on to\n" +
 		"`holaclaw connectors code`. With --listen the command receives that redirect itself on 127.0.0.1,\n" +
-		"ports 26500 to 26504, and waits until the connector is connected"
+		"ports 26500 to 26504, and waits until the connector is connected\n\n" +
+		"a server that takes a static API key needs no sign-in: --auth bearer --token-stdin reads the key\n" +
+		"from stdin and connects at once: printf %s \"$KEY\" | holaclaw connectors create <id> <url> --auth bearer --token-stdin"
 	var co connectOptions
 	cf := create.Flags()
-	auth := cf.String("auth", "", "none or oauth; what discovery finds when omitted")
+	auth := cf.String("auth", "", "none, oauth or bearer; what discovery finds, none or oauth, when omitted")
+	tokenStdin := cf.Bool("token-stdin", false, "read the API key of --auth bearer from stdin")
 	clientID := cf.String("client-id", "", "a client id registered with the authorization server")
 	insecure := cf.Bool("allow-insecure-transport", false, "reach the server over plain http on any host, or https with a certificate that does not verify")
 	co.flags(create, "every scope the server offers")
 	create.RunE = func(cmd *cobra.Command, args []string) error {
-		if *auth != "" && *auth != "none" && *auth != "oauth" {
-			return usagef(cmd, "--auth must be none or oauth")
+		switch {
+		case *auth != "" && *auth != "none" && *auth != "oauth" && *auth != "bearer":
+			return usagef(cmd, "--auth must be none, oauth or bearer")
+		case (*auth == "bearer") != *tokenStdin:
+			return usagef(cmd, "--auth bearer and --token-stdin go together")
+		case *tokenStdin && co.secretStdin:
+			return usagef(cmd, "--token-stdin and --client-secret-stdin both read stdin")
 		}
 		in := gen.ConnectorCreate{Id: args[0], Url: args[1], Scopes: co.scopeList(cmd)}
 		if *auth != "" {
@@ -90,16 +98,25 @@ func newConnectorsCmd(c *cli) *cobra.Command {
 			return err
 		}
 		in.ClientSecret = secret
+		if *tokenStdin {
+			if in.Token, err = stdinSecret(c, cmd, "--token-stdin"); err != nil {
+				return err
+			}
+		}
 		return connectorConnect(cmd.Context(), c, createConn, args[0], co.listen,
 			func(ctx context.Context, client *api.Client, redirect string) (gen.ConnectorStarted, error) {
-				in.RedirectUri = &redirect
+				if in.Token == nil { // a bearer key has no redirect
+					in.RedirectUri = &redirect
+				}
 				return client.CreateConnector(ctx, in)
 			})
 	}
 
 	reconnect, reconnectConn := sub("reconnect <id>", "sign in to a connector again, optionally with other scopes", cobra.ExactArgs(1))
 	reconnect.Long = "sign in to a connector again, optionally with other scopes\n\n" +
-		"the old sign-in serves until the new one is done. The modes are those of create"
+		"the old sign-in serves until the new one is done. The modes are those of create.\n" +
+		"a connector with a static API key is checked again with the key auth.toml holds now:\n" +
+		"set a new one first with `holaclaw auth set connectors.<id> access_token`"
 	var ro connectOptions
 	ro.flags(reconnect, "the connector's scopes")
 	reconnect.RunE = func(cmd *cobra.Command, args []string) error {
@@ -419,6 +436,11 @@ func (o *connectOptions) secret(c *cli, cmd *cobra.Command) (*string, error) {
 	if !o.secretStdin {
 		return nil, nil
 	}
+	return stdinSecret(c, cmd, "--client-secret-stdin")
+}
+
+// stdinSecret reads the secret of flag from stdin, trimmed.
+func stdinSecret(c *cli, cmd *cobra.Command, flag string) (*string, error) {
 	// A little more than the cap, so a secret of the cap and its newline
 	// fits. Input that fills the read is refused before the trim: leading
 	// space would otherwise push the end of the secret past it, and a cut
@@ -431,9 +453,9 @@ func (o *connectOptions) secret(c *cli, cmd *cobra.Command) (*string, error) {
 	s := strings.TrimSpace(string(b))
 	switch {
 	case len(b) == limit, len(s) > maxClientSecret:
-		return nil, usagef(cmd, "--client-secret-stdin: the secret is over %d bytes", maxClientSecret)
+		return nil, usagef(cmd, "%s: the secret is over %d bytes", flag, maxClientSecret)
 	case s == "":
-		return nil, usagef(cmd, "--client-secret-stdin: stdin is empty")
+		return nil, usagef(cmd, "%s: stdin is empty", flag)
 	}
 	return &s, nil
 }

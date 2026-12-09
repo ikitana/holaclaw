@@ -71,7 +71,7 @@ validates against, so this table can never disagree with `holaclaw check`.
 |---|---|---|---|---|---|
 | `connectors` | map-table |  |  |  | named connectors; an id is [a-z0-9-], at most 32 characters |
 | `connectors.<name>.allow_insecure_transport` | boolean |  | false |  | reach the server over plain http on any host, or https with a certificate that does not verify |
-| `connectors.<name>.auth` | string | none, oauth |  | yes | how the daemon authenticates; tokens live in auth.toml |
+| `connectors.<name>.auth` | string | none, oauth, bearer |  | yes | how the daemon authenticates; tokens and a bearer key live in auth.toml |
 | `connectors.<name>.client_id` | string |  |  |  | pre-registered client id, only for a server that requires one |
 | `connectors.<name>.scopes` | list<string> |  |  |  | OAuth scopes to request; absent = every scope the server offers |
 | `connectors.<name>.trusted` | boolean |  | false |  | results are still wrapped as untrusted content but never scored or arm the taint |

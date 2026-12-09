@@ -47,7 +47,7 @@ type Config struct {
 type Connector struct {
 	ID       string
 	URL      string
-	Auth     string   // "none" | "oauth"
+	Auth     string   // "none" | "oauth" | "bearer"
 	Scopes   []string // nil = every scope the server offers
 	ClientID string   // pre-registered client id; "" = CIMD or DCR
 	// Trusted results are still wrapped as untrusted content but never scored,

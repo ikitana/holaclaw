@@ -17,6 +17,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"holaclaw/internal/api/gen"
+	"holaclaw/internal/auth/secrets"
 	"holaclaw/internal/config"
 	"holaclaw/internal/connector"
 	"holaclaw/internal/connector/mcp/mcptest"
@@ -177,6 +178,63 @@ func TestConnectorCreateOpenServer(t *testing.T) {
 		gen.ConnectorReconnect{}), http.StatusOK)
 	if st.Connector.State != "connected" {
 		t.Fatalf("reconnect = %+v", st)
+	}
+}
+
+// A bearer create needs no redirect: the key goes to auth.toml, the server
+// is checked with it and the answer is 200. The key is never answered or
+// logged.
+func TestConnectorCreateBearer(t *testing.T) {
+	h := newHarness(t)
+	f := h.withConnectors()
+	const key = "FAKEaccess1" // the one the protected fake takes
+	bearer := ptr(gen.ConnectorCreateAuthBearer)
+	resp := h.do(http.MethodPost, "/connectors", h.adminToken,
+		gen.ConnectorCreate{Id: "crm", Url: f.protected.URL, Auth: bearer, Token: ptr(key)})
+	raw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	var st gen.ConnectorStarted
+	if err := json.Unmarshal(raw, &st); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("create = %d %s", resp.StatusCode, raw)
+	}
+	if st.Connector.State != "connected" || st.AuthorizationUrl != nil || deref(st.Connector.Auth) != "bearer" || st.Connector.ToolCount != 1 {
+		t.Errorf("create = %+v", st)
+	}
+	if got, _ := h.b.Secrets.Get(secrets.Connectors, "crm", secrets.ConnectorAccessToken); got != key {
+		t.Error("the key is not in auth.toml")
+	}
+	if f.as.Count(oauthtest.PathPRM) != 0 {
+		t.Error("a bearer create ran discovery")
+	}
+	d := decode[gen.ConnectorDetail](t, h.do(http.MethodGet, "/connectors/crm", h.adminToken, nil), http.StatusOK)
+	if deref(d.Connector.Auth) != "bearer" || d.AuthMetadata != nil {
+		t.Errorf("get = %+v", d)
+	}
+	// Reconnecting checks the server again with the stored key.
+	st = decode[gen.ConnectorStarted](t, h.do(http.MethodPost, "/connectors/crm/reconnect", h.adminToken,
+		gen.ConnectorReconnect{}), http.StatusOK)
+	if st.Connector.State != "connected" {
+		t.Errorf("reconnect = %+v", st)
+	}
+
+	for name, body := range map[string]gen.ConnectorCreate{
+		"wrong key":       {Id: "x", Url: f.protected.URL, Auth: bearer, Token: ptr("FAKEwrong")},
+		"no token":        {Id: "x", Url: f.protected.URL, Auth: bearer},
+		"token, no auth":  {Id: "x", Url: f.protected.URL, Token: ptr(key)},
+		"token and oauth": {Id: "x", Url: f.protected.URL, Auth: ptr(gen.ConnectorCreateAuthOauth), RedirectUri: ptr(connRedirect), Token: ptr(key)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			errorBody(t, h.do(http.MethodPost, "/connectors", h.adminToken, body), http.StatusBadRequest, CodeBadRequest)
+			errorBody(t, h.do(http.MethodGet, "/connectors/x", h.adminToken, nil), http.StatusNotFound, CodeNotFound)
+		})
+	}
+	errorBody(t, h.do(http.MethodPost, "/connectors", h.adminToken,
+		gen.ConnectorCreate{Id: "x", Url: deadURL(t), Auth: bearer, Token: ptr(key)}), http.StatusBadGateway, CodeInternal)
+	if len(h.b.Secrets.Keys(secrets.Connectors, "x")) != 0 {
+		t.Error("a refused create left its key in auth.toml")
+	}
+	if strings.Contains(string(raw), "FAKE") || strings.Contains(h.logs.String(), "FAKE") {
+		t.Error("the key reached an answer or a log")
 	}
 }
 

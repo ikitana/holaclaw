@@ -82,6 +82,7 @@ agents/support/agent.toml  connectors = ["github-bot"]
 |---|---|
 | **Open server** | A server that answers without a token (`auth = "none"`). It connects at once and never has an `auth.toml` entry. |
 | **OAuth server** | A server that answers `401` and publishes authorization metadata (`auth = "oauth"`). It needs a sign-in. |
+| **Bearer server** | A server that takes a static API key as `Authorization: Bearer <key>` and publishes no authorization metadata (`auth = "bearer"`). It connects at once with the key, which lives in `auth.toml`. |
 | **Client identity** | How holaclaw names itself to an authorization server: a pre-registered app, the metadata document, or a registration (§3). |
 | **Trusted** | A connector whose results are not scored for prompt injection (§6). |
 | **`detail`** | A short daemon string saying why a connector is in its state, from a closed set (§10). |
@@ -90,14 +91,18 @@ agents/support/agent.toml  connectors = ["github-bot"]
 
 ```
  create, open server ─────────────────────────────────────▶ connected
+ create, bearer key ── the server takes it ───────────────▶ connected
+                         └── 401, or no answer ───────────▶ deleted
  create, OAuth ──▶ pending ──▶ authorizing ── code ──────▶ connected | degraded
                    (discovery)      └── fails or expires ─▶ deleted
  daemon start ───▶ pending ──── first check ─────────────▶ connected | degraded
-                      └── no grant, or the URL changed ───▶ expired
+                      └── no grant or key, or the URL changed ▶ expired
 
  connected ── 3 failed checks, or 401 on an open server ──▶ degraded
  degraded ─── one good check ─────────────────────────────▶ connected
  any state ── refresh rejected ───────────────────────────▶ expired
+ any state ── 401 on a bearer key ────────────────────────▶ expired
+ expired ──── reconnect, bearer ── the server takes the key ▶ connected
  any state ── reconnect, OAuth ──▶ authorizing ── code ───▶ connected | degraded
                                         └── fails or expires ─▶ the state before
  any state ── delete ─────────────────────────────────────▶ deleted
@@ -107,9 +112,9 @@ agents/support/agent.toml  connectors = ["github-bot"]
 |---|---|---|
 | `pending` | Discovery is running inside a create, or the connector was loaded at start and not checked yet | discovery finishes; the first check succeeds, or fails three times |
 | `authorizing` | An intent is open: a person must open the authorization URL. A reconnect shows it too | the code is exchanged, or the intent fails or expires |
-| `connected` | The handshake and the tool list succeeded | three checks fail in a row, a refresh is rejected, or an open server answers `401` |
-| `degraded` | Something failed and is retried; calls are still sent | one check succeeds, or a refresh is rejected |
-| `expired` | The credentials are dead: the refresh was rejected, an OAuth entry has none, or the URL changed | `reconnect` |
+| `connected` | The handshake and the tool list succeeded | three checks fail in a row, a refresh is rejected, or a server answers `401` to no token or to a bearer key |
+| `degraded` | Something failed and is retried; calls are still sent | one check succeeds, a refresh is rejected, or a bearer key gets a `401` |
+| `expired` | The credentials are dead: the refresh was rejected, the server refused the bearer key, an OAuth or bearer entry has none, or the URL changed | `reconnect`; for a bearer key, after `holaclaw auth set` stored a new one |
 
 `deleted` is not a state a connector stays in: it is the last
 `connector.status` event of a connector that is gone.
@@ -305,7 +310,7 @@ into another one.
 | Where | Holds | Written by |
 |---|---|---|
 | `connectors.toml` | Intent: id, URL, auth method, scopes, a pre-registered client id, `trusted`, `allow_insecure_transport` | the daemon over the API, or by hand |
-| `auth.toml` | `[connectors.<id>]`: `access_token`, `refresh_token`, and `client_secret` when one was issued | the daemon, or `holaclaw auth` |
+| `auth.toml` | `[connectors.<id>]`: `access_token`, `refresh_token`, and `client_secret` when one was issued; for a bearer connector `access_token` alone, which is its key | the daemon, or `holaclaw auth` |
 | The `connectors` table | Cache: state, `detail`, server name and version, tools, auth metadata and client identity, granted client id and scopes, MCP session id, token expiry, last check, consecutive failures | the daemon |
 | The daemon's memory | The open intent: PKCE verifier, `state`, expiry | the daemon; never stored |
 
@@ -328,10 +333,14 @@ trusted = true                      # default false (§6)
 url  = "http://10.0.4.20:8765/mcp"
 auth = "none"
 allow_insecure_transport = true     # default false (§11)
+
+[connectors.crm]
+url  = "https://crm.internal.example/mcp"
+auth = "bearer"                     # a static API key: access_token in auth.toml
 ```
 
-Eight keys in total: `version`; `connectors.<id>.url` and `.auth` (`none` or
-`oauth`), both required; `.scopes`, `.client_id`, `.trusted`,
+Eight keys in total: `version`; `connectors.<id>.url` and `.auth` (`none`,
+`oauth` or `bearer`), both required; `.scopes`, `.client_id`, `.trusted`,
 `.allow_insecure_transport`; and `connectors` in `agent.toml`.
 
 - **The one config file the daemon writes.** The rule that the daemon only
@@ -342,8 +351,12 @@ Eight keys in total: `version`; `connectors.<id>.url` and `.auth` (`none` or
   hand.
 - **Read at start.** An entry written by hand is loaded at the next start,
   and an OAuth one needs a `reconnect` before it has credentials
-  (`needs_reconnect`). A URL changed by hand is `expired` with `url_changed`,
-  since the tokens belong to the old one.
+  (`needs_reconnect`). A bearer one needs its key: with
+  `holaclaw auth set connectors.<id> access_token` before the start it is
+  checked like any other, and without it is `expired` (`needs_reconnect`)
+  until the key is set and the connector reconnected, or the daemon
+  restarted. A URL changed by hand
+  is `expired` with `url_changed`, since the tokens belong to the old one.
 - **Ids.** `[a-z0-9-]`, at most 32 characters, and never a built-in tool or
   group name, because the id becomes a tool name prefix (§5).
 - **Validation.** `check` validates the file like any other:
@@ -509,6 +522,14 @@ try (`refresh_failed`). A rejected refresh (`invalid_grant`) moves the
 connector to `expired` at once (`refresh_rejected`). Every successful refresh
 emits `auth.refreshed`.
 
+A bearer key is sent as it is and never refreshed: a `401`, on a check or a
+call, moves the connector to `expired` at once (`key_rejected`). It stays
+there until an admin stores a new key with
+`holaclaw auth set connectors.<id> access_token` and runs
+`holaclaw connectors reconnect <id>`, which reads `auth.toml` again and
+checks the server with the key it holds. A restart checks it too: a bearer
+connector with a key starts `pending`, whatever its state was.
+
 ### Checks
 
 The daemon checks every connector at start and every 10 minutes, except
@@ -534,9 +555,9 @@ turn.
 ## 8. CLI and API
 
 ```
-holaclaw connectors create <id> <url> [--auth none|oauth] [--scopes a,b] [--listen]
+holaclaw connectors create <id> <url> [--auth none|oauth|bearer] [--scopes a,b] [--listen]
                                       [--client-id id] [--client-secret-stdin]
-                                      [--allow-insecure-transport]
+                                      [--token-stdin] [--allow-insecure-transport]
 holaclaw connectors reconnect <id>   [--scopes a,b] [--listen] [--client-secret-stdin]
 holaclaw connectors code <id> <redirect-url>
 holaclaw connectors inspect <url>
@@ -550,6 +571,11 @@ Every subcommand also takes `--addr` and `--token` (`$HOLACLAW_ADDR`,
 
 - `--client-secret-stdin` reads the secret from stdin, so it never lands in
   a shell history.
+- `--auth bearer --token-stdin` reads a static API key from stdin the same
+  way. The create runs no discovery and opens no sign-in: the daemon stores
+  the key, checks the server with it and answers `connected`, or keeps
+  nothing when the server refuses the key. Over the API the key is the
+  `token` of the create body, write-only like `client_secret`.
 - `delete` asks for a typed `yes` unless given `--yes`; with nothing on
   stdin it deletes nothing. It looks the id up first: an id the daemon does
   not list gets a shorter question, and the delete still removes an entry
@@ -620,7 +646,8 @@ is does not write the file.
 | Rule | Level | Finds | Fix |
 |---|---|---|---|
 | `CON001` | error | An `auth = "oauth"` connector with no `access_token` in `auth.toml` | `holaclaw connectors reconnect <id>` |
-| `CON002` | warning | The cache row says `expired` | `holaclaw connectors reconnect <id>` |
+| | | An `auth = "bearer"` connector with no `access_token` in `auth.toml` | `holaclaw auth set connectors.<id> access_token`, then `holaclaw connectors reconnect <id>` |
+| `CON002` | warning | The cache row says `expired` | `holaclaw connectors reconnect <id>`; for a bearer connector, after `holaclaw auth set connectors.<id> access_token` |
 | | | The cache row says `degraded` | `holaclaw connectors show <id>`; reconnect if it persists |
 | `CON003` | error | A connector URL is plain `http` on a non-loopback host, without `allow_insecure_transport` | an https URL, or a loopback address |
 | `CON004` | info | A connector is `trusted`: its results never arm the taint | confirm, or set `trusted = false` |
@@ -657,7 +684,8 @@ these daemon strings, never server text:
 | `refresh_rejected` | The refresh was rejected: the sign-in is dead. |
 | `unauthorized` | The server still answered `401` after a refresh. |
 | `open_server_unauthorized` | A server connected as open now answers `401`. |
-| `needs_reconnect` | An OAuth entry has no credentials, such as one written by hand. |
+| `key_rejected` | The server answered `401` to a bearer key, which nothing refreshes. |
+| `needs_reconnect` | An OAuth or bearer entry has no credentials, such as one written by hand. |
 | `url_changed` | The URL changed and the tokens belong to the old one. |
 | `config_write_failed` | `connectors.toml` or `auth.toml` could not be written. |
 | `cache_write_failed` | The cache row could not be written. |
@@ -700,7 +728,8 @@ these daemon strings, never server text:
 - Remote servers over Streamable HTTP only; no stdio servers.
 - Tools only: no resources, prompts, sampling, elicitation or MCP Apps.
 - Tool results are text: other content is replaced by one line (§5).
-- `auth` is `none` or `oauth`.
+- `auth` is `none`, `oauth` or `bearer`: no other header, and no key in a
+  query parameter.
 - A connector acts as one account for everyone (§1).
 - A call that lacks a scope is an ordinary failed call; the fix is a
   reconnect with wider scopes.
