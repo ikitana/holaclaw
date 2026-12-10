@@ -36,6 +36,9 @@ type Deps struct {
 	// loopback. Setting it in production re-opens the whole SSRF surface:
 	// metadata services, loopback admin ports, the LAN.
 	FetchAllowPrivate bool
+	// Browser reads pages for fetch's `as: browser`. nil refuses every such
+	// call as it would with the browser off.
+	Browser BrowserBackend
 	// ExecPath overrides the fixed PATH handed to exec children. Empty means
 	// DefaultExecPath.
 	ExecPath string
@@ -47,7 +50,7 @@ func Register(r *tool.Registry, d Deps) error {
 		&filesRead{},
 		&filesWrite{},
 		&filesList{},
-		newFetch(d.FetchAllowPrivate),
+		newFetch(d.FetchAllowPrivate, d.Browser),
 		&attachTool{blobs: d.Blobs},
 		newExec(d.ExecPath),
 	}

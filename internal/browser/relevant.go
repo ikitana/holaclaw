@@ -114,6 +114,72 @@ func matches(text string, terms []string) int {
 	return n
 }
 
+// Narrow picks the spans of a page that a few words are about, for a reader
+// with a byte budget rather than a span count (`fetch` with `about`): the
+// spans those words appear in, best match first, and then the spans around
+// each as rankSpans keeps them, until budget bytes are spent. It returns their
+// indexes in page order, and nil when no span carries any of the words: unlike
+// rankSpans it never fills up with the rest of the page.
+func Narrow(spans []string, about string, budget int) []int {
+	terms := requestTerms(about)
+	type scored struct {
+		idx, hits int
+	}
+	var hit []scored
+	for i, s := range spans {
+		if n := matches(s, terms); n > 0 {
+			hit = append(hit, scored{i, n})
+		}
+	}
+	if len(hit) == 0 {
+		return nil
+	}
+	sort.SliceStable(hit, func(i, j int) bool { return hit[i].hits > hit[j].hits })
+
+	keep := make([]bool, len(spans))
+	used := 0
+	// mark reports false once the budget is spent. The first span is kept
+	// whatever its size, so a match never comes back as nothing.
+	mark := func(i int) bool {
+		if i < 0 || i >= len(spans) || keep[i] {
+			return true
+		}
+		if used > 0 && used+len(spans[i]) > budget {
+			return false
+		}
+		keep[i] = true
+		used += len(spans[i]) + 1
+		return true
+	}
+	for _, s := range hit {
+		if !mark(s.idx) {
+			break
+		}
+	}
+fill:
+	for _, s := range hit {
+		// What follows a match first: it is what a heading or a label is
+		// about.
+		for d := 1; d <= spanAfter; d++ {
+			if !mark(s.idx + d) {
+				break fill
+			}
+		}
+		for d := 1; d <= spanBefore; d++ {
+			if !mark(s.idx - d) {
+				break fill
+			}
+		}
+	}
+	out := make([]int, 0, len(spans))
+	for i, k := range keep {
+		if k {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
 // rankSpans cuts a shortlist of spans out of a longer list: the ones the
 // request's own words appear in first, and page order within that, so the
 // model is offered the part of the page it was asked about rather than the

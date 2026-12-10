@@ -162,9 +162,10 @@ their own approvals there (§5).
 | `skill.save`, `skill.forget` | write | offered only to an owner or admin, never in a task |
 | `task.list` | read | the caller's own tasks; refused for guests ([tasks.md](tasks.md)) |
 | `task.create`, `task.cancel` | write | [tasks.md](tasks.md) |
-| `fetch` | external | GET over `http` or `https`; private, loopback, link-local, CGNAT, reserved and NAT64 addresses refused at dial time, on every redirect too; at most 5 redirects; no proxy from the environment, no cookies; 256 KiB by default, 2 MiB at most |
+| `fetch` | external | GET over `http` or `https`; private, loopback, link-local, CGNAT, reserved and NAT64 addresses refused at dial time, on every redirect too; at most 5 redirects; no proxy from the environment, no cookies; 256 KiB by default, 2 MiB at most. With `as: browser` the page is read through the sidecar instead, under the agent's `browser.allow` ([browser.md §10](browser.md#10-searching-and-reading-a-page)); that way is refused for guests |
 | `image.generate` | external | present only when the `image` role is set; `limits.images_per_day` (20 per agent and UTC day) |
 | `browser.do` | external | the sidecar ([browser.md](browser.md)); refused for guests |
+| `web.search` | external | a search engine's results page, read through the sidecar ([browser.md §10](browser.md#10-searching-and-reading-a-page)); refused for guests |
 | connector tools | the server's hints | [connectors.md §6](connectors.md#6-permissions-and-trust) |
 | `exec` | exec | below |
 
@@ -181,9 +182,10 @@ an argument. A reply, an attachment, a reaction and a task's result go where
 the message came from, read from the trusted envelope, never from anything
 the model can set.
 
-**`browser.do`** is given to every agent once the browser is enabled in
-`config.toml`, without being listed in `tools`. An agent keeps off it with
-`[browser] enabled = false` in its `agent.toml`.
+**`browser.do`** and **`web.search`** are given to every agent once the
+browser is enabled in `config.toml`, without being listed in `tools`. An agent
+keeps off them, and off `fetch`'s `as: browser`, with `[browser] enabled =
+false` in its `agent.toml`.
 
 ### The policy
 
@@ -387,7 +389,7 @@ guard_threshold = 0.7
 **Untrusted** is a fact about where content came from, and nothing removes
 it. These are untrusted:
 
-- `fetch` and `browser.do` results;
+- `fetch`, `web.search` and `browser.do` results, errors included;
 - connector results, `trusted` connectors included;
 - documents attached to a message and inlined into the prompt;
 - a recall summary of anything untrusted;
@@ -423,7 +425,7 @@ decision model: the `guard` role when it is a decision model, else `decide`.
 
 `taint_escalates` is **off by default**. With the default policy
 (`external = "allow"`) and no `guard` class, a turn steered by a page can
-call `fetch`, `browser.do` or a connector tool without asking. Turn it on for
+call `fetch`, `web.search`, `browser.do` or a connector tool without asking. Turn it on for
 an agent that reads the web and holds anything private.
 
 The score reaches the trace (`taint_score` on `tool.result`), never the text.

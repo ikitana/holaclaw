@@ -82,6 +82,9 @@ func TestCallsWithoutASessionAreRefused(t *testing.T) {
 	if _, err := e.Screenshot(t.Context(), "ghost"); !isCode(err, proto.ErrNoSession) {
 		t.Errorf("Screenshot = %v", err)
 	}
+	if _, err := e.Content(t.Context(), "ghost"); !isCode(err, proto.ErrNoSession) {
+		t.Errorf("Content = %v", err)
+	}
 	if err := e.Close(t.Context(), "ghost"); !isCode(err, proto.ErrNoSession) {
 		t.Errorf("Close = %v", err)
 	}

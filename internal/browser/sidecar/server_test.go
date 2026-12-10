@@ -34,6 +34,7 @@ type fakeEngine struct {
 	obs      proto.Observation
 	act      proto.ActResult
 	shot     []byte
+	content  proto.Content
 	download proto.Download
 	body     string
 	err      error
@@ -110,6 +111,14 @@ func (f *fakeEngine) Screenshot(_ context.Context, agent string) ([]byte, error)
 		return nil, f.err
 	}
 	return f.shot, nil
+}
+
+func (f *fakeEngine) Content(_ context.Context, agent string) (proto.Content, error) {
+	f.note(agent)
+	if f.err != nil {
+		return proto.Content{}, f.err
+	}
+	return f.content, nil
 }
 
 func (f *fakeEngine) Download(_ context.Context, agent, _ string) (io.ReadCloser, proto.Download, error) {
@@ -281,6 +290,24 @@ func TestScreenshot(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if !bytes.Equal(body, f.shot) {
 		t.Errorf("body = %x", body)
+	}
+}
+
+func TestContent(t *testing.T) {
+	f := &fakeEngine{content: proto.Content{URL: "https://example.test/a", Title: "A", HTML: "<p>hi</p>", Truncated: true}}
+	_, ts := newTestServer(t, f, Options{})
+	resp := do(t, ts, http.MethodPost, "/sessions/alice/content", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	var got proto.Content
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || got != f.content {
+		t.Fatalf("content = %+v, %v", got, err)
+	}
+
+	f.err = Errorf(proto.ErrNoSession, "no session")
+	if resp := do(t, ts, http.MethodPost, "/sessions/alice/content", ""); resp.StatusCode == http.StatusOK {
+		t.Errorf("an engine error answered %d", resp.StatusCode)
 	}
 }
 

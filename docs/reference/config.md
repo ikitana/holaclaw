@@ -14,8 +14,9 @@ validates against, so this table can never disagree with `holaclaw check`.
 | `backups.keep` | integer |  | 7 |  | automatic backups to keep, the oldest deleted first; 0 takes none. Backups somebody asked for are never deleted |
 | `browser` | table |  |  |  | browser sidecar connection (docs/browser.md); absent = no browser unless $HOLACLAW_BROWSER_ENABLED is true |
 | `browser.binary` | string |  |  |  | absolute path to the browser binary; default: discovered at runtime |
-| `browser.enabled` | boolean |  | true |  | turn the browser on, giving every agent browser.do; $HOLACLAW_BROWSER_ENABLED wins |
+| `browser.enabled` | boolean |  | true |  | turn the browser on, giving every agent browser.do and web.search; $HOLACLAW_BROWSER_ENABLED wins |
 | `browser.headless` | boolean |  | false |  | run without a visible window; default: a window on Xvfb |
+| `browser.search` | string | duckduckgo, bing | duckduckgo |  | the search engine whose results page web.search reads |
 | `browser.socket` | string |  | /run/holaclaw-browser/browser.sock |  | unix socket path where `holaclaw browser` listens |
 | `models` | map-table |  |  |  | named model capability profiles |
 | `models.<name>.api` | string | chat, decisions, images | chat |  | wire API this model speaks |
@@ -84,7 +85,7 @@ validates against, so this table can never disagree with `holaclaw check`.
 |---|---|---|---|---|---|
 | `browser` | table |  |  |  | browser executor navigation limits (docs/browser.md) |
 | `browser.allow` | list<string> |  |  |  | host allow-list this agent's browser may navigate to; unset or empty = any site |
-| `browser.enabled` | boolean |  | true |  | false keeps browser.do from this agent when the browser is on |
+| `browser.enabled` | boolean |  | true |  | false keeps browser.do, web.search and fetch's `as: browser` from this agent when the browser is on |
 | `connectors` | list<string> |  |  |  | connector ids from connectors.toml whose tools this agent may use |
 | `limits` | table |  |  |  | per-turn limits; unset means the built-in default |
 | `limits.images_per_day` | integer |  | 20 |  | generated images per day; 0 refuses every call |
@@ -128,7 +129,7 @@ validates against, so this table can never disagree with `holaclaw check`.
 | `tools` | list<string> |  |  |  | tool names or groups this agent may use |
 | `version` | integer |  |  | yes | config directory version |
 
-Total keys: **87** (from `config.KeyCount()`).
+Total keys: **88** (from `config.KeyCount()`).
 
 ## Problem codes
 

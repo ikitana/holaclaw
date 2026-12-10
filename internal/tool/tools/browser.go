@@ -51,9 +51,17 @@ type BrowserBackend interface {
 	Download(ctx context.Context, agent string, d proto.Download) (io.ReadCloser, error)
 	// Allow is the agent's navigation allow-list; empty means any site.
 	Allow(agent string) []string
+	// Read opens t.URL and returns the document as rendered, with no run
+	// around it. ErrNoBrowser when the agent has no browser;
+	// browser.ErrNotAllowed and browser.ErrNoPage as the executor reports
+	// them.
+	Read(ctx context.Context, t browser.Task) (proto.Content, error)
+	// SearchEngine names the results page web.search reads (browser.search).
+	SearchEngine() string
 }
 
-// RegisterBrowser adds browser.do. It is registered only when a browser is
+// RegisterBrowser adds browser.do and web.search. Both are registered
+// whatever the config says; the backend refuses when no browser is
 // configured. sink may be nil; it receives one browser.download event per
 // attached file, which never carries page text.
 func RegisterBrowser(r *tool.Registry, b BrowserBackend, blobs BlobPutter, sink event.Sink) error {
@@ -66,7 +74,48 @@ func RegisterBrowser(r *tool.Registry, b BrowserBackend, blobs BlobPutter, sink 
 	if sink == nil {
 		sink = event.Discard
 	}
-	return r.Register(&browserDo{backend: b, blobs: blobs, sink: sink})
+	if err := r.Register(&browserDo{backend: b, blobs: blobs, sink: sink}); err != nil {
+		return err
+	}
+	return r.Register(&webSearch{backend: b})
+}
+
+// readPage is what web.search and fetch's `as: browser` share: one page read
+// through the agent's browser, and the failures a model can act on as a
+// Result. name is the tool's, for those messages.
+func readPage(ctx context.Context, b BrowserBackend, c tool.Call, name string, u *url.URL) (proto.Content, *tool.Result, error) {
+	failed := func(format string, a ...any) (proto.Content, *tool.Result, error) {
+		r := errf(name+": "+format, a...)
+		return proto.Content{}, &r, nil
+	}
+	if c.Role == "guest" {
+		return failed("guests cannot use the browser")
+	}
+	if b == nil {
+		return failed("no browser is configured")
+	}
+	doc, err := b.Read(ctx, browser.Task{
+		Agent:      c.Agent,
+		URL:        u.String(),
+		Allow:      b.Allow(c.Agent),
+		TraceID:    c.TraceID,
+		SessionID:  c.SessionID,
+		UserID:     c.UserID,
+		Role:       c.Role,
+		Requesters: c.Requesters,
+		Detached:   c.RunKind == tool.RunTask,
+	})
+	switch {
+	case errors.Is(err, ErrNoBrowser):
+		return failed("no browser is configured")
+	case errors.Is(err, browser.ErrNotAllowed):
+		return failed("%s is not on this agent's browser.allow", u.Hostname())
+	case errors.Is(err, browser.ErrNoPage):
+		return failed("%s could not be opened in the browser", u.Hostname())
+	case err != nil:
+		return proto.Content{}, nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return doc, nil, nil
 }
 
 // browserDo holds only read-only wiring, so calls run concurrently; the

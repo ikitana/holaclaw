@@ -122,6 +122,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST "+proto.PathObserve, s.logged(s.withAgent(s.observe), true))
 	mux.Handle("POST "+proto.PathAct, s.logged(s.withAgent(s.act), true))
 	mux.Handle("POST "+proto.PathScreenshot, s.logged(s.withAgent(s.screenshot), true))
+	mux.Handle("POST "+proto.PathContent, s.logged(s.withAgent(s.content), true))
 	mux.Handle("GET "+proto.PathDownload, s.logged(s.withAgent(s.download), true))
 	// The stream route logs no agent and nothing else: its request carries the
 	// live view, and the less of it is named in a log line the better.
@@ -256,6 +257,15 @@ func (s *Server) screenshot(w http.ResponseWriter, r *http.Request, agent string
 	w.Header().Set("Content-Length", strconv.Itoa(len(jpeg)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(jpeg)
+}
+
+func (s *Server) content(w http.ResponseWriter, r *http.Request, agent string) {
+	c, err := s.engine.Content(r.Context(), agent)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
 }
 
 // download streams one quarantined file. Closing the reader is what deletes

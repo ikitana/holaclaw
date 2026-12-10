@@ -69,13 +69,19 @@ func ValidConnectorID(id string) bool { return connectorID.MatchString(id) }
 // browser.enabled: true by default when the `[browser]` table is present,
 // false without it, and $HOLACLAW_BROWSER_ENABLED wins over both. Off means
 // `browser.do` is refused for every agent; on, every agent that does not opt
-// out gets it.
+// out gets it, and `web.search` with it. Search is browser.search: the
+// results page `web.search` reads.
 type Browser struct {
 	Enabled  bool
 	Socket   string
 	Binary   string
 	Headless bool
+	Search   string
 }
+
+// SearchEngines are the values of browser.search, the default first: the
+// results pages `web.search` knows how to read (internal/tool/tools).
+var SearchEngines = []string{"duckduckgo", "bing"}
 
 // Server is where the control API listens and where data lives.
 type Server struct {
@@ -918,49 +924,61 @@ func checkRoles(cfg *Config, ps *Problems) {
 }
 
 // checkBrowserTool is the one cross-file rule docs/browser.md needs: an agent that lists
-// the browser tool needs the browser on, and must not have opted out of it.
+// a browser tool needs the browser on, and must not have opted out of it.
 // It works off the agent's own `tools` list, never the tool registry — the
-// registry check belongs to Validate, and `browser.do` need not be registered
-// yet for this rule to hold.
+// registry check belongs to Validate, and the browser tools need not be
+// registered yet for this rule to hold.
 func checkBrowserTool(cfg *Config, ps *Problems) {
 	for _, name := range sortedKeys(cfg.Agents) {
 		a := cfg.Agents[name]
-		t, listed := browserTool(a)
-		switch {
-		case !listed:
-		case !a.Browser.Enabled:
-			at(path.Join("agents", name, FileAgent), ps).add(CodeBadValue, "tools",
-				fmt.Sprintf("agent %q lists tool %q but sets browser.enabled = false", name, t),
-				"remove one of the two")
-		case !cfg.Browser.Enabled:
-			at(path.Join("agents", name, FileAgent), ps).add(CodeMissingRequired, "tools",
-				fmt.Sprintf("agent %q lists tool %q but the browser is off", name, t),
-				"add a [browser] table to config.toml, or set $HOLACLAW_BROWSER_ENABLED=true")
+		for _, tool := range browserTools {
+			t, listed := listedTool(a, tool)
+			switch {
+			case !listed:
+			case !a.Browser.Enabled:
+				at(path.Join("agents", name, FileAgent), ps).add(CodeBadValue, "tools",
+					fmt.Sprintf("agent %q lists tool %q but sets browser.enabled = false", name, t),
+					"remove one of the two")
+			case !cfg.Browser.Enabled:
+				at(path.Join("agents", name, FileAgent), ps).add(CodeMissingRequired, "tools",
+					fmt.Sprintf("agent %q lists tool %q but the browser is off", name, t),
+					"add a [browser] table to config.toml, or set $HOLACLAW_BROWSER_ENABLED=true")
+			}
 		}
 	}
 }
 
-// browserTool returns the browser tool an agent lists, if it lists one.
-func browserTool(a Agent) (string, bool) {
+// browserTools are the tools that work through the browser sidecar and come
+// with it: the run and the search (docs/browser.md).
+var browserTools = []string{"browser.do", "web.search"}
+
+// listedTool returns the entry an agent lists a tool by, its name or its
+// group (`browser` for `browser.do`), if it lists it.
+func listedTool(a Agent, name string) (string, bool) {
+	group, _, _ := strings.Cut(name, ".")
 	for _, t := range a.Tools {
-		if t == "browser" || t == "browser.do" {
+		if t == name || t == group {
 			return t, true
 		}
 	}
 	return "", false
 }
 
-// grantBrowser gives `browser.do` to every agent that does not opt out, when
-// the browser is on: nobody has to list it.
+// grantBrowser gives the browser tools to every agent that does not opt out,
+// when the browser is on: nobody has to list them.
 func grantBrowser(cfg *Config) {
 	if !cfg.Browser.Enabled {
 		return
 	}
 	for name, a := range cfg.Agents {
-		if _, listed := browserTool(a); listed || !a.Browser.Enabled {
+		if !a.Browser.Enabled {
 			continue
 		}
-		a.Tools = append(slices.Clip(a.Tools), "browser.do")
+		for _, tool := range browserTools {
+			if _, listed := listedTool(a, tool); !listed {
+				a.Tools = append(slices.Clip(a.Tools), tool)
+			}
+		}
 		cfg.Agents[name] = a
 	}
 }
@@ -1066,6 +1084,7 @@ func loadConfigFile(cfg *Config, m map[string]any) {
 		Socket:   or(str(b, "socket"), DefaultBrowserSocket),
 		Binary:   str(b, "binary"),
 		Headless: boolean(b, "headless"),
+		Search:   or(str(b, "search"), SearchEngines[0]),
 	}
 }
 

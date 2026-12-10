@@ -29,6 +29,26 @@ type fakeBrowser struct {
 
 	tasks []browser.Task
 	runs  int
+
+	// What Read answers with, and the tasks it was handed.
+	doc     proto.Content
+	readErr error
+	engine  string
+	reads   []browser.Task
+}
+
+func (f *fakeBrowser) Read(_ context.Context, t browser.Task) (proto.Content, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reads = append(f.reads, t)
+	return f.doc, f.readErr
+}
+
+func (f *fakeBrowser) SearchEngine() string {
+	if f.engine == "" {
+		return "duckduckgo"
+	}
+	return f.engine
 }
 
 func (f *fakeBrowser) Run(_ context.Context, t browser.Task) (browser.Result, error) {

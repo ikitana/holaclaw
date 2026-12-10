@@ -157,6 +157,10 @@ func (e *stubEngine) Screenshot(context.Context, string) ([]byte, error) {
 	return nil, sidecar.Errorf(proto.ErrBrowser, stubDetail)
 }
 
+func (e *stubEngine) Content(context.Context, string) (proto.Content, error) {
+	return proto.Content{}, sidecar.Errorf(proto.ErrBrowser, stubDetail)
+}
+
 func (e *stubEngine) Download(context.Context, string, string) (io.ReadCloser, proto.Download, error) {
 	return nil, proto.Download{}, sidecar.Errorf(proto.ErrBrowser, stubDetail)
 }

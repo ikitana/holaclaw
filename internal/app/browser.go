@@ -103,6 +103,28 @@ func (b browserBackend) Download(ctx context.Context, agentName string, d proto.
 	return c.Download(ctx, agentName, d.ID)
 }
 
+// Read is one page through the agent's browser, for web.search and fetch's
+// `as: browser`. Those reach it without being granted browser.do, so an agent
+// that turned the browser off is refused here.
+func (b browserBackend) Read(ctx context.Context, t browser.Task) (proto.Content, error) {
+	if b.a.Config == nil || !b.a.Config.Agents[t.Agent].Browser.Enabled {
+		return proto.Content{}, tools.ErrNoBrowser
+	}
+	e, err := b.a.browserExecutor(t.Agent)
+	if err != nil {
+		return proto.Content{}, err
+	}
+	return e.Read(ctx, t)
+}
+
+// SearchEngine is browser.search.
+func (b browserBackend) SearchEngine() string {
+	if b.a.Config == nil {
+		return ""
+	}
+	return b.a.Config.Browser.Search
+}
+
 // Allow is the agent's navigation allow-list; empty means any site, which the
 // sidecar reads as "no list" (docs/browser.md).
 func (b browserBackend) Allow(agentName string) []string {

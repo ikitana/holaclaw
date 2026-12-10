@@ -20,6 +20,7 @@ const (
 	PathObserve    = "/sessions/{agent}/observe"    // POST ObserveRequest → Observation
 	PathAct        = "/sessions/{agent}/act"        // POST Action → ActResult
 	PathScreenshot = "/sessions/{agent}/screenshot" // POST → image/jpeg
+	PathContent    = "/sessions/{agent}/content"    // POST → Content
 	PathStream     = "/sessions/{agent}/stream"     // GET, WebSocket (see StreamMessage)
 	// PathDownload serves one quarantined file (application/octet-stream) and
 	// deletes it afterwards: the two halves run as different users, so files
@@ -262,6 +263,21 @@ type ActResult struct {
 	Downloads []Download `json:"downloads,omitempty"`
 	TookMS    int64      `json:"took_ms"`
 }
+
+// Content is the active tab's document as Chromium rendered it: what a page
+// that builds itself with JavaScript shows, which a plain GET never sees.
+// Every string in it is untrusted content.
+type Content struct {
+	URL   string `json:"url"`
+	Title string `json:"title"`
+	// HTML is the main frame's document, serialised; at most MaxContentBytes,
+	// with Truncated set when the page was longer.
+	HTML      string `json:"html"`
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
+// MaxContentBytes caps Content.HTML.
+const MaxContentBytes = 2 << 20
 
 // Download is a file the browser saved. It stays in the sidecar.s quarantine
 // until fetched through PathDownload, the session closes, or MaxDownloadAge

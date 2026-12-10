@@ -124,7 +124,7 @@ A scheduled task is the same loop with no person attached
 | Skills | Procedures in markdown the agent loads on demand, and learns | [skills.md](docs/skills.md) |
 | Connectors | Tools from remote MCP servers | [connectors.md](docs/connectors.md) |
 | Tasks | Detached runs, now, later or on a schedule | [tasks.md](docs/tasks.md) |
-| Browser | `browser.do`: an executor in the daemon and a sidecar that owns Chromium | [browser.md](docs/browser.md) |
+| Browser | `browser.do`, `web.search` and `fetch`'s `as: browser`: an executor in the daemon and a sidecar that owns Chromium | [browser.md](docs/browser.md) |
 | Control API | HTTP + SSE for every client, one WebSocket for the browser's live view | [reference/api.md](docs/reference/api.md) |
 | Store | One SQLite file and a content-addressed blob directory | §4 |
 | `holaclaw check` | Deterministic config checks with stable rule ids, no fixer | [reference/check-rules.md](docs/reference/check-rules.md) |
