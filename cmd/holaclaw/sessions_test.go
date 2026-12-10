@@ -108,10 +108,9 @@ func TestSessionsListAndArchive(t *testing.T) {
 	}
 
 	// With every session archived there is nothing to list.
-	for _, id := range ids {
-		if code, _, errOut := runCLI(t, "", "sessions", "archive", id, "--config", e.dir); code != 0 {
-			t.Fatalf("sessions archive: exit = %d\n%s", code, errOut)
-		}
+	code, out, errOut = runCLI(t, "", "sessions", "archive", ids[0], ids[1], "--config", e.dir)
+	if code != 0 || out != "archived "+ids[0]+"\narchived "+ids[1]+"\n" {
+		t.Fatalf("sessions archive of two: exit = %d\nstdout %q\nstderr %q", code, out, errOut)
 	}
 	if code, out, errOut := runCLI(t, "", "sessions", "list", "--config", e.dir); code != 0 || out != "no sessions\n" {
 		t.Fatalf("sessions list with every session archived: exit = %d\nstdout %q\nstderr %q", code, out, errOut)
@@ -129,26 +128,37 @@ func TestSessionsListAndArchive(t *testing.T) {
 		}
 	}
 
+	// One id that fails does not stop the others: it is named, and the exit
+	// code says so.
+	unknown := string(event.NewID())
+	code, out, errOut = runCLI(t, "", "sessions", "unarchive", unknown, ids[1], "--config", e.dir)
+	if code != 1 || out != "unarchived "+ids[1]+"\n" || !strings.Contains(errOut, "session "+unknown+": ") || !strings.Contains(errOut, "not found") {
+		t.Fatalf("unarchive an unknown session and a known one: exit = %d\nstdout %q\nstderr %q", code, out, errOut)
+	}
+
 	// delete takes an archived session, and one that is not only with --force.
-	if code, _, errOut := runCLI(t, "", "sessions", "unarchive", ids[1], "--config", e.dir); code != 0 {
-		t.Fatalf("sessions unarchive: exit = %d\n%s", code, errOut)
-	}
-	code, out, errOut = runCLI(t, "", "sessions", "delete", ids[1], "--config", e.dir)
-	if code != 1 || out != "" || !strings.Contains(errOut, "not archived") || !strings.Contains(errOut, "--force") {
-		t.Fatalf("delete a session that is not archived: exit = %d\nstdout %q\nstderr %q", code, out, errOut)
-	}
-	if code, out, errOut := runCLI(t, "", "sessions", "list", "-aq", "--config", e.dir); code != 0 || out != both {
-		t.Fatalf("sessions list -aq after a refused delete: exit = %d\nstdout %q\nstderr %q", code, out, errOut)
-	}
-	for _, args := range [][]string{{"delete", ids[0]}, {"delete", "-f", ids[1]}} {
-		args = append(append([]string{"sessions"}, args...), "--config", e.dir)
-		id := args[len(args)-3]
-		if code, out, errOut := runCLI(t, "", args...); code != 0 || out != "deleted "+id+"\n" {
-			t.Fatalf("%v: exit = %d\nstdout %q\nstderr %q", args, code, out, errOut)
+	stored := func(id string) bool {
+		t.Helper()
+		_, err := st.GetSession(ctx, event.ID(id))
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			t.Fatal(err)
 		}
-		if _, err := st.GetSession(ctx, event.ID(id)); !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("%v: the session is still stored: %v", args, err)
-		}
+		return err == nil
+	}
+	code, out, errOut = runCLI(t, "", "sessions", "delete", ids[1], ids[0], "--config", e.dir)
+	if code != 1 || out != "deleted "+ids[0]+"\n" ||
+		!strings.Contains(errOut, "session "+ids[1]+": not archived") || !strings.Contains(errOut, "--force") {
+		t.Fatalf("delete a session that is not archived and one that is: exit = %d\nstdout %q\nstderr %q", code, out, errOut)
+	}
+	if stored(ids[0]) || !stored(ids[1]) {
+		t.Fatalf("after the delete: archived session stored = %v, the other = %v", stored(ids[0]), stored(ids[1]))
+	}
+	code, out, errOut = runCLI(t, "", "sessions", "delete", "-f", ids[0], ids[1], "--config", e.dir)
+	if code != 1 || out != "deleted "+ids[1]+"\n" || !strings.Contains(errOut, "session "+ids[0]+": ") || !strings.Contains(errOut, "not found") {
+		t.Fatalf("delete -f a deleted session and one that is not archived: exit = %d\nstdout %q\nstderr %q", code, out, errOut)
+	}
+	if stored(ids[1]) {
+		t.Fatal("delete -f left the session stored")
 	}
 	if code, out, errOut := runCLI(t, "", "sessions", "list", "-a", "--config", e.dir); code != 0 || out != "no sessions\n" {
 		t.Fatalf("sessions list -a with every session deleted: exit = %d\nstdout %q\nstderr %q", code, out, errOut)
@@ -159,10 +169,8 @@ func TestSessionsUsage(t *testing.T) {
 	for _, args := range [][]string{
 		{"sessions", "list", "extra"},
 		{"sessions", "archive"},
-		{"sessions", "archive", "a", "b"},
 		{"sessions", "unarchive"},
 		{"sessions", "delete"},
-		{"sessions", "delete", "a", "b"},
 		{"sessions", "purge"},
 	} {
 		if code, _, errOut := runCLI(t, "", args...); code != 2 || !strings.Contains(errOut, "usage: holaclaw sessions") {
@@ -190,6 +198,7 @@ func TestSessionsRefused(t *testing.T) {
 		{"sessions", "unarchive", "s1"},
 		{"sessions", "delete", "s1"},
 		{"sessions", "delete", "-f", "s1"},
+		{"sessions", "archive", "s1", "s2"},
 	} {
 		code, out, errOut := runCLI(t, "", append(args, "--addr", srv.URL)...)
 		if code != 1 || out != "" || !strings.Contains(errOut, "the store is closed") {

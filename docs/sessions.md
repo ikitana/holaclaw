@@ -26,13 +26,14 @@ by side, what a message carries, and how a reply gets back.
   the API still lists it. How to show it is up to each client, and the state
   is shared by all of them. A session that is read-only for a token
   ([identity.md](identity.md#4-sessions-and-what-each-token-sees)) can be
-  archived too. `holaclaw sessions archive <id>` and `unarchive <id>` do it
+  archived too. `holaclaw sessions archive <id>...` and `unarchive <id>...` do it
   from the terminal. `holaclaw sessions list` shows the ids of the sessions
   that are not archived, and `-a` the archived ones too, with the state (`-q`
   prints the ids alone, one per line, for another command).
-  `holaclaw sessions delete <id>` deletes an archived session for good, and
-  one that is not archived only with `--force`: that guard is the command's,
-  `DELETE /v1/sessions/{id}` takes either.
+  `holaclaw sessions delete <id>...` deletes archived sessions for good, and
+  those that are not archived only with `--force`: that guard is the
+  command's, `DELETE /v1/sessions/{id}` takes either. All three take several
+  ids, and one that fails does not stop the rest.
 - A **turn** is one run of the agent loop in a session: it reads the messages
   that arrived, calls the model and the tools, and ends with a reply.
 - Each session has one **actor**: a goroutine with a persisted mailbox. Turns
