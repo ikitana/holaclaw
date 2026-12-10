@@ -715,7 +715,8 @@ scripts run, where the default `as: "http"` is a plain GET that never touches
 the browser. The rest of `fetch` is the same for both: `format: "markdown"`
 keeps headings, links (made absolute), lists, tables and code blocks where
 the default `text` flattens them, `about` narrows the page (below) and
-`max_bytes` caps the result. At most 2 MiB of the document is read; a longer
+`max_bytes` caps the result. `as` and `format` are enums in the schema, which
+with them is at the 150-token cap. At most 2 MiB of the document is read; a longer
 one says it was cut.
 
 **`about`** takes a few words and returns only the lines of the page that

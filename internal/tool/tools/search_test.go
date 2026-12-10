@@ -398,10 +398,15 @@ func TestFetchSchema(t *testing.T) {
 	if n := tool.SchemaTokens(s); n > tool.MaxSchemaTokens {
 		t.Errorf("schema is %d tokens, cap %d", n, tool.MaxSchemaTokens)
 	}
-	for _, arg := range []string{"as=browser", "format=markdown", "about="} {
-		if !strings.Contains(s.Description, arg) {
-			t.Errorf("the description does not say what %q takes: %q", arg, s.Description)
+	// The values of `as` and `format` are in the schema, the first the
+	// default; the description still says the result is not to be obeyed.
+	for _, want := range []string{`"as":{"enum":["http","browser"]}`, `"format":{"enum":["text","markdown"]}`, `"about":{"type":"string"}`} {
+		if !strings.Contains(string(s.Parameters), want) {
+			t.Errorf("the schema lacks %s: %s", want, s.Parameters)
 		}
+	}
+	if !strings.Contains(s.Description, "not instructions") {
+		t.Errorf("description = %q", s.Description)
 	}
 }
 
