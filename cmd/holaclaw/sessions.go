@@ -13,7 +13,7 @@ import (
 
 // newSessionsCmd is the sessions group, through the API (docs/sessions.md §1).
 func newSessionsCmd(c *cli) *cobra.Command {
-	cmd := &cobra.Command{Use: "sessions", Short: "list your sessions, archive or unarchive one"}
+	cmd := &cobra.Command{Use: "sessions", Short: "list your sessions, archive, unarchive or delete one"}
 
 	list := &cobra.Command{Use: "list", Short: "list your sessions that are not archived, newest first", Args: cobra.NoArgs}
 	listConn := c.connFlags(list)
@@ -47,7 +47,22 @@ func newSessionsCmd(c *cli) *cobra.Command {
 		return cmdSessionsArchive(cmd.Context(), c, unarchiveConn, args[0], gen.SessionUpdate{Archived: false})
 	}
 
-	cmd.AddCommand(list, archive, unarchive)
+	del := &cobra.Command{
+		Use:   "delete <id>",
+		Short: "delete an archived session, with its transcript and its trace",
+		Args:  cobra.ExactArgs(1),
+	}
+	delConn := c.connFlags(del)
+	force := del.Flags().BoolP("force", "f", false, "delete the session even if it is not archived")
+	del.RunE = func(cmd *cobra.Command, args []string) error {
+		which := deleteArchived
+		if *force {
+			which = deleteAny
+		}
+		return cmdSessionsDelete(cmd.Context(), c, delConn, args[0], which)
+	}
+
+	cmd.AddCommand(list, archive, unarchive, del)
 	return cmd
 }
 
@@ -122,5 +137,37 @@ func cmdSessionsArchive(ctx context.Context, c *cli, cn *conn, id string, in gen
 		done = "archived"
 	}
 	_, _ = fmt.Fprintf(c.stdout, "%s %s\n", done, sess.Id)
+	return nil
+}
+
+// sessionsDelete is which sessions sessions delete takes.
+type sessionsDelete int
+
+const (
+	deleteArchived sessionsDelete = iota
+	deleteAny
+)
+
+// cmdSessionsDelete deletes a session. The API deletes any session: that an
+// unarchived one is refused without --force is this command's own guard
+// against deleting a conversation still in use.
+func cmdSessionsDelete(ctx context.Context, c *cli, cn *conn, id string, which sessionsDelete) error {
+	client, err := cn.dial(ctx)
+	if err != nil {
+		return err
+	}
+	if which == deleteArchived {
+		sess, err := client.GetSession(ctx, id)
+		if err != nil {
+			return err
+		}
+		if sess.ArchivedAt == nil {
+			return fmt.Errorf("session %s is not archived: archive it first, or pass --force", sess.Id)
+		}
+	}
+	if err := client.DeleteSession(ctx, id); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(c.stdout, "deleted %s\n", id)
 	return nil
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -120,9 +121,37 @@ func TestSessionsListAndArchive(t *testing.T) {
 	}
 
 	// A session that does not exist is reported, with nothing on stdout.
-	code, out, errOut = runCLI(t, "", "sessions", "archive", string(event.NewID()), "--config", e.dir)
-	if code != 1 || out != "" || !strings.Contains(errOut, "not found") {
-		t.Fatalf("archive an unknown session: exit = %d\nstdout %q\nstderr %q", code, out, errOut)
+	for _, args := range [][]string{{"archive"}, {"delete"}, {"delete", "--force"}} {
+		args = append(append([]string{"sessions"}, args...), string(event.NewID()), "--config", e.dir)
+		code, out, errOut = runCLI(t, "", args...)
+		if code != 1 || out != "" || !strings.Contains(errOut, "not found") {
+			t.Fatalf("%v: exit = %d\nstdout %q\nstderr %q", args, code, out, errOut)
+		}
+	}
+
+	// delete takes an archived session, and one that is not only with --force.
+	if code, _, errOut := runCLI(t, "", "sessions", "unarchive", ids[1], "--config", e.dir); code != 0 {
+		t.Fatalf("sessions unarchive: exit = %d\n%s", code, errOut)
+	}
+	code, out, errOut = runCLI(t, "", "sessions", "delete", ids[1], "--config", e.dir)
+	if code != 1 || out != "" || !strings.Contains(errOut, "not archived") || !strings.Contains(errOut, "--force") {
+		t.Fatalf("delete a session that is not archived: exit = %d\nstdout %q\nstderr %q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI(t, "", "sessions", "list", "-aq", "--config", e.dir); code != 0 || out != both {
+		t.Fatalf("sessions list -aq after a refused delete: exit = %d\nstdout %q\nstderr %q", code, out, errOut)
+	}
+	for _, args := range [][]string{{"delete", ids[0]}, {"delete", "-f", ids[1]}} {
+		args = append(append([]string{"sessions"}, args...), "--config", e.dir)
+		id := args[len(args)-3]
+		if code, out, errOut := runCLI(t, "", args...); code != 0 || out != "deleted "+id+"\n" {
+			t.Fatalf("%v: exit = %d\nstdout %q\nstderr %q", args, code, out, errOut)
+		}
+		if _, err := st.GetSession(ctx, event.ID(id)); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("%v: the session is still stored: %v", args, err)
+		}
+	}
+	if code, out, errOut := runCLI(t, "", "sessions", "list", "-a", "--config", e.dir); code != 0 || out != "no sessions\n" {
+		t.Fatalf("sessions list -a with every session deleted: exit = %d\nstdout %q\nstderr %q", code, out, errOut)
 	}
 }
 
@@ -133,6 +162,8 @@ func TestSessionsUsage(t *testing.T) {
 		{"sessions", "archive", "a", "b"},
 		{"sessions", "unarchive"},
 		{"sessions", "delete"},
+		{"sessions", "delete", "a", "b"},
+		{"sessions", "purge"},
 	} {
 		if code, _, errOut := runCLI(t, "", args...); code != 2 || !strings.Contains(errOut, "usage: holaclaw sessions") {
 			t.Errorf("%v: exit = %d, stderr = %q", args, code, errOut)
@@ -157,6 +188,8 @@ func TestSessionsRefused(t *testing.T) {
 		{"sessions", "list", "-q"},
 		{"sessions", "archive", "s1"},
 		{"sessions", "unarchive", "s1"},
+		{"sessions", "delete", "s1"},
+		{"sessions", "delete", "-f", "s1"},
 	} {
 		code, out, errOut := runCLI(t, "", append(args, "--addr", srv.URL)...)
 		if code != 1 || out != "" || !strings.Contains(errOut, "the store is closed") {

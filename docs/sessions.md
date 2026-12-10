@@ -30,6 +30,9 @@ by side, what a message carries, and how a reply gets back.
   from the terminal. `holaclaw sessions list` shows the ids of the sessions
   that are not archived, and `-a` the archived ones too, with the state (`-q`
   prints the ids alone, one per line, for another command).
+  `holaclaw sessions delete <id>` deletes an archived session for good, and
+  one that is not archived only with `--force`: that guard is the command's,
+  `DELETE /v1/sessions/{id}` takes either.
 - A **turn** is one run of the agent loop in a session: it reads the messages
   that arrived, calls the model and the tools, and ends with a reply.
 - Each session has one **actor**: a goroutine with a persisted mailbox. Turns

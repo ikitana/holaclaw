@@ -121,6 +121,10 @@ func (c *Client) GetSession(ctx context.Context, sessionID string) (gen.Session,
 	return out, err
 }
 
+func (c *Client) DeleteSession(ctx context.Context, sessionID string) error {
+	return c.do(ctx, http.MethodDelete, "/sessions/"+url.PathEscape(sessionID), nil, nil)
+}
+
 // ListMessages pages the transcript of a session. after and limit are optional
 // (empty and 0 mean "from the start, server default page").
 func (c *Client) ListMessages(ctx context.Context, sessionID, after string, limit int) ([]gen.Message, error) {

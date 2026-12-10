@@ -130,7 +130,7 @@ usage: holaclaw chat [flags]
 
 ### `holaclaw sessions`
 
-list your sessions, archive or unarchive one
+list your sessions, archive, unarchive or delete one
 
 ```
 usage: holaclaw sessions
@@ -175,6 +175,20 @@ usage: holaclaw sessions unarchive <id> [flags]
 | Flag | Default | Description |
 |---|---|---|
 | `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
+
+#### `holaclaw sessions delete`
+
+delete an archived session, with its transcript and its trace
+
+```
+usage: holaclaw sessions delete <id> [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `-f`, `--force` |  | delete the session even if it is not archived |
 | `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
 
 ## inspect
