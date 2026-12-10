@@ -96,7 +96,8 @@ the cut requests compaction.
 
 Results arrive already capped by their tool, in bytes, before they are
 stored: 4 MiB for a connector, 16 KiB for `files`, 8000 bytes for
-`browser.do`, 1500 bytes for `memory.search`.
+`browser.do`, 6000 bytes for `web.search`, 1500 bytes for `memory.search`,
+and `max_bytes` for `fetch` (256 KiB by default, 2 MiB at most).
 
 ## 4. Compaction
 

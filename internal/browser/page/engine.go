@@ -24,6 +24,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"holaclaw/internal/browser/cdp"
 	"holaclaw/internal/browser/chromium"
@@ -292,6 +293,51 @@ func (e *Engine) Screenshot(ctx context.Context, agent string) ([]byte, error) {
 		return nil, browserErr(ctx, err, "screenshot")
 	}
 	return b, nil
+}
+
+// contentExpr reads the document in an isolated world: its address, its title
+// and its markup, cut at MaxContentBytes UTF-16 units so a huge page costs a
+// bounded reply. The UTF-8 it becomes is cut again in Content.
+const contentExpr = `(() => {
+  const html = document.documentElement ? document.documentElement.outerHTML : "";
+  return {url: location.href, title: document.title, html: html.slice(0, %d), truncated: html.length > %d};
+})()`
+
+// Content is the active tab's main-frame document as rendered, capped at
+// proto.MaxContentBytes.
+func (e *Engine) Content(ctx context.Context, agent string) (proto.Content, error) {
+	s, err := e.session(agent)
+	if err != nil {
+		return proto.Content{}, err
+	}
+	s.act.Lock()
+	defer s.act.Unlock()
+	at, release, err := s.ensure(ctx)
+	if err != nil {
+		return proto.Content{}, err
+	}
+	defer release()
+	t, err := at.activeTab()
+	if err != nil {
+		return proto.Content{}, err
+	}
+	tree, err := at.conn.Session(t.sessionID).GetFrameTree(ctx)
+	if err != nil {
+		return proto.Content{}, browserErr(ctx, err, "content")
+	}
+	var c proto.Content
+	expr := fmt.Sprintf(contentExpr, proto.MaxContentBytes, proto.MaxContentBytes)
+	if err := at.conn.EvalIsolated(ctx, t.sessionID, tree.Frame.ID, expr, &c); err != nil {
+		return proto.Content{}, browserErr(ctx, err, "content")
+	}
+	if len(c.HTML) > proto.MaxContentBytes {
+		cut := proto.MaxContentBytes
+		for cut > 0 && !utf8.RuneStart(c.HTML[cut]) {
+			cut--
+		}
+		c.HTML, c.Truncated = c.HTML[:cut], true
+	}
+	return c, nil
 }
 
 // session returns the agent's open session, or ErrNoSession.

@@ -84,6 +84,11 @@ type fakeSidecar struct {
 	shot    []byte
 	shotErr error
 	shots   int
+	// html is the document a page serialises to, by url, contentErr what
+	// reading it fails with, and reads how many times one was read.
+	html       map[string]string
+	contentErr error
+	reads      int
 	// loading is how many of the next observations report a page that is
 	// still coming up.
 	loading int
@@ -355,6 +360,16 @@ func (f *fakeSidecar) Screenshot(context.Context, string) ([]byte, error) {
 		return nil, f.shotErr
 	}
 	return f.shot, nil
+}
+
+func (f *fakeSidecar) Content(context.Context, string) (proto.Content, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reads++
+	if f.contentErr != nil {
+		return proto.Content{}, f.contentErr
+	}
+	return proto.Content{URL: f.url, Title: f.pages[f.url].title, HTML: f.html[f.url]}, nil
 }
 
 // screenshots is how many times the page was photographed.

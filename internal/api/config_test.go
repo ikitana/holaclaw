@@ -29,7 +29,7 @@ func configHarness(t *testing.T) (*harness, string) {
 	}
 	h.b.Config = cfg
 	h.b.EditConfig = func(_ context.Context, e config.Edit, _ event.ID) (bool, error) {
-		return config.Apply(dir, e, []string{"memory.save", "memory.search", "files.read", "files.write", "fetch", "browser.do"})
+		return config.Apply(dir, e, []string{"memory.save", "memory.search", "files.read", "files.write", "fetch", "browser.do", "web.search"})
 	}
 	return h, dir
 }

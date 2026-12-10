@@ -175,6 +175,8 @@ type Sidecar interface {
 	// with its Code, not as an error; the error is for transport failures.
 	Act(ctx context.Context, agent string, a proto.Action) (proto.ActResult, error)
 	Screenshot(ctx context.Context, agent string) ([]byte, error)
+	// Content is the active tab's document as rendered, for Read.
+	Content(ctx context.Context, agent string) (proto.Content, error)
 	Close(ctx context.Context, agent string) error
 }
 

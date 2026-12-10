@@ -188,10 +188,11 @@ var schemas = []fileSchema{
 				{name: "keep", kind: kInt, def: "7", nonNeg: true, desc: "automatic backups to keep, the oldest deleted first; 0 takes none. Backups somebody asked for are never deleted"},
 			}},
 			{name: "browser", kind: kTable, desc: "browser sidecar connection (docs/browser.md); absent = no browser unless $HOLACLAW_BROWSER_ENABLED is true", fields: []field{
-				{name: "enabled", kind: kBool, def: "true", desc: "turn the browser on, giving every agent browser.do; $HOLACLAW_BROWSER_ENABLED wins"},
+				{name: "enabled", kind: kBool, def: "true", desc: "turn the browser on, giving every agent browser.do and web.search; $HOLACLAW_BROWSER_ENABLED wins"},
 				{name: "socket", kind: kPath, def: DefaultBrowserSocket, desc: "unix socket path where `holaclaw browser` listens"},
 				{name: "binary", kind: kPath, desc: "absolute path to the browser binary; default: discovered at runtime"},
 				{name: "headless", kind: kBool, def: "false", desc: "run without a visible window; default: a window on Xvfb"},
+				{name: "search", kind: kString, enum: SearchEngines, def: SearchEngines[0], desc: "the search engine whose results page web.search reads"},
 			}},
 		},
 	},
@@ -265,7 +266,7 @@ var schemas = []fileSchema{
 				{name: "images_per_day", kind: kInt, nonNeg: true, def: "20", desc: "generated images per day; 0 refuses every call"},
 			}},
 			{name: "browser", kind: kTable, desc: "browser executor navigation limits (docs/browser.md)", fields: []field{
-				{name: "enabled", kind: kBool, def: "true", desc: "false keeps browser.do from this agent when the browser is on"},
+				{name: "enabled", kind: kBool, def: "true", desc: "false keeps browser.do, web.search and fetch's `as: browser` from this agent when the browser is on"},
 				{name: "allow", kind: kHostList, desc: "host allow-list this agent's browser may navigate to; unset or empty = any site"},
 			}},
 			{name: "skills", kind: kTable, desc: "skills (docs/skills.md)", fields: []field{

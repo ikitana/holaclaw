@@ -89,7 +89,7 @@ func TestFetchHTMLToTextAndTaint(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	f := newFetch(true) // TESTS ONLY: reach loopback
+	f := newFetch(true, nil) // TESTS ONLY: reach loopback
 	res := runTool(t, f, fetchArgs(t, srv.URL, 0))
 	if res.IsError {
 		t.Fatalf("fetch failed: %s", res.Text)
@@ -114,7 +114,7 @@ func TestFetchNonTextRefused(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res := runTool(t, newFetch(true), fetchArgs(t, srv.URL, 0))
+	res := runTool(t, newFetch(true, nil), fetchArgs(t, srv.URL, 0))
 	if !res.IsError || !strings.Contains(res.Text, "image/png") {
 		t.Errorf("non-text fetch = %q (err=%v)", res.Text, res.IsError)
 	}
@@ -134,7 +134,7 @@ func TestFetchSizeCapAndStatus(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	f := newFetch(true)
+	f := newFetch(true, nil)
 	res := runTool(t, f, fetchArgs(t, srv.URL, 100))
 	if res.IsError {
 		t.Fatalf("fetch failed: %s", res.Text)
@@ -149,7 +149,7 @@ func TestFetchSizeCapAndStatus(t *testing.T) {
 }
 
 func TestFetchSchemeRefused(t *testing.T) {
-	f := newFetch(true)
+	f := newFetch(true, nil)
 	for _, u := range []string{"file:///etc/passwd", "ftp://example.com/x", "gopher://example.com", "data:text/plain,hi"} {
 		res := runTool(t, f, fetchArgs(t, u, 0))
 		if !res.IsError || !strings.Contains(res.Text, "only http and https") {
@@ -170,7 +170,7 @@ func TestFetchPrivateAddressRefused(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	res := runTool(t, newFetch(false), fetchArgs(t, srv.URL, 0))
+	res := runTool(t, newFetch(false, nil), fetchArgs(t, srv.URL, 0))
 	if !res.IsError || !strings.Contains(res.Text, "loopback address") {
 		t.Errorf("loopback fetch = %q (err=%v)", res.Text, res.IsError)
 	}
@@ -191,7 +191,7 @@ func TestFetchRedirectToPrivateRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := newFetch(false)
+	f := newFetch(false, nil)
 	f.allowAddr = func(addr string) bool { return addr == u.Host }
 
 	res := runTool(t, f, fetchArgs(t, srv.URL, 0))
@@ -221,7 +221,7 @@ func TestCheckRedirect(t *testing.T) {
 }
 
 func TestCheckAddr(t *testing.T) {
-	f := newFetch(false)
+	f := newFetch(false, nil)
 	for _, addr := range []string{"127.0.0.1:80", "[::1]:80", "10.1.2.3:443", "169.254.169.254:80", "[::ffff:192.168.0.1]:80"} {
 		if err := f.checkAddr("tcp", addr); err == nil {
 			t.Errorf("checkAddr(%q) allowed", addr)
@@ -236,7 +236,7 @@ func TestCheckAddr(t *testing.T) {
 	if err := f.checkAddr("tcp", "not-an-address"); err == nil {
 		t.Error("checkAddr allowed a malformed address")
 	}
-	if err := newFetch(true).checkAddr("tcp", "127.0.0.1:80"); err != nil {
+	if err := newFetch(true, nil).checkAddr("tcp", "127.0.0.1:80"); err != nil {
 		t.Errorf("AllowPrivate did not allow loopback: %v", err)
 	}
 }
