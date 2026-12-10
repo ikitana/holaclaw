@@ -127,6 +127,42 @@ func (h *handlers) GetSession(w http.ResponseWriter, r *http.Request, id gen.Id)
 	h.writeSession(w, r, http.StatusOK, sess)
 }
 
+// UpdateSession archives or unarchives a session. A read-only session takes it
+// too: archiving changes how the list is shown, not the conversation.
+func (h *handlers) UpdateSession(w http.ResponseWriter, r *http.Request, id gen.Id) {
+	sess, ok := h.load(w, r, id)
+	if !ok {
+		return
+	}
+	// A pointer, unlike gen.SessionUpdate's field: a body without `archived`
+	// is a bad request, not a request to unarchive.
+	var in struct {
+		Archived *bool `json:"archived"`
+	}
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	if in.Archived == nil {
+		badRequest(w, "archived is required")
+		return
+	}
+	to := store.SessionUnarchived
+	if *in.Archived {
+		to = store.SessionArchived
+	}
+	sess, err := h.b.Store.SetSessionArchive(r.Context(), sess.ID, to)
+	if err != nil {
+		// Deleted since it was loaded.
+		if errors.Is(err, store.ErrNotFound) {
+			notFound(w)
+			return
+		}
+		h.b.fail(w, "update session", err)
+		return
+	}
+	h.writeSession(w, r, http.StatusOK, sess)
+}
+
 func (h *handlers) DeleteSession(w http.ResponseWriter, r *http.Request, id gen.Id) {
 	p, _ := PrincipalFrom(r.Context())
 	sess, ok := h.load(w, r, id)
@@ -573,16 +609,17 @@ func (h *handlers) anyVisible(ctx context.Context, p auth.Principal, ids []event
 
 func (h *handlers) session(s store.Session) gen.Session {
 	out := gen.Session{
-		Id:        string(s.ID),
-		Key:       s.Key,
-		Agent:     s.Agent,
-		Kind:      gen.SessionKind(s.Kind),
-		UserId:    optID(s.UserID),
-		Origin:    toGenOrigin(s.Origin),
-		Title:     optString(s.Title),
-		ReadOnly:  readOnly(s),
-		CreatedAt: s.CreatedAt,
-		UpdatedAt: s.UpdatedAt,
+		Id:         string(s.ID),
+		Key:        s.Key,
+		Agent:      s.Agent,
+		Kind:       gen.SessionKind(s.Kind),
+		UserId:     optID(s.UserID),
+		Origin:     toGenOrigin(s.Origin),
+		Title:      optString(s.Title),
+		ReadOnly:   readOnly(s),
+		CreatedAt:  s.CreatedAt,
+		UpdatedAt:  s.UpdatedAt,
+		ArchivedAt: s.ArchivedAt,
 	}
 	if h.b.Sessions != nil {
 		out.Busy = ptr(h.b.Sessions.Busy(s.ID))

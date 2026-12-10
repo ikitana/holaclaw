@@ -1791,7 +1791,10 @@ type ScanFinding struct {
 // Session defines model for Session.
 type Session struct {
 	Agent string `json:"agent"`
-	Busy  *bool  `json:"busy,omitempty"`
+
+	// ArchivedAt When the session was archived (updateSession): kept, but out of the way. It still runs and takes messages, and listSessions still returns it; how to show it is up to the client. Absent when the session is not archived.
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+	Busy       *bool      `json:"busy,omitempty"`
 
 	// CachedTokens The part of prompt_tokens served from a prompt cache, over the calls that reported it. Absent when none did.
 	CachedTokens *int `json:"cached_tokens,omitempty"`
@@ -1813,7 +1816,7 @@ type Session struct {
 	// PromptTokens What the session's model calls used, summed over all its events under the one accounting rule (each call counted once, by the event types marked counted in the event reference). Absent, with the other totals, when the store cannot total it, and on createSession.
 	PromptTokens *int `json:"prompt_tokens,omitempty"`
 
-	// ReadOnly A token may read the session but not send to or delete it (conflict): a DM through another of the identity's bindings, which continues in origin.channel and can't be aborted either, or a task session, whose run its identity may still abort. Only the identity's holaclaw conversations take every write.
+	// ReadOnly A token may read the session but not send to or delete it (conflict): a DM through another of the identity's bindings, which continues in origin.channel and can't be aborted either, or a task session, whose run its identity may still abort. Only the identity's holaclaw conversations take every write. Archiving is not refused.
 	ReadOnly bool `json:"read_only"`
 
 	// ReasoningTokens The part of completion_tokens spent reasoning, over the calls that reported it. Absent when none did.
@@ -1837,6 +1840,11 @@ type SessionCreate struct {
 	// Conversation Client conversation id; a new one is generated when empty
 	Conversation *string `json:"conversation,omitempty"`
 	Title        *string `json:"title,omitempty"`
+}
+
+// SessionUpdate defines model for SessionUpdate.
+type SessionUpdate struct {
+	Archived bool `json:"archived"`
 }
 
 // Skill A skill.
@@ -2399,6 +2407,9 @@ type PairDeviceJSONRequestBody = PairRequest
 // CreateSessionJSONRequestBody defines body for CreateSession for application/json ContentType.
 type CreateSessionJSONRequestBody = SessionCreate
 
+// UpdateSessionJSONRequestBody defines body for UpdateSession for application/json ContentType.
+type UpdateSessionJSONRequestBody = SessionUpdate
+
 // SendMessageJSONRequestBody defines body for SendMessage for application/json ContentType.
 type SendMessageJSONRequestBody = MessageSend
 
@@ -2614,6 +2625,9 @@ type ServerInterface interface {
 
 	// (GET /sessions/{id})
 	GetSession(w http.ResponseWriter, r *http.Request, id Id)
+
+	// (PATCH /sessions/{id})
+	UpdateSession(w http.ResponseWriter, r *http.Request, id Id)
 
 	// (POST /sessions/{id}/abort)
 	AbortSession(w http.ResponseWriter, r *http.Request, id Id)
@@ -4316,6 +4330,32 @@ func (siw *ServerInterfaceWrapper) GetSession(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// UpdateSession operation middleware
+func (siw *ServerInterfaceWrapper) UpdateSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateSession(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // AbortSession operation middleware
 func (siw *ServerInterfaceWrapper) AbortSession(w http.ResponseWriter, r *http.Request) {
 
@@ -5065,6 +5105,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/sessions", wrapper.CreateSession)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/sessions/{id}", wrapper.DeleteSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/sessions/{id}", wrapper.GetSession)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/sessions/{id}", wrapper.UpdateSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/sessions/{id}/messages", wrapper.ListMessages)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/sessions/{id}/messages", wrapper.SendMessage)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/sessions/{id}/abort", wrapper.AbortSession)

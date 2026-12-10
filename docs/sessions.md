@@ -19,6 +19,14 @@ by side, what a message carries, and how a reply gets back.
   a room, or one conversation of an app. It holds the transcript, and it lives
   until it is deleted: there is no time-based reset, and compaction keeps a
   long one inside the model's window ([context.md](context.md)).
+- A session can be **archived**: kept, with its transcript and its trace, but
+  out of the way. `PATCH /v1/sessions/{id}` with `{"archived": true}` sets
+  `archived_at`, and `false` clears it. It is a mark for clients and nothing
+  else: an archived session still routes, takes messages and runs turns, and
+  the API still lists it. How to show it is up to each client, and the state
+  is shared by all of them. A session that is read-only for a token
+  ([identity.md](identity.md#4-sessions-and-what-each-token-sees)) can be
+  archived too.
 - A **turn** is one run of the agent loop in a session: it reads the messages
   that arrived, calls the model and the tools, and ends with a reply.
 - Each session has one **actor**: a goroutine with a persisted mailbox. Turns

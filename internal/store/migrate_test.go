@@ -374,6 +374,55 @@ func TestMigrateApprovalSteps(t *testing.T) {
 	}
 }
 
+// 0005 adds archived_at to a database that has sessions: every one of them
+// comes out unarchived, and can then be archived.
+func TestMigrateSessionArchived(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	old := fstest.MapFS{}
+	for _, name := range []string{"0001_schema.sql", "0002_approval_guard.sql", "0003_approval_requesters.sql", "0004_approval_steps.sql"} {
+		b, err := fs.ReadFile(MigrationsFS(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old[name] = &fstest.MapFile{Data: b}
+	}
+	s4, err := Open(ctx, dir, WithMigrations(old))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"s1", "s2"} {
+		if _, err := s4.DB().Exec(`INSERT INTO sessions (id, key, agent, kind, origin, title, created_at, updated_at, ended_at)
+			VALUES (?, ?, 'main', 'chat', '{}', 'hi', 1, 2, 3)`, id, "main/tg/"+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s4.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	list, err := s.ListSessions(ctx)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("sessions = %+v, err %v; want the two written before the migration", list, err)
+	}
+	for _, sess := range list {
+		if sess.ArchivedAt != nil {
+			t.Errorf("session %s came out archived at %s", sess.ID, sess.ArchivedAt)
+		}
+		if sess.Title != "hi" || sess.UpdatedAt.UnixMilli() != 2 || sess.EndedAt == nil || sess.EndedAt.UnixMilli() != 3 {
+			t.Errorf("session %s lost a column: %+v", sess.ID, sess)
+		}
+	}
+	if got, err := s.SetSessionArchive(ctx, "s1", SessionArchived); err != nil || got.ArchivedAt == nil {
+		t.Fatalf("archive a migrated session: archived_at = %v, err %v", got.ArchivedAt, err)
+	}
+}
+
 // realVersions lists the versions of the embedded migrations, so these tests
 // keep passing as later packages add files.
 func realVersions(t *testing.T) []int {

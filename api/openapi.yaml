@@ -70,6 +70,20 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } } }
         default: { $ref: '#/components/responses/Error' }
+    patch:
+      tags: [sessions]
+      operationId: updateSession
+      x-scope: client
+      description: Archives or unarchives the session, `read_only` ones included. Only `archived_at` changes; asking for the state the session is already in is not an error.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SessionUpdate' }
+      responses:
+        '200': { description: Updated, content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } } }
+        '400': { $ref: '#/components/responses/Error', description: "The body has no `archived`." }
+        default: { $ref: '#/components/responses/Error' }
     delete:
       tags: [sessions]
       operationId: deleteSession
@@ -1509,6 +1523,11 @@ components:
         agent: { type: string, description: Defaults to "main" }
         conversation: { type: string, description: 'Client conversation id; a new one is generated when empty' }
         title: { type: string }
+    SessionUpdate:
+      type: object
+      required: [archived]
+      properties:
+        archived: { type: boolean }
     Session:
       type: object
       required: [id, key, agent, kind, origin, read_only, created_at, updated_at]
@@ -1521,9 +1540,10 @@ components:
         origin: { $ref: '#/components/schemas/Origin' }
         title: { type: string }
         busy: { type: boolean }
-        read_only: { type: boolean, description: "A token may read the session but not send to or delete it (conflict): a DM through another of the identity's bindings, which continues in origin.channel and can't be aborted either, or a task session, whose run its identity may still abort. Only the identity's holaclaw conversations take every write." }
+        read_only: { type: boolean, description: "A token may read the session but not send to or delete it (conflict): a DM through another of the identity's bindings, which continues in origin.channel and can't be aborted either, or a task session, whose run its identity may still abort. Only the identity's holaclaw conversations take every write. Archiving is not refused." }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        archived_at: { type: string, format: date-time, description: "When the session was archived (updateSession): kept, but out of the way. It still runs and takes messages, and listSessions still returns it; how to show it is up to the client. Absent when the session is not archived." }
         prompt_tokens: { type: integer, description: "What the session's model calls used, summed over all its events under the one accounting rule (each call counted once, by the event types marked counted in the event reference). Absent, with the other totals, when the store cannot total it, and on createSession." }
         completion_tokens: { type: integer, description: The completion side of prompt_tokens. }
         cost:
