@@ -568,7 +568,9 @@ Every token sees **only its identity's sessions**, admins included:
 
 A read-only session carries `read_only` in the API. Sending to it or deleting
 it answers `conflict`, and so does aborting a DM's turn, naming the channel to
-continue in. The event stream and blob reads follow the same rule. Admins
+continue in. Archiving it is allowed: that changes how the list is shown, not
+the conversation ([sessions.md](sessions.md#1-concepts)). The event stream and
+blob reads follow the same rule. Admins
 inspect other identities' conversations through traces, by id. The unix
 socket, acting as the owner on the host, sees and writes to everything. What
 each role and scope may do across the API is in

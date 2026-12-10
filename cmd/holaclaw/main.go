@@ -84,7 +84,7 @@ func newRoot(c *cli) *cobra.Command {
 		}
 	}
 	add(groupDaemon, newInitCmd(c), newRunCmd(c), newRestartCmd(c), newStatusCmd(c), newBrowserCmd(c), newVersionCmd(c))
-	add(groupChat, newChatCmd(c))
+	add(groupChat, newChatCmd(c), newSessionsCmd(c))
 	add(groupInspect, newCheckCmd(c), newModelsCmd(c), newPromptSizeCmd(c), newTraceCmd(c))
 	add(groupAdmin, newLoginCmd(c), newLogoutCmd(c), newConfigCmd(c), newAuthCmd(c), newTokenCmd(c),
 		newIdentityCmd(c), newInviteCmd(c), newApprovalsCmd(c), newApproveCmd(c), newDenyCmd(c),

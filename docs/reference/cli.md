@@ -128,6 +128,69 @@ usage: holaclaw chat [flags]
 | `--trace` |  | print the trace id after each reply |
 | `-v`, `--verbose` |  | -v also shows tool calls and results, -vv tool arguments and browser moves, -vvv full tool responses (--plain only; the UI has a details panel) |
 
+### `holaclaw sessions`
+
+list your sessions, archive, unarchive or delete them
+
+```
+usage: holaclaw sessions
+```
+
+#### `holaclaw sessions list`
+
+list your sessions that are not archived, newest first
+
+```
+usage: holaclaw sessions list [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `-a`, `--all` |  | list the archived sessions too |
+| `-q`, `--quiet` |  | print only the ids, one per line |
+| `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
+
+#### `holaclaw sessions archive`
+
+archive sessions: kept, but out of the way
+
+```
+usage: holaclaw sessions archive <id>... [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
+
+#### `holaclaw sessions unarchive`
+
+unarchive sessions
+
+```
+usage: holaclaw sessions unarchive <id>... [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
+
+#### `holaclaw sessions delete`
+
+delete archived sessions, with their transcripts and their traces
+
+```
+usage: holaclaw sessions delete <id>... [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `-f`, `--force` |  | delete the sessions that are not archived too |
+| `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
+
 ## inspect
 
 ### `holaclaw check`

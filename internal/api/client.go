@@ -121,6 +121,10 @@ func (c *Client) GetSession(ctx context.Context, sessionID string) (gen.Session,
 	return out, err
 }
 
+func (c *Client) DeleteSession(ctx context.Context, sessionID string) error {
+	return c.do(ctx, http.MethodDelete, "/sessions/"+url.PathEscape(sessionID), nil, nil)
+}
+
 // ListMessages pages the transcript of a session. after and limit are optional
 // (empty and 0 mean "from the start, server default page").
 func (c *Client) ListMessages(ctx context.Context, sessionID, after string, limit int) ([]gen.Message, error) {
@@ -140,6 +144,14 @@ func (c *Client) ListMessages(ctx context.Context, sessionID, after string, limi
 	}
 	err := c.do(ctx, http.MethodGet, path, nil, &out)
 	return out.Messages, err
+}
+
+// UpdateSession archives or unarchives a session. Asking for the state it is
+// already in is not an error.
+func (c *Client) UpdateSession(ctx context.Context, sessionID string, in gen.SessionUpdate) (gen.Session, error) {
+	var out gen.Session
+	err := c.do(ctx, http.MethodPatch, "/sessions/"+url.PathEscape(sessionID), in, &out)
+	return out, err
 }
 
 // AbortSession cancels the running turn. Aborting an idle session is not an
