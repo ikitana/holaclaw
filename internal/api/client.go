@@ -142,6 +142,14 @@ func (c *Client) ListMessages(ctx context.Context, sessionID, after string, limi
 	return out.Messages, err
 }
 
+// UpdateSession archives or unarchives a session. Asking for the state it is
+// already in is not an error.
+func (c *Client) UpdateSession(ctx context.Context, sessionID string, in gen.SessionUpdate) (gen.Session, error) {
+	var out gen.Session
+	err := c.do(ctx, http.MethodPatch, "/sessions/"+url.PathEscape(sessionID), in, &out)
+	return out, err
+}
+
 // AbortSession cancels the running turn. Aborting an idle session is not an
 // error.
 func (c *Client) AbortSession(ctx context.Context, sessionID string) error {
