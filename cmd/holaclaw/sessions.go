@@ -15,15 +15,20 @@ import (
 func newSessionsCmd(c *cli) *cobra.Command {
 	cmd := &cobra.Command{Use: "sessions", Short: "list your sessions, archive or unarchive one"}
 
-	list := &cobra.Command{Use: "list", Short: "list your sessions, newest first", Args: cobra.NoArgs}
+	list := &cobra.Command{Use: "list", Short: "list your sessions that are not archived, newest first", Args: cobra.NoArgs}
 	listConn := c.connFlags(list)
+	all := list.Flags().BoolP("all", "a", false, "list the archived sessions too")
 	quiet := list.Flags().BoolP("quiet", "q", false, "print only the ids, one per line")
 	list.RunE = func(cmd *cobra.Command, _ []string) error {
 		format := sessionsTable
 		if *quiet {
 			format = sessionsIDs
 		}
-		return cmdSessionsList(cmd.Context(), c, listConn, format)
+		scope := sessionsUnarchived
+		if *all {
+			scope = sessionsAll
+		}
+		return cmdSessionsList(cmd.Context(), c, listConn, scope, format)
 	}
 
 	archive := &cobra.Command{
@@ -46,6 +51,14 @@ func newSessionsCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
+// sessionsScope is which sessions sessions list prints.
+type sessionsScope int
+
+const (
+	sessionsUnarchived sessionsScope = iota
+	sessionsAll
+)
+
 // sessionsFormat is what sessions list prints for each session.
 type sessionsFormat int
 
@@ -54,7 +67,7 @@ const (
 	sessionsIDs
 )
 
-func cmdSessionsList(ctx context.Context, c *cli, cn *conn, format sessionsFormat) error {
+func cmdSessionsList(ctx context.Context, c *cli, cn *conn, scope sessionsScope, format sessionsFormat) error {
 	client, err := cn.dial(ctx)
 	if err != nil {
 		return err
@@ -63,7 +76,10 @@ func cmdSessionsList(ctx context.Context, c *cli, cn *conn, format sessionsForma
 	if err != nil {
 		return err
 	}
-	// The API lists them in the order they were created.
+	// The API lists them all, archived or not, in the order they were created.
+	if scope == sessionsUnarchived {
+		sessions = slices.DeleteFunc(sessions, func(s gen.Session) bool { return s.ArchivedAt != nil })
+	}
 	slices.Reverse(sessions)
 	if format == sessionsIDs {
 		// Nothing but ids, and nothing at all with no sessions: the output

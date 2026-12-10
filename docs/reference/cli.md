@@ -138,7 +138,7 @@ usage: holaclaw sessions
 
 #### `holaclaw sessions list`
 
-list your sessions, newest first
+list your sessions that are not archived, newest first
 
 ```
 usage: holaclaw sessions list [flags]
@@ -147,6 +147,7 @@ usage: holaclaw sessions list [flags]
 | Flag | Default | Description |
 |---|---|---|
 | `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `-a`, `--all` |  | list the archived sessions too |
 | `-q`, `--quiet` |  | print only the ids, one per line |
 | `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
 

@@ -53,11 +53,12 @@ func TestSessionsListAndArchive(t *testing.T) {
 	}
 
 	stampRE := `\d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ`
+	// rows checks the list with the archived sessions in it.
 	rows := func(wantArchived string) {
 		t.Helper()
-		code, out, errOut := runCLI(t, "", "sessions", "list", "--config", e.dir)
+		code, out, errOut := runCLI(t, "", "sessions", "list", "-a", "--config", e.dir)
 		if code != 0 {
-			t.Fatalf("sessions list: exit = %d\n%s", code, errOut)
+			t.Fatalf("sessions list -a: exit = %d\n%s", code, errOut)
 		}
 		lines := strings.Split(strings.TrimSpace(out), "\n")
 		if len(lines) != 3 || !strings.HasPrefix(lines[0], "ID ") {
@@ -84,17 +85,38 @@ func TestSessionsListAndArchive(t *testing.T) {
 	}
 
 	// Either state can be asked for twice.
-	for _, step := range []struct{ verb, done, listed string }{
-		{"archive", "archived", stampRE},
-		{"archive", "archived", stampRE},
-		{"unarchive", "unarchived", "-"},
-		{"unarchive", "unarchived", "-"},
+	both := ids[1] + "\n" + ids[0] + "\n"
+	for _, step := range []struct{ verb, done, listed, unarchived string }{
+		{"archive", "archived", stampRE, ids[1] + "\n"},
+		{"archive", "archived", stampRE, ids[1] + "\n"},
+		{"unarchive", "unarchived", "-", both},
+		{"unarchive", "unarchived", "-", both},
 	} {
 		code, out, errOut := runCLI(t, "", "sessions", step.verb, ids[0], "--config", e.dir)
 		if code != 0 || out != step.done+" "+ids[0]+"\n" {
 			t.Fatalf("sessions %s: exit = %d\nstdout %q\nstderr %q", step.verb, code, out, errOut)
 		}
 		rows(step.listed)
+		// Without --all an archived session is left out, with it it is not.
+		if code, out, errOut := runCLI(t, "", "sessions", "list", "-q", "--config", e.dir); code != 0 || out != step.unarchived {
+			t.Fatalf("sessions list -q after %s: exit = %d\nstdout %q\nstderr %q", step.verb, code, out, errOut)
+		}
+		if code, out, errOut := runCLI(t, "", "sessions", "list", "-q", "--all", "--config", e.dir); code != 0 || out != both {
+			t.Fatalf("sessions list -q --all after %s: exit = %d\nstdout %q\nstderr %q", step.verb, code, out, errOut)
+		}
+	}
+
+	// With every session archived there is nothing to list.
+	for _, id := range ids {
+		if code, _, errOut := runCLI(t, "", "sessions", "archive", id, "--config", e.dir); code != 0 {
+			t.Fatalf("sessions archive: exit = %d\n%s", code, errOut)
+		}
+	}
+	if code, out, errOut := runCLI(t, "", "sessions", "list", "--config", e.dir); code != 0 || out != "no sessions\n" {
+		t.Fatalf("sessions list with every session archived: exit = %d\nstdout %q\nstderr %q", code, out, errOut)
+	}
+	if code, out, errOut := runCLI(t, "", "sessions", "list", "-aq", "--config", e.dir); code != 0 || out != both {
+		t.Fatalf("sessions list -aq with every session archived: exit = %d\nstdout %q\nstderr %q", code, out, errOut)
 	}
 
 	// A session that does not exist is reported, with nothing on stdout.
