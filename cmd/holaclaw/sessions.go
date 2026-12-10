@@ -17,7 +17,14 @@ func newSessionsCmd(c *cli) *cobra.Command {
 
 	list := &cobra.Command{Use: "list", Short: "list your sessions, newest first", Args: cobra.NoArgs}
 	listConn := c.connFlags(list)
-	list.RunE = func(cmd *cobra.Command, _ []string) error { return cmdSessionsList(cmd.Context(), c, listConn) }
+	quiet := list.Flags().BoolP("quiet", "q", false, "print only the ids, one per line")
+	list.RunE = func(cmd *cobra.Command, _ []string) error {
+		format := sessionsTable
+		if *quiet {
+			format = sessionsIDs
+		}
+		return cmdSessionsList(cmd.Context(), c, listConn, format)
+	}
 
 	archive := &cobra.Command{
 		Use:   "archive <id>",
@@ -39,7 +46,15 @@ func newSessionsCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-func cmdSessionsList(ctx context.Context, c *cli, cn *conn) error {
+// sessionsFormat is what sessions list prints for each session.
+type sessionsFormat int
+
+const (
+	sessionsTable sessionsFormat = iota
+	sessionsIDs
+)
+
+func cmdSessionsList(ctx context.Context, c *cli, cn *conn, format sessionsFormat) error {
 	client, err := cn.dial(ctx)
 	if err != nil {
 		return err
@@ -48,12 +63,20 @@ func cmdSessionsList(ctx context.Context, c *cli, cn *conn) error {
 	if err != nil {
 		return err
 	}
+	// The API lists them in the order they were created.
+	slices.Reverse(sessions)
+	if format == sessionsIDs {
+		// Nothing but ids, and nothing at all with no sessions: the output
+		// is for another command.
+		for _, s := range sessions {
+			_, _ = fmt.Fprintln(c.stdout, s.Id)
+		}
+		return nil
+	}
 	if len(sessions) == 0 {
 		_, _ = fmt.Fprintln(c.stdout, "no sessions")
 		return nil
 	}
-	// The API lists them in the order they were created.
-	slices.Reverse(sessions)
 	w := tabwriter.NewWriter(c.stdout, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(w, "ID\tAGENT\tKIND\tCHANNEL\tUPDATED\tARCHIVED\tLAST MESSAGE")
 	for _, s := range sessions {

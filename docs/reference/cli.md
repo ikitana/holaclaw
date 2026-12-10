@@ -147,6 +147,7 @@ usage: holaclaw sessions list [flags]
 | Flag | Default | Description |
 |---|---|---|
 | `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `-q`, `--quiet` |  | print only the ids, one per line |
 | `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
 
 #### `holaclaw sessions archive`

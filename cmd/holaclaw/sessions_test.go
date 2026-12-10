@@ -24,6 +24,12 @@ func TestSessionsListAndArchive(t *testing.T) {
 		t.Fatalf("sessions list with no sessions: exit = %d\n%s%s", code, out, errOut)
 	}
 
+	// The ids alone are for another command: no sessions, no output.
+	code, out, errOut = runCLI(t, "", "sessions", "list", "-q", "--config", e.dir)
+	if code != 0 || out != "" {
+		t.Fatalf("sessions list -q with no sessions: exit = %d\nstdout %q\nstderr %q", code, out, errOut)
+	}
+
 	owner, err := e.daemon.Auth.Owner(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +75,13 @@ func TestSessionsListAndArchive(t *testing.T) {
 		}
 	}
 	rows("-")
+
+	for _, flag := range []string{"-q", "--quiet"} {
+		code, out, errOut = runCLI(t, "", "sessions", "list", flag, "--config", e.dir)
+		if code != 0 || out != ids[1]+"\n"+ids[0]+"\n" {
+			t.Fatalf("sessions list %s: exit = %d\nstdout %q\nstderr %q", flag, code, out, errOut)
+		}
+	}
 
 	// Either state can be asked for twice.
 	for _, step := range []struct{ verb, done, listed string }{
@@ -119,6 +132,7 @@ func TestSessionsRefused(t *testing.T) {
 	t.Cleanup(srv.Close)
 	for _, args := range [][]string{
 		{"sessions", "list"},
+		{"sessions", "list", "-q"},
 		{"sessions", "archive", "s1"},
 		{"sessions", "unarchive", "s1"},
 	} {
