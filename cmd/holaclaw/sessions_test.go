@@ -57,15 +57,15 @@ func TestSessionsListAndArchive(t *testing.T) {
 		if len(lines) != 3 || !strings.HasPrefix(lines[0], "ID ") {
 			t.Fatalf("sessions list = %q", out)
 		}
-		// Oldest first; a session with no message has no preview, and a
+		// Newest first; a session with no message has no preview, and a
 		// message is folded onto its row.
 		first := regexp.MustCompile(`^` + ids[0] + `\s+main\s+chat\s+holaclaw\s+` + stampRE + `\s+` + wantArchived + `\s+-$`)
-		if !first.MatchString(lines[1]) {
-			t.Errorf("first row = %q, want archived %s", lines[1], wantArchived)
+		if !first.MatchString(lines[2]) {
+			t.Errorf("older row = %q, want archived %s", lines[2], wantArchived)
 		}
 		second := regexp.MustCompile(`^` + ids[1] + `\s+main\s+chat\s+holaclaw\s+` + stampRE + `\s+-\s+what is for lunch\?$`)
-		if !second.MatchString(lines[2]) {
-			t.Errorf("second row = %q", lines[2])
+		if !second.MatchString(lines[1]) {
+			t.Errorf("newer row = %q", lines[1])
 		}
 	}
 	rows("-")

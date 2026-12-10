@@ -138,7 +138,7 @@ usage: holaclaw sessions
 
 #### `holaclaw sessions list`
 
-list your sessions, oldest first
+list your sessions, newest first
 
 ```
 usage: holaclaw sessions list [flags]

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -14,7 +15,7 @@ import (
 func newSessionsCmd(c *cli) *cobra.Command {
 	cmd := &cobra.Command{Use: "sessions", Short: "list your sessions, archive or unarchive one"}
 
-	list := &cobra.Command{Use: "list", Short: "list your sessions, oldest first", Args: cobra.NoArgs}
+	list := &cobra.Command{Use: "list", Short: "list your sessions, newest first", Args: cobra.NoArgs}
 	listConn := c.connFlags(list)
 	list.RunE = func(cmd *cobra.Command, _ []string) error { return cmdSessionsList(cmd.Context(), c, listConn) }
 
@@ -51,6 +52,8 @@ func cmdSessionsList(ctx context.Context, c *cli, cn *conn) error {
 		_, _ = fmt.Fprintln(c.stdout, "no sessions")
 		return nil
 	}
+	// The API lists them in the order they were created.
+	slices.Reverse(sessions)
 	w := tabwriter.NewWriter(c.stdout, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(w, "ID\tAGENT\tKIND\tCHANNEL\tUPDATED\tARCHIVED\tLAST MESSAGE")
 	for _, s := range sessions {
