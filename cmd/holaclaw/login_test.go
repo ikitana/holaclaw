@@ -562,8 +562,8 @@ func (f *codexFake) called(call string) int {
 
 // byHand is what `login codex` ends with when it cannot add the provider.
 func byHand(name string) string {
-	return "holaclaw: no codex provider named " + name + " on this daemon; pass --name <provider>\n" +
-		"add it to config.toml and restart `holaclaw run`:\n\n" +
+	return "holaclaw: no codex provider named " + name + " on this daemon, and the command could not add it to config.toml; pass --name <provider>\n" +
+		"or add it to config.toml by hand, restart `holaclaw run` and run `" + loginLine("codex", name) + "` again:\n\n" +
 		"    [providers." + name + "]\n    type = \"codex\"\n    auth = \"subscription\"\n"
 }
 
@@ -642,7 +642,7 @@ func TestLoginCodexCannotAddTheProvider(t *testing.T) {
 	// The restarted daemon still lacks it.
 	f := &codexFake{lost: true}
 	code, _, errOut := runCLI(t, "", "login", "codex", "--addr", f.serve(t))
-	if code != 1 || !strings.HasSuffix(errOut, byHand("codex")) || f.called("POST /v1/restart") != 1 {
+	if code != 1 || !strings.HasSuffix(errOut, "holaclaw: [providers.codex] is in config.toml, but the restarted daemon has no codex provider named codex\n") || f.called("POST /v1/restart") != 1 {
 		t.Errorf("lost: exit = %d, stderr = %q, calls = %v", code, errOut, f.calls)
 	}
 }

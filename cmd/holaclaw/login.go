@@ -190,7 +190,8 @@ func providerLogin(ctx context.Context, c *cli, client *api.Client, provider str
 			return interrupted(ctx, err)
 		}
 		if st, err = client.StartProviderLogin(ctx, provider); notFound(err) {
-			return missingProvider(provider)
+			return fmt.Errorf("[providers.%s] is in %s, but the restarted daemon has no codex provider named %s",
+				provider, config.FileConfig, provider)
 		}
 	}
 	if err != nil {
@@ -232,11 +233,12 @@ func notFound(err error) bool {
 }
 
 // missingProvider is what a login without its provider ends with when the
-// command cannot add it: the table to write by hand.
+// command cannot add it to config.toml: the table to write by hand.
 func missingProvider(name string) error {
-	return fmt.Errorf("no codex provider named %s on this daemon; pass --name <provider>\n"+
-		"add it to config.toml and restart `holaclaw run`:\n\n"+
-		"    [providers.%s]\n    type = \"codex\"\n    auth = \"subscription\"", name, name)
+	return fmt.Errorf("no codex provider named %s on this daemon, and the command could not add it to %s; pass --name <provider>\n"+
+		"or add it to %s by hand, restart `holaclaw run` and run `%s` again:\n\n"+
+		"    [providers.%s]\n    type = \"codex\"\n    auth = \"subscription\"",
+		name, config.FileConfig, config.FileConfig, loginLine("codex", name), name)
 }
 
 // addCodexProvider gives the daemon the codex provider a login asked for and
