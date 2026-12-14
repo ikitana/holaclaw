@@ -46,7 +46,7 @@ docker run -d --name holaclaw --restart always \
 
 | Volume | In the container | What it holds |
 |---|---|---|
-| `holaclaw-config` | `/etc/holaclaw` | `config.toml`, the agents, `channels.toml` once you add one |
+| `holaclaw-config` | `/etc/holaclaw` | `config.toml`, the agents, `channels.toml` and `connectors.toml` once you add them |
 | `holaclaw-secrets` | `/etc/holaclaw-secrets` | `auth.toml`: API keys and sign-in tokens; the owner's admin token |
 | `holaclaw-data` | `/var/lib/holaclaw` | the database, the blobs, the daemon's backups |
 
@@ -68,6 +68,10 @@ start a browser and `holaclaw check` says why. If you do not use the browser,
 run the `slim` image instead and leave the flag out: it has no Chromium, and
 the container keeps the default seccomp profile. To turn the browser off in
 `latest`, pass `-e HOLACLAW_BROWSER_ENABLED=false`.
+
+The daemon and the sidecar start and stop together. When the sidecar exits,
+the container stops with its status, `docker logs holaclaw` ends with the
+reason, and `--restart always` starts both again.
 `--add-host` lets the container reach services on the host, such as Ollama
 (below).
 

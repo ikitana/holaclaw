@@ -88,7 +88,7 @@ sudo apt install chromium xvfb \
   fonts-dejavu-core fonts-liberation fonts-noto-cjk fonts-noto-color-emoji
 sudo useradd --system --home-dir /var/lib/holaclaw-browser --shell /usr/sbin/nologin holaclaw-browser
 sudo usermod -aG holaclaw-browser holaclaw        # the daemon reaches the sidecar's 0660 socket
-sudo chgrp holaclaw-browser /etc/holaclaw && sudo chmod 750 /etc/holaclaw
+sudo chgrp holaclaw-browser /etc/holaclaw && sudo chmod 2750 /etc/holaclaw
 # the sidecar loads the config and the agents:
 sudo chgrp -R holaclaw-browser /etc/holaclaw/config.toml /etc/holaclaw/agents
 sudo chmod -R g+rX /etc/holaclaw/config.toml /etc/holaclaw/agents
@@ -99,15 +99,20 @@ sudo systemctl restart holaclaw
 ```
 
 The sidecar loads the whole configuration, so it needs to read `config.toml`,
-the agents and, once you add one, `channels.toml`, which `init` keeps to the
-daemon. Everything else in `/etc/holaclaw` stays the daemon's alone: the
-database, the token and the secrets keep their `0700` and `0600` modes. Give
-the group read access again to an agent you add later.
+the agents and, once you add them, `channels.toml` and `connectors.toml`.
+`init` keeps its files to the daemon, hence the two commands above. The
+daemon writes `connectors.toml` readable by its group, and the setgid bit of
+the directory (the `2` of `2750`) makes that group `holaclaw-browser`, so a
+connector added later needs nothing. Everything else in `/etc/holaclaw` stays
+the daemon's alone: the database, the token and the secrets keep their `0700`
+and `0600` modes. Give the group read access again to an agent or a
+`channels.toml` you add later, and to a `connectors.toml` that was there
+before the setgid bit.
 
 **On NixOS** ([deployments/nix.md](deployments/nix.md)),
 `services.holaclaw.browser.enable = true` creates the user and the unit, with
 Chromium and Xvfb, adds the same fonts to `fonts.packages`, and gives the config
-directory to the `holaclaw-browser` group. Make `config.toml`, the agents (and `channels.toml`, if you add one)
+directory to the `holaclaw-browser` group, setgid as above. Make `config.toml`, the agents (and `channels.toml`, if you add one)
 readable by that group, and add the `[browser]` table, as above.
 
 **As your own user** (section 9 of

@@ -224,7 +224,9 @@
               ${cfg.configDir}.d = {
                 user = "holaclaw";
                 group = if cfg.browser.enable then "holaclaw-browser" else "holaclaw";
-                mode = if cfg.browser.enable then "0750" else "0700";
+                # setgid: what the daemon writes later (connectors.toml) gets
+                # the sidecar's group.
+                mode = if cfg.browser.enable then "2750" else "0700";
               };
               # Secrets stay holaclaw-only: the sidecar never reads them.
               ${cfg.secretsDir}.d = {

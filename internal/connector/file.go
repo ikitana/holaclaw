@@ -18,8 +18,10 @@ import (
 // re-reads the file, changes one entry and swaps the new file in
 // (fsutil.WriteAtomic, docs/connectors.md §4). Comments are not preserved; every
 // other entry keeps its keys, `trusted` included. An edit that changes
-// nothing writes nothing. Every rewrite leaves the file mode 0600, whatever
-// it was before, and a file with no version gets the current one.
+// nothing writes nothing. Every rewrite leaves the file mode 0640, whatever
+// it was before: it holds no secret, and the browser sidecar, which loads the
+// whole config, reads it through its group (docs/browser.md §2). A file with
+// no version gets the current one.
 type connectorsFile struct {
 	Version    int64                     `toml:"version"`
 	Connectors map[string]map[string]any `toml:"connectors"`
@@ -110,7 +112,7 @@ func (m *Manager) editFile(apply func(*connectorsFile) bool) error {
 	if err != nil {
 		return fmt.Errorf("connector: encode %s: %w", config.FileConnectors, err)
 	}
-	if err := fsutil.WriteAtomic(path, append([]byte(fileHeader), body...), 0o600); err != nil {
+	if err := fsutil.WriteAtomic(path, append([]byte(fileHeader), body...), 0o640); err != nil {
 		return fmt.Errorf("connector: %w", err)
 	}
 	return nil

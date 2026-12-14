@@ -4,13 +4,15 @@
 #   usermod -aG holaclaw-browser holaclaw      # the daemon reaches the 0660 socket through the group
 #   apt install chromium xvfb                # or the distro equivalent; nothing is downloaded
 #   apt install fonts-dejavu-core fonts-liberation fonts-noto-cjk fonts-noto-color-emoji
-#   chmod 750 /etc/holaclaw && chgrp holaclaw-browser /etc/holaclaw
+#   chmod 2750 /etc/holaclaw && chgrp holaclaw-browser /etc/holaclaw
 #   chgrp -R holaclaw-browser /etc/holaclaw/config.toml /etc/holaclaw/agents
 #   chmod -R g+rX /etc/holaclaw/config.toml /etc/holaclaw/agents
 #   chmod 700 /etc/holaclaw-secrets           # secrets stay holaclaw-only: the sidecar never reads them
 #   systemctl enable --now holaclaw-browser
-# The sidecar loads the whole configuration (config.toml, the agents and
-# channels.toml, never auth.toml) and writes only its state directory. Add an
+# The sidecar loads the whole configuration (config.toml, the agents,
+# channels.toml and connectors.toml, never auth.toml) and writes only its
+# state directory. The directory's setgid bit gives its group to the files
+# the daemon writes there later, connectors.toml among them. Add an
 # empty [browser] table to /etc/holaclaw/config.toml: its socket defaults to
 # this unit's, /run/holaclaw-browser/browser.sock.
 [Unit]

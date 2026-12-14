@@ -1418,7 +1418,7 @@ func TestBrokenConnectorsFile(t *testing.T) {
 	}
 }
 
-// The rewrite is atomic, 0600, keeps the version and leaves no temp file.
+// The rewrite is atomic, 0640, keeps the version and leaves no temp file.
 func TestAtomicWrite(t *testing.T) {
 	h := newHarness(t)
 	h.writeConnectors()
@@ -1427,7 +1427,7 @@ func TestAtomicWrite(t *testing.T) {
 	}
 	h.connect("gh", pinned)
 	info, err := os.Stat(filepath.Join(h.dir, config.FileConnectors))
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || info.Mode().Perm() != 0o640 {
 		t.Errorf("mode = %v, %v", info.Mode(), err)
 	}
 	if tmp, _ := filepath.Glob(filepath.Join(h.dir, ".connectors-*")); len(tmp) != 0 {

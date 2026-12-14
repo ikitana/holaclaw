@@ -415,7 +415,8 @@ install_browser() {
   as_root usermod -aG holaclaw-browser holaclaw
   printf '\n[browser]\n' | as_holaclaw tee -a $c/config.toml >/dev/null
   as_root chgrp holaclaw-browser $c
-  as_root chmod 750 $c
+  # setgid: connectors.toml, which the daemon writes later, gets the group.
+  as_root chmod 2750 $c
   as_root chgrp -R holaclaw-browser $c/config.toml $c/agents
   as_root chmod -R g+rX $c/config.toml $c/agents
   as_root install -m 644 "$tmp/holaclaw-browser.service" /etc/systemd/system/holaclaw-browser.service
