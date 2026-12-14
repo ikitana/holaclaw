@@ -81,6 +81,13 @@ func (c *Client) Restart(ctx context.Context) error {
 	return c.do(ctx, http.MethodPost, "/restart", nil, nil)
 }
 
+// Config returns the editable config files as they are on disk now.
+func (c *Client) Config(ctx context.Context) (gen.ConfigFiles, error) {
+	var out gen.ConfigFiles
+	err := c.do(ctx, http.MethodGet, "/config", nil, &out)
+	return out, err
+}
+
 // EditConfig sets and unsets keys of one config file. A *ClientError with
 // Problems is a change that did not validate; nothing was written.
 func (c *Client) EditConfig(ctx context.Context, in gen.ConfigEdit) (gen.ConfigEdited, error) {

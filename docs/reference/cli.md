@@ -921,6 +921,9 @@ sign a codex provider in with a device code
 
 ```
 usage: holaclaw login codex [flags]
+
+a provider the daemon does not have is added to config.toml through the
+daemon, which then restarts to read it
 ```
 
 | Flag | Default | Description |
