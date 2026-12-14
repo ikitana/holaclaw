@@ -29,6 +29,7 @@ Step by step, for whoever runs HolaClaw.
 
 | Topic | |
 |---|---|
+| [Agents](agents.md) | what an agent is, its config, and what happens inside a turn |
 | [Sessions and messages](sessions.md) | conversations, turns and lanes, rooms, attachments, replies |
 | [Security](security.md) | what the agent may do on its own, policies, approvals, secrets, hardening |
 | [Identities](identity.md) | people, rooms, roles, bindings, invites, devices and tokens |

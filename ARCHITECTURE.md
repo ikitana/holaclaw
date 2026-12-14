@@ -116,7 +116,7 @@ A scheduled task is the same loop with no person attached
 | Channels | One adapter per platform: inbound envelopes, outbound replies, approvals, reactions | [channels/](docs/channels/telegram.md), [sessions.md](docs/sessions.md) |
 | Access and identities | Who may talk, as whom, with which role; invites, pairing, API tokens | [identity.md](docs/identity.md) |
 | Sessions | Session keys, one actor per conversation, lanes, coalescing | [sessions.md](docs/sessions.md) |
-| Agent loop | One turn: prompt, model call, tools, until a reply; fallback model, leaked tool calls | [models.md](docs/models.md#5-the-chat-model) |
+| Agents and the agent loop | `agents/<name>/`; one turn: prompt, model call, tools, until a reply; step limits | [agents.md](docs/agents.md), [models.md](docs/models.md#5-the-chat-model) |
 | Context builder | A prompt under a token budget; compaction | [context.md](docs/context.md) |
 | Providers and models | Connections to model endpoints; model profiles; roles | [models.md](docs/models.md) |
 | Tools and the policy gate | Built-in tools, risk classes, policy, approvals and grants, the guard, taint | [security.md](docs/security.md) |
