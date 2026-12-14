@@ -19,7 +19,7 @@ import (
 // PKCE verifier or the state.
 
 // CreateConnector opens a connector: 202 with the authorization URL, or 200
-// for an open server connected at once.
+// for an open server or a bearer key connected at once.
 func (h *handlers) CreateConnector(w http.ResponseWriter, r *http.Request) {
 	if !h.connectorsReady(w) {
 		return
@@ -31,7 +31,7 @@ func (h *handlers) CreateConnector(w http.ResponseWriter, r *http.Request) {
 	req := connector.CreateRequest{
 		ID: in.Id, URL: in.Url, Scopes: optSlice(in.Scopes),
 		RedirectURI: deref(in.RedirectUri), ClientID: deref(in.ClientId), ClientSecret: deref(in.ClientSecret),
-		AllowInsecureTransport: deref(in.AllowInsecureTransport),
+		AllowInsecureTransport: deref(in.AllowInsecureTransport), Token: deref(in.Token),
 	}
 	if in.Auth != nil {
 		req.Auth = string(*in.Auth)
@@ -177,7 +177,7 @@ func (h *handlers) failConnector(w http.ResponseWriter, what string, err error) 
 	case errors.Is(err, connector.ErrNotFound):
 		notFound(w)
 	case errors.Is(err, connector.ErrInvalid), errors.Is(err, connector.ErrStateMismatch),
-		errors.Is(err, connector.ErrAuthMismatch), issMismatch(err):
+		errors.Is(err, connector.ErrAuthMismatch), errors.Is(err, connector.ErrKeyRejected), issMismatch(err):
 		badRequest(w, err.Error())
 	case errors.Is(err, connector.ErrExists), errors.Is(err, connector.ErrNoIntent), errors.Is(err, connector.ErrBusy),
 		errors.Is(err, connector.ErrHandManaged), errors.Is(err, connector.ErrBadFile):

@@ -107,13 +107,26 @@ func TestConnectorDanglingReference(t *testing.T) {
 	}
 }
 
+// A bearer connector is its URL and the auth: its key is in auth.toml.
+func TestLoadBearerConnector(t *testing.T) {
+	file := "version = 1\n[connectors.crm]\nurl = \"https://crm.example/mcp\"\nauth = \"bearer\"\n"
+	cfg, err := Load(withConnectors(t, file, `["crm"]`))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := Connector{ID: "crm", URL: "https://crm.example/mcp", Auth: "bearer"}
+	if got := cfg.Connectors["crm"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("connector = %+v, want %+v", got, want)
+	}
+}
+
 func TestConnectorSchemaProblems(t *testing.T) {
 	cases := []struct {
 		name, file, code, key string
 	}{
 		{"missing url", "version = 1\n[connectors.a]\nauth = \"none\"\n", CodeMissingRequired, "connectors.a.url"},
 		{"missing auth", "version = 1\n[connectors.a]\nurl = \"https://x.example/mcp\"\n", CodeMissingRequired, "connectors.a.auth"},
-		{"bad auth", "version = 1\n[connectors.a]\nurl = \"https://x.example/mcp\"\nauth = \"bearer\"\n", CodeBadEnum, "connectors.a.auth"},
+		{"bad auth", "version = 1\n[connectors.a]\nurl = \"https://x.example/mcp\"\nauth = \"basic\"\n", CodeBadEnum, "connectors.a.auth"},
 		{"relative url", "version = 1\n[connectors.a]\nurl = \"mcp.example\"\nauth = \"none\"\n", CodeBadValue, "connectors.a.url"},
 		{"scopes not a list", "version = 1\n[connectors.a]\nurl = \"https://x.example/mcp\"\nauth = \"oauth\"\nscopes = \"repo\"\n", CodeWrongType, "connectors.a.scopes"},
 		{"trusted not a bool", "version = 1\n[connectors.a]\nurl = \"https://x.example/mcp\"\nauth = \"none\"\ntrusted = \"yes\"\n", CodeWrongType, "connectors.a.trusted"},

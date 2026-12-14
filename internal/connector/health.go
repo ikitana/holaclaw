@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"holaclaw/internal/auth/secrets"
+	"holaclaw/internal/config"
 	"holaclaw/internal/connector/mcp"
 	"holaclaw/internal/connector/oauth"
 	"holaclaw/internal/event"
@@ -35,8 +36,9 @@ const (
 // at start (docs/connectors.md §7). Per connector it refreshes a token
 // that expires before the next check, pings, and refreshes the cached tool
 // list. One success moves a connector to connected; maxFailures in a row
-// move it to degraded; a rejected refresh moves it to expired at once; a
-// 401 on an open server moves it to degraded at once. Expired intents are
+// move it to degraded; a rejected refresh or a 401 on a bearer key moves it
+// to expired at once; a 401 on an open server moves it to degraded at once.
+// Expired intents are
 // dropped. Connectors that are expired or have an open intent are skipped.
 func (m *Manager) Check(ctx context.Context) {
 	var wg sync.WaitGroup
@@ -54,7 +56,7 @@ func (m *Manager) check(ctx context.Context, c *conn) {
 	c.mu.Lock()
 	m.sweepLocked(ctx, c)
 	skip := c.deleted || !c.inConfig || c.intent != nil || c.row.State == store.ConnectorExpired
-	oauthAuth := c.cfg.Auth == "oauth"
+	oauthAuth := c.cfg.Auth == config.ConnectorAuthOAuth
 	c.mu.Unlock()
 	if skip {
 		return
@@ -91,6 +93,41 @@ func (m *Manager) check(ctx context.Context, c *conn) {
 	}
 }
 
+// redialBearer is the reconnect of a bearer connector, for a key set since
+// with `holaclaw auth set`: auth.toml is read again and a fresh client
+// checks the server with what it holds. A key the server refuses, or none,
+// leaves the connector expired; any other failure leaves its state.
+func (m *Manager) redialBearer(ctx context.Context, c *conn) (Started, error) {
+	if err := m.o.Secrets.Reload(); err != nil {
+		return Started{}, fmt.Errorf("connector %s: read auth.toml: %w", c.id, err)
+	}
+	c.mu.Lock()
+	cfg := c.cfg
+	c.mu.Unlock()
+	cl, err := m.dial(ctx, c, cfg)
+	if err == nil {
+		if err = m.refreshInfo(ctx, c, cl, true); err != nil {
+			_ = cl.Close()
+		}
+	}
+	if errors.Is(err, mcp.ErrUnauthorized) {
+		m.unauthorized(ctx, c, cfg.Auth)
+	}
+	if err != nil {
+		_, err = openFailure(cfg, err)
+		return Started{}, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := m.adoptLocked(c, cl); err != nil {
+		return Started{}, err
+	}
+	if err := m.connectedLocked(ctx, c, cl); err != nil {
+		return Started{}, err
+	}
+	return Started{Connector: c.viewLocked()}, nil
+}
+
 // redialOpen is the reconnect of an open server: a fresh client and check.
 func (m *Manager) redialOpen(ctx context.Context, c *conn) (Started, error) {
 	c.mu.Lock()
@@ -111,9 +148,9 @@ func (m *Manager) redialOpen(ctx context.Context, c *conn) (Started, error) {
 	return Started{Connector: v}, nil
 }
 
-// checkFailed records a failed check: a 401 on an open server, a rejected
-// refresh (already expired), or one more failure. A check cut short by its
-// ctx (the daemon stopping) records nothing.
+// checkFailed records a failed check: a 401 on an open server or on a
+// bearer key, a rejected refresh (already expired), or one more failure. A
+// check cut short by its ctx (the daemon stopping) records nothing.
 func (m *Manager) checkFailed(ctx context.Context, c *conn, err error, detail string) {
 	switch {
 	case ctx.Err() != nil:
@@ -124,10 +161,10 @@ func (m *Manager) checkFailed(ctx context.Context, c *conn, err error, detail st
 		detail = DetailRefreshFailed
 	case errors.Is(err, mcp.ErrUnauthorized):
 		c.mu.Lock()
-		open := c.cfg.Auth != "oauth"
+		auth := c.cfg.Auth
 		c.mu.Unlock()
-		if open {
-			m.openUnauthorized(ctx, c)
+		if auth != config.ConnectorAuthOAuth {
+			m.unauthorized(ctx, c, auth)
 			return
 		}
 		detail = DetailUnauthorized
@@ -159,16 +196,22 @@ func (m *Manager) failed(ctx context.Context, c *conn, detail string) {
 	})
 }
 
-// openUnauthorized: a server configured open answered 401. The config
-// contradicts the server; it is reported, never guessed around.
-func (m *Manager) openUnauthorized(ctx context.Context, c *conn) {
+// unauthorized: a server answered 401 to a connector that has nothing to
+// refresh. A bearer key is dead, so the connector is expired until an admin
+// sets another. An open server's config contradicts the server; it is
+// reported, never guessed around.
+func (m *Manager) unauthorized(ctx context.Context, c *conn, auth string) {
+	state, detail := store.ConnectorDegraded, DetailOpenUnauthorized
+	if auth == config.ConnectorAuthBearer {
+		state, detail = store.ConnectorExpired, DetailKeyRejected
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := m.now()
 	_ = m.updateLocked(ctx, c, func(r *store.Connector) {
 		r.Failures++
 		r.LastCheck = &now
-		r.State, r.Detail = store.ConnectorDegraded, DetailOpenUnauthorized
+		r.State, r.Detail = state, detail
 	})
 }
 
@@ -176,7 +219,7 @@ func (m *Manager) openUnauthorized(ctx context.Context, c *conn) {
 // runs it again.
 func (m *Manager) withRefresh(ctx context.Context, c *conn, f func() error) error {
 	c.mu.Lock()
-	gen, isOAuth := c.gen, c.cfg.Auth == "oauth"
+	gen, isOAuth := c.gen, c.cfg.Auth == config.ConnectorAuthOAuth
 	c.mu.Unlock()
 	err := f()
 	if !isOAuth || !errors.Is(err, mcp.ErrUnauthorized) {
@@ -198,7 +241,7 @@ func (m *Manager) client(ctx context.Context, c *conn) (*mcp.Client, error) {
 		return cl, nil
 	}
 	cl, err := m.dial(ctx, c, cfg)
-	if errors.Is(err, mcp.ErrUnauthorized) && cfg.Auth == "oauth" {
+	if errors.Is(err, mcp.ErrUnauthorized) && cfg.Auth == config.ConnectorAuthOAuth {
 		if rerr := m.refresh(ctx, c, gen); rerr != nil {
 			return nil, rerr
 		}
@@ -219,10 +262,10 @@ func (m *Manager) client(ctx context.Context, c *conn) (*mcp.Client, error) {
 	return cl, nil
 }
 
-// tokenSource is the bearer token of an OAuth connector for its MCP
-// client, refreshed first when it expires within refreshMargin. A refresh
-// that fails for another reason than a dead grant still sends the current
-// token.
+// tokenSource is the bearer token of a connector for its MCP client: an
+// OAuth access token, refreshed first when it expires within refreshMargin,
+// or a bearer key, which has no expiry. A refresh that fails for another
+// reason than a dead grant still sends the current token.
 func (m *Manager) tokenSource(c *conn) func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
 		if err := m.refreshIfDue(ctx, c, refreshMargin); errors.Is(err, ErrNeedsReconnect) || errors.Is(err, ErrNotFound) {
@@ -346,7 +389,8 @@ func (m *Manager) Tools(id string) ([]mcp.Tool, error) {
 // CallTool runs one tool of a connector for the tool adapter: through the
 // connector's shared MCP client (4 in flight, 60 s each), refreshing first
 // when the token is about to expire and once after a 401. An expired
-// connector answers a StateError the model can read; a timeout is an
+// connector, or a bearer one whose key the call finds dead, answers a
+// StateError the model can read; a timeout is an
 // error, not a state change. A server isError is mcp.Result.IsError.
 func (m *Manager) CallTool(ctx context.Context, id, tool string, args json.RawMessage) (mcp.Result, error) {
 	c, err := m.conn(id)
@@ -358,7 +402,7 @@ func (m *Manager) CallTool(ctx context.Context, id, tool string, args json.RawMe
 	if in := c.intent; in != nil && !in.create {
 		state = in.prevState // the old tokens serve during a reconnect
 	}
-	ready, open := c.inConfig && !c.deleted, c.cfg.Auth != "oauth"
+	ready, auth := c.inConfig && !c.deleted, c.cfg.Auth
 	c.mu.Unlock()
 	switch {
 	case !ready:
@@ -368,6 +412,10 @@ func (m *Manager) CallTool(ctx context.Context, id, tool string, args json.RawMe
 	}
 	cl, err := m.client(ctx, c)
 	if err != nil {
+		if errors.Is(err, mcp.ErrUnauthorized) && auth == config.ConnectorAuthBearer {
+			m.unauthorized(ctx, c, auth)
+			return mcp.Result{}, &StateError{ID: id, State: store.ConnectorExpired}
+		}
 		return mcp.Result{}, callError(id, err)
 	}
 	var res mcp.Result
@@ -381,8 +429,11 @@ func (m *Manager) CallTool(ctx context.Context, id, tool string, args json.RawMe
 		if errors.As(err, &se) {
 			return mcp.Result{}, se
 		}
-		if errors.Is(err, mcp.ErrUnauthorized) && open {
-			m.openUnauthorized(ctx, c)
+		if errors.Is(err, mcp.ErrUnauthorized) && auth != config.ConnectorAuthOAuth {
+			m.unauthorized(ctx, c, auth)
+			if auth == config.ConnectorAuthBearer {
+				return mcp.Result{}, &StateError{ID: id, State: store.ConnectorExpired}
+			}
 		}
 		return mcp.Result{}, callError(id, err)
 	}
@@ -440,6 +491,8 @@ func (m *Manager) toolsChanged(c *conn, cl *mcp.Client) {
 // refreshTools lists cl's tools into c's cache row, when cl is still c's
 // client.
 func (m *Manager) refreshTools(ctx context.Context, c *conn, cl *mcp.Client) error {
+	c.listMu.Lock()
+	defer c.listMu.Unlock()
 	listed, err := cl.ListTools(ctx)
 	if err != nil {
 		return err

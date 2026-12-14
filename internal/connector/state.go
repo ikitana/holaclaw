@@ -34,7 +34,8 @@ const (
 	DetailRefreshRejected  = "refresh_rejected" // invalid_grant: reconnect
 	DetailUnauthorized     = "unauthorized"     // a 401 survived a refresh
 	DetailOpenUnauthorized = "open_server_unauthorized"
-	DetailNeedsReconnect   = "needs_reconnect"     // an oauth entry without credentials, e.g. written by hand
+	DetailKeyRejected      = "key_rejected"        // a 401 on a bearer key, which nothing refreshes
+	DetailNeedsReconnect   = "needs_reconnect"     // an oauth or bearer entry without credentials, e.g. written by hand
 	DetailURLChanged       = "url_changed"         // the tokens are bound to another URL
 	DetailConfigWrite      = "config_write_failed" // connectors.toml or auth.toml could not be written
 	DetailCacheWrite       = "cache_write_failed"  // the cache row could not be written
@@ -78,6 +79,8 @@ var (
 	// ErrAuthMismatch means the server contradicts the requested auth: a
 	// 401 on auth = "none", or no OAuth on auth = "oauth".
 	ErrAuthMismatch = errors.New("connector: server does not use the requested auth")
+	// ErrKeyRejected means the server answered 401 to a bearer key.
+	ErrKeyRejected = errors.New("connector: the server refused the key")
 	// ErrDiscovery wraps a discovery or client identity failure.
 	ErrDiscovery = errors.New("connector: discovery failed")
 	// ErrUnreachable means initialize or tools/list did not succeed.

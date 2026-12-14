@@ -274,8 +274,55 @@ func TestConnectorsCreateRefused(t *testing.T) {
 		t.Errorf("exit = %d, stderr = %q", code, errOut)
 	}
 	code, _, errOut = runCLI(t, "", "connectors", "create", "gh", "https://mcp.example/mcp", "--auth", "basic", "--addr", f.serve(t))
-	if code != 2 || !strings.Contains(errOut, "--auth must be none or oauth") {
+	if code != 2 || !strings.Contains(errOut, "--auth must be none, oauth or bearer") {
 		t.Errorf("exit = %d, stderr = %q", code, errOut)
+	}
+}
+
+// --auth bearer reads the key from stdin and sends it with no redirect: the
+// daemon answers connected, and the key is never printed.
+func TestConnectorsCreateBearer(t *testing.T) {
+	noBrowser(t)
+	f := &connFake{open: true}
+	code, out, errOut := runCLI(t, "FAKEkey\n", "connectors", "create", "crm", "https://crm.example/mcp",
+		"--auth", "bearer", "--token-stdin", "--addr", f.serve(t))
+	if code != 0 || !strings.HasPrefix(out, "crm: connected") || strings.Contains(out+errOut, "FAKEkey") {
+		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, out, errOut)
+	}
+	b := f.body("/v1/connectors")
+	if b["auth"] != "bearer" || b["token"] != "FAKEkey" {
+		t.Errorf("body = %v", b)
+	}
+	if _, ok := b["redirect_uri"]; ok {
+		t.Errorf("a redirect was sent: %v", b)
+	}
+
+	// The daemon's refusal of the key is printed as it comes.
+	f = &connFake{refuse: &gen.Error{Code: "bad_request", Message: "connector: the server refused the key"}, status: http.StatusBadRequest}
+	code, _, errOut = runCLI(t, "FAKEkey\n", "connectors", "create", "crm", "https://crm.example/mcp",
+		"--auth", "bearer", "--token-stdin", "--addr", f.serve(t))
+	if code != 1 || !strings.Contains(errOut, "crm: the server refused the key") || strings.Contains(errOut, "FAKEkey") {
+		t.Errorf("refused: exit = %d, stderr = %q", code, errOut)
+	}
+
+	for name, tc := range map[string]struct {
+		stdin string
+		args  []string
+		want  string
+	}{
+		"bearer without the key": {"", []string{"--auth", "bearer"}, "--auth bearer and --token-stdin go together"},
+		"key without bearer":     {"FAKEkey", []string{"--token-stdin"}, "--auth bearer and --token-stdin go together"},
+		"key with oauth":         {"FAKEkey", []string{"--auth", "oauth", "--token-stdin"}, "--auth bearer and --token-stdin go together"},
+		"two secrets on stdin":   {"FAKEkey", []string{"--auth", "bearer", "--token-stdin", "--client-secret-stdin"}, "both read stdin"},
+		"empty stdin":            {"", []string{"--auth", "bearer", "--token-stdin"}, "--token-stdin: stdin is empty"},
+		"key over the cap":       {strings.Repeat("x", maxClientSecret+1), []string{"--auth", "bearer", "--token-stdin"}, "--token-stdin: the secret is over 4096 bytes"},
+	} {
+		f := &connFake{open: true}
+		args := append([]string{"connectors", "create", "crm", "https://crm.example/mcp"}, tc.args...)
+		code, _, errOut := runCLI(t, tc.stdin, append(args, "--addr", f.serve(t))...)
+		if code != 2 || !strings.Contains(errOut, tc.want) || f.posted("/v1/connectors") {
+			t.Errorf("%s: exit = %d, stderr = %q, want %q", name, code, errOut, tc.want)
+		}
 	}
 }
 

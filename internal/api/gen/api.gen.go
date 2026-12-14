@@ -309,13 +309,16 @@ func (e ConfigOverrideSource) Valid() bool {
 
 // Defines values for ConnectorCreateAuth.
 const (
-	ConnectorCreateAuthNone  ConnectorCreateAuth = "none"
-	ConnectorCreateAuthOauth ConnectorCreateAuth = "oauth"
+	ConnectorCreateAuthBearer ConnectorCreateAuth = "bearer"
+	ConnectorCreateAuthNone   ConnectorCreateAuth = "none"
+	ConnectorCreateAuthOauth  ConnectorCreateAuth = "oauth"
 )
 
 // Valid indicates whether the value is a known member of the ConnectorCreateAuth enum.
 func (e ConnectorCreateAuth) Valid() bool {
 	switch e {
+	case ConnectorCreateAuthBearer:
+		return true
 	case ConnectorCreateAuthNone:
 		return true
 	case ConnectorCreateAuthOauth:
@@ -1237,7 +1240,7 @@ type ConfigProblem struct {
 
 // Connector A connector. Never carries a token, a client secret, the PKCE verifier or the state.
 type Connector struct {
-	// Auth `none` or `oauth`; empty while discovery has not decided
+	// Auth `none`, `oauth` or `bearer`; empty while discovery has not decided
 	Auth *string `json:"auth,omitempty"`
 
 	// ClientId The pre-registered client id, if any
@@ -1298,7 +1301,7 @@ type ConnectorCreate struct {
 	// AllowInsecureTransport Reach the MCP endpoint over plain http on any host, or https with a certificate that does not verify; written to the entry. OAuth endpoints are never relaxed
 	AllowInsecureTransport *bool `json:"allow_insecure_transport,omitempty"`
 
-	// Auth Defaults to what discovery finds. Given, the create fails when the server disagrees
+	// Auth Defaults to what discovery finds, `none` or `oauth`. Given, the create fails when the server disagrees. `bearer` skips discovery and needs `token`
 	Auth *ConnectorCreateAuth `json:"auth,omitempty"`
 
 	// ClientId A pre-registered client id
@@ -1316,11 +1319,14 @@ type ConnectorCreate struct {
 	// Scopes Defaults to every scope the server offers
 	Scopes *[]string `json:"scopes,omitempty"`
 
+	// Token The static API key of `auth: bearer`, sent as `Authorization: Bearer <token>`; kept in auth.toml. Required with it, refused without
+	Token *string `json:"token,omitempty"`
+
 	// Url The MCP endpoint: https, or http on a loopback host unless allow_insecure_transport
 	Url string `json:"url"`
 }
 
-// ConnectorCreateAuth Defaults to what discovery finds. Given, the create fails when the server disagrees
+// ConnectorCreateAuth Defaults to what discovery finds, `none` or `oauth`. Given, the create fails when the server disagrees. `bearer` skips discovery and needs `token`
 type ConnectorCreateAuth string
 
 // ConnectorDetail One connector as `show` prints it. Never carries a token, a client secret, the PKCE verifier or the state.
@@ -1376,7 +1382,7 @@ type ConnectorReconnect struct {
 	// ClientSecret Replaces the pre-registered client's secret; required when the stored one belongs to another issuer or client
 	ClientSecret *string `json:"client_secret,omitempty"`
 
-	// RedirectUri As in create; required unless the server is open
+	// RedirectUri As in create; required unless the server is open or the connector is a `bearer` one
 	RedirectUri *string `json:"redirect_uri,omitempty"`
 
 	// Scopes Defaults to the connector's scopes

@@ -79,10 +79,13 @@ type Manager struct {
 	refused map[string]bool // issuers that refused the metadata document
 }
 
-// conn is one connector. Lock order: refreshMu, then mu, then Manager.mu.
-// Network calls never run under mu.
+// conn is one connector. Lock order: listMu, then refreshMu, then mu, then
+// Manager.mu. Network calls never run under mu.
 type conn struct {
-	id        string
+	id string
+	// listMu serializes tools/list with the write of its answer, so an
+	// older listing never replaces a newer one.
+	listMu    sync.Mutex
 	refreshMu sync.Mutex // serializes refreshes and the code exchange
 
 	mu       sync.Mutex
@@ -104,9 +107,10 @@ type conn struct {
 }
 
 // New loads every connector of o.Connectors with its cache row. It makes
-// no network call: an entry without a row starts pending (auth = "none")
-// or expired with DetailNeedsReconnect (auth = "oauth", no credentials
-// yet); a row with no entry is removed.
+// no network call: an entry without a row starts pending, or expired with
+// DetailNeedsReconnect when it is an oauth or bearer one with no
+// credentials yet; a row with no entry is removed. A bearer connector
+// that has a key never starts expired: the key may be a new one.
 func New(ctx context.Context, o Options) (*Manager, error) {
 	if o.Dir == "" || o.Store == nil || o.Secrets == nil {
 		return nil, errors.New("connector: Dir, Store and Secrets are required")
@@ -169,7 +173,16 @@ func New(ctx context.Context, o Options) (*Manager, error) {
 // check to settle.
 func (m *Manager) startState(c *conn) (store.ConnectorState, string) {
 	r := c.row
-	if c.cfg.Auth == "oauth" {
+	if c.cfg.Auth == config.ConnectorAuthBearer {
+		key, _ := m.o.Secrets.Get(secrets.Connectors, c.id, secrets.ConnectorAccessToken)
+		switch {
+		case key == "":
+			return store.ConnectorExpired, DetailNeedsReconnect
+		case r.State == store.ConnectorExpired: // the key may be a new one: the first check tells
+			return store.ConnectorPending, ""
+		}
+	}
+	if c.cfg.Auth == config.ConnectorAuthOAuth {
 		am := parseAuthMeta(r.AuthMeta)
 		tok, _ := m.o.Secrets.Get(secrets.Connectors, c.id, secrets.ConnectorRefreshToken)
 		if access, _ := m.o.Secrets.Get(secrets.Connectors, c.id, secrets.ConnectorAccessToken); access != "" {
@@ -235,7 +248,7 @@ func (m *Manager) snapshot() []*conn {
 type Connector struct {
 	ID       string
 	URL      string
-	Auth     string   // "none" | "oauth"
+	Auth     string   // "none" | "oauth" | "bearer"
 	Scopes   []string // requested, as in connectors.toml; nil = all offered
 	ClientID string   // pre-registered client id
 	Trusted  bool
@@ -428,7 +441,7 @@ func (m *Manager) adoptLocked(c *conn, cl *mcp.Client) error {
 	return nil
 }
 
-// dial connects to cfg's server, with c's token source for OAuth.
+// dial connects to cfg's server, with c's token source unless it is open.
 // tools/list_changed refreshes the cache row once the client is c's
 // (toolsChanged ignores any other, such as a probe's).
 func (m *Manager) dial(ctx context.Context, c *conn, cfg config.Connector) (*mcp.Client, error) {
@@ -442,7 +455,7 @@ func (m *Manager) dial(ctx context.Context, c *conn, cfg config.Connector) (*mcp
 			m.toolsChanged(c, cl)
 		}
 	}
-	if cfg.Auth == "oauth" {
+	if cfg.Auth == config.ConnectorAuthOAuth || cfg.Auth == config.ConnectorAuthBearer {
 		o.Token = m.tokenSource(c)
 	}
 	cl, err := mcp.Dial(ctx, o)

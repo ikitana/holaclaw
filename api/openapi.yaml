@@ -1283,7 +1283,9 @@ paths:
         identity. A protected server answers `202` with the authorization
         URL the person opens and when it expires; the browser is then sent
         to `redirect_uri` with `code` and `state`, which go to
-        `…/{id}/code`. An open server is connected at once: `200`. Progress
+        `…/{id}/code`. An open server is connected at once: `200`. With
+        `auth: bearer` there is no discovery: the `token` is stored, the
+        server is checked with it and the answer is `200`. Progress
         is also on the event stream as `connector.status`. A failed create
         leaves nothing behind.
       requestBody:
@@ -1292,9 +1294,9 @@ paths:
           application/json:
             schema: { $ref: '#/components/schemas/ConnectorCreate' }
       responses:
-        '200': { description: Connected (an open server), content: { application/json: { schema: { $ref: '#/components/schemas/ConnectorStarted' } } } }
+        '200': { description: Connected (an open server, or a bearer key), content: { application/json: { schema: { $ref: '#/components/schemas/ConnectorStarted' } } } }
         '202': { description: Waiting for the person to authorize, content: { application/json: { schema: { $ref: '#/components/schemas/ConnectorStarted' } } } }
-        '400': { $ref: '#/components/responses/Error', description: "A bad body, id, url, scope, client id or redirect, or the server does not use the requested auth." }
+        '400': { $ref: '#/components/responses/Error', description: "A bad body, id, url, scope, client id, redirect or token, or the server does not use the requested auth or refused the key." }
         '403': { $ref: '#/components/responses/Error', description: "The token's scope does not allow it." }
         '409': { $ref: '#/components/responses/Error', description: "The id is in use, or connectors.toml is a symlink or does not parse; the message says what to do." }
         '502': { $ref: '#/components/responses/Error', description: "The server did not answer, or its authorization metadata or client identity did not work out." }
@@ -1398,16 +1400,17 @@ paths:
         Opens a new authorization on an existing connector.
         It may ask for new scopes, and answers like create. The old tokens
         serve until the new code is exchanged. An open server is redialed:
-        `200`.
+        `200`. So is a `bearer` connector, with the key auth.toml holds
+        now: it is how a key set since with `holaclaw auth set` is taken.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/ConnectorReconnect' }
       responses:
-        '200': { description: Connected (an open server), content: { application/json: { schema: { $ref: '#/components/schemas/ConnectorStarted' } } } }
+        '200': { description: Connected (an open server, or a bearer key), content: { application/json: { schema: { $ref: '#/components/schemas/ConnectorStarted' } } } }
         '202': { description: Waiting for the person to authorize, content: { application/json: { schema: { $ref: '#/components/schemas/ConnectorStarted' } } } }
-        '400': { $ref: '#/components/responses/Error', description: "A bad body, scope or redirect, or a client secret is needed." }
+        '400': { $ref: '#/components/responses/Error', description: "A bad body, scope or redirect, a client secret is needed, or the server refused the key." }
         '403': { $ref: '#/components/responses/Error', description: "The token's scope does not allow it." }
         '404': { $ref: '#/components/responses/Error', description: "No connector has the id." }
         '409': { $ref: '#/components/responses/Error', description: "An authorization is being opened or its code is being exchanged." }
@@ -2177,7 +2180,7 @@ components:
       properties:
         id: { type: string }
         url: { type: string }
-        auth: { type: string, description: '`none` or `oauth`; empty while discovery has not decided' }
+        auth: { type: string, description: '`none`, `oauth` or `bearer`; empty while discovery has not decided' }
         scopes: { type: array, items: { type: string }, description: 'Requested; absent means every scope the server offers' }
         granted_scopes: { type: array, items: { type: string } }
         client_id: { type: string, description: 'The pre-registered client id, if any' }
@@ -2231,7 +2234,8 @@ components:
       properties:
         id: { type: string, description: '[a-z0-9-], at most 32 characters, not the name of a built-in tool or group' }
         url: { type: string, description: 'The MCP endpoint: https, or http on a loopback host unless allow_insecure_transport' }
-        auth: { type: string, enum: [none, oauth], description: 'Defaults to what discovery finds. Given, the create fails when the server disagrees' }
+        auth: { type: string, enum: [none, oauth, bearer], description: 'Defaults to what discovery finds, `none` or `oauth`. Given, the create fails when the server disagrees. `bearer` skips discovery and needs `token`' }
+        token: { type: string, writeOnly: true, description: 'The static API key of `auth: bearer`, sent as `Authorization: Bearer <token>`; kept in auth.toml. Required with it, refused without' }
         scopes: { type: array, items: { type: string }, description: 'Defaults to every scope the server offers' }
         redirect_uri: { type: string, description: 'The loopback address the browser is sent to: http on 127.0.0.1 or [::1] with a port. Required unless the server is open' }
         client_id: { type: string, description: 'A pre-registered client id' }
@@ -2241,7 +2245,7 @@ components:
       type: object
       properties:
         scopes: { type: array, items: { type: string }, description: "Defaults to the connector's scopes" }
-        redirect_uri: { type: string, description: 'As in create; required unless the server is open' }
+        redirect_uri: { type: string, description: 'As in create; required unless the server is open or the connector is a `bearer` one' }
         client_secret: { type: string, writeOnly: true, description: "Replaces the pre-registered client's secret; required when the stored one belongs to another issuer or client" }
     ConnectorInspect:
       type: object
