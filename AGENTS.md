@@ -1,7 +1,9 @@
 # Working on HolaClaw
 
-Read [ARCHITECTURE.md](ARCHITECTURE.md) first: it maps the project and links
-the doc for each part. The docs under `docs/` describe the code as it is.
+The [ARCHITECTURE.md](ARCHITECTURE.md) maps the project and links
+the doc for each part. Read it to understand how the project is
+structured and implemented. Use the links in the ARCHITECTURE.md
+file to deep dive into the topic you need to work on.
 
 ## Building and testing
 
@@ -43,3 +45,26 @@ the doc for each part. The docs under `docs/` describe the code as it is.
 - Do not add AI attribution anywhere: no `Co-Authored-By: Claude ...` or
   similar trailers on commits, and no "Generated with ..." footers or other
   AI credits in issues, pull requests, comments or reviews.
+
+## Documentation
+
+The documentation lives under `docs/`. This documentation targets end
+users so it should be easy to read, useful, and relevant. You can use
+it as a reference when you need to deep dive into a topic. ARCHITECTURE.md
+links to these files.
+
+Any time you implement a change, check if you need to edit the docs or
+add new information.
+
+When writing docs, follow these rules:
+
+- Consider which information is relevant to end users. Not each code change
+  requires to be documented.
+- Be concise without writing compacted paragraphs. Make it easy to read.
+  For example, prefer 2 complete phrases than compacting and joining them
+  using ";".
+- Keep the documentation up to date. If the code changed something about a
+  topic, review the associated documentation it's updated.
+- Use a friendly tone, like you are teaching our users how to use HolaClaw.
+- Keep the documentation style consistent, but prioritize these rules over
+  existing docs.
