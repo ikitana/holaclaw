@@ -110,7 +110,11 @@ workflow from `main` with the tag as its input. The workflow has three jobs.
    `####` title or has a higher heading: fix the file in a PR and tag the
    new commit.
 3. Builds the binaries, copies the systemd units and `install.sh`, and writes
-   `SHA256SUMS`.
+   `SHA256SUMS`. When the release has release notes, they are also a file of
+   the release, `RELEASE_NOTES.md`: the release notes alone, without their
+   heading and without the list of changes. A release with no release notes
+   has no such file. Tools that show the notes of several releases read it,
+   as the bump of holaclaw in `holaclaw-desktop` does.
 4. Builds and pushes the container images to `ghcr.io`, tagged `v1.3.0` and
    `v1.3.0-slim`.
 
@@ -127,7 +131,8 @@ verifies the signatures, and uploads them. It builds nothing.
 2. Moves the `latest` and `slim` image tags to the new images.
 
 The releases page on GitHub is the changelog: the repository keeps no
-`CHANGELOG.md`. The notes of a published release are edited there.
+`CHANGELOG.md`. The notes of a published release are edited there. That does
+not change its `RELEASE_NOTES.md`, which is signed with the other files.
 
 ## After a release
 

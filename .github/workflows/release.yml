@@ -1,5 +1,5 @@
-# Releases: the binaries, the systemd units, install.sh and SHA256SUMS on a
-# GitHub release, and the container images on ghcr.io, all signed keyless
+# Releases: the binaries, the systemd units, install.sh, RELEASE_NOTES.md
+# (when the release has release notes) and SHA256SUMS on a GitHub release, and the container images on ghcr.io, all signed keyless
 # with cosign as this workflow (docs/security.md#9-deployment says how to
 # verify them). The notes of the release are written here, from the history
 # (DEVELOPMENT.md, "Releasing").
@@ -103,13 +103,19 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
-      # Before anything is built: a malformed release note fails here. Kept
-      # out of the checkout and of dist, so it is neither built from nor
-      # signed.
+      # Before anything is built: a malformed release note fails here. Both
+      # files are kept out of the checkout, so nothing is built from them.
+      # release-notes.md is the text of the GitHub release. RELEASE_NOTES.md
+      # has the release notes alone, and Build adds it to the files of the
+      # release; a release without any has no such file.
       - name: Release notes
         env:
           TAG: ${{ steps.tag.outputs.tag }}
-        run: nix develop --command scripts/release-notes.sh "$TAG" > "$RUNNER_TEMP/release-notes.md"
+        run: |
+          nix develop --command scripts/release-notes.sh "$TAG" > "$RUNNER_TEMP/release-notes.md"
+          mkdir "$RUNNER_TEMP/asset"
+          nix develop --command scripts/release-notes.sh --notes-only "$TAG" > "$RUNNER_TEMP/asset/RELEASE_NOTES.md"
+          [ -s "$RUNNER_TEMP/asset/RELEASE_NOTES.md" ] || rm "$RUNNER_TEMP/asset/RELEASE_NOTES.md"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -124,7 +130,12 @@ jobs:
           # docs/deployments/linux.md installs the units from the release, and
           # README.md's quickstart runs install.sh from it.
           cp deploy/holaclaw.service deploy/holaclaw-browser.service deploy/install.sh dist/
-          cd dist && sha256sum holaclaw-linux-* holaclaw.service holaclaw-browser.service install.sh > SHA256SUMS
+          files=(holaclaw.service holaclaw-browser.service install.sh)
+          if [ -f "$RUNNER_TEMP/asset/RELEASE_NOTES.md" ]; then
+            cp "$RUNNER_TEMP/asset/RELEASE_NOTES.md" dist/
+            files+=(RELEASE_NOTES.md)
+          fi
+          cd dist && sha256sum holaclaw-linux-* "${files[@]}" > SHA256SUMS
 
       - uses: actions/upload-artifact@v7
         with:

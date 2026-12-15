@@ -59,6 +59,13 @@ note() {
 # notes TAG prints the notes of TAG.
 notes() { "$script" "$1" 2> /dev/null; }
 
+# asset TAG WANT checks the RELEASE_NOTES.md of TAG.
+asset() {
+  local out
+  out="$("$script" --notes-only "$1")" || fail "release-notes.sh --notes-only $1 failed"
+  [ "$out" = "$2" ] || fail "the RELEASE_NOTES.md of $1 is:"$'\n'"$out"
+}
+
 git init -q -b main
 commit "feat: add the first thing"
 git tag v1.0.0
@@ -115,6 +122,16 @@ check() {
 }
 check v1.1.0-rc2
 check v1.1.0
+# RELEASE_NOTES.md has the release notes alone, without their heading.
+notes_v1_1="#### Gadgets
+
+Try gadget add.
+
+#### The old widget is gone
+
+Use POST /v1/new instead."
+asset v1.1.0-rc2 "$notes_v1_1"
+asset v1.1.0 "$notes_v1_1"
 # The same once the tag exists, as when the release starts from a pushed tag.
 git tag v1.1.0-rc2
 check v1.1.0-rc2
@@ -133,6 +150,7 @@ git add release-notes/untitled.md
 commit "chore: add a note without a title"
 refuses "release-notes/untitled.md does not start with" v1.1.0
 refuses "release-notes/untitled.md does not start with" v1.1.0-rc2
+refuses "release-notes/untitled.md does not start with" --notes-only v1.1.0
 git rm -q release-notes/untitled.md
 note heading "Title" "## Too high"
 commit "chore: add a note with a heading"
@@ -145,6 +163,7 @@ refuses "not of the form" 1.1.0
 refuses "not of the form" "v1.1"
 refuses "usage"
 refuses "usage" notes v1.1.0
+refuses "usage" --notes-only
 
 # Tagging the release changes nothing, and neither does what is merged after
 # it: that belongs to the next release, with only its own release notes.
@@ -173,6 +192,8 @@ git add release-notes/gadget.md
 commit "chore: tidy the release notes"
 [ "$(notes v1.2.0)" = "$next" ] || fail "an older release note changed the notes of v1.2.0:"$'\n'"$(notes v1.2.0)"
 check v1.1.0
+asset v1.1.0 "$notes_v1_1"
+asset v1.2.0 $'#### Gizmos\n\nTry gizmo add.'
 
 # The first release has every release note there is, here none.
 first="$(notes v1.0.0)"
@@ -184,6 +205,7 @@ git tag v1.2.0
 commit "fix: mend the gizmo (#11)"
 has "$(notes v1.3.0)" "- mend the gizmo $(link 11)"
 lacks "$(notes v1.3.0)" "### Release notes"
+asset v1.3.0 ""
 # A release with nothing listed is still released, with the link alone.
 git tag v1.3.0
 commit "chore: tidy up once more (#12)"

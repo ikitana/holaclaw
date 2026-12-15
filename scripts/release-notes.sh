@@ -5,7 +5,10 @@
 # (cliff.toml) writes from the Conventional Commit subjects.
 #
 # Usage:
-#   scripts/release-notes.sh v1.2.0   # print the notes of the v1.2.0 release
+#   scripts/release-notes.sh v1.2.0                # print the notes of the v1.2.0 release
+#   scripts/release-notes.sh --notes-only v1.2.0   # only its release notes, without the
+#                                                  # list: the RELEASE_NOTES.md of the
+#                                                  # release, or nothing when it has none
 #
 # Everything is read from the history, so nothing is prepared or committed
 # for a release. The release is the commit of its tag, or HEAD until it is
@@ -54,7 +57,12 @@ last_release() {
     git hash-object -t tree /dev/null
 }
 
-[ "$#" -eq 1 ] || die "usage: release-notes.sh vX.Y.Z"
+notes_only=false
+if [ "${1:-}" = --notes-only ]; then
+  notes_only=true
+  shift
+fi
+[ "$#" -eq 1 ] || die "usage: release-notes.sh [--notes-only] vX.Y.Z"
 tag="$1"
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] ||
   die "tag '$tag' is not of the form vX.Y.Z or vX.Y.Z-suffix"
@@ -76,6 +84,11 @@ while IFS= read -r f; do
   ! grep -qE '^#{1,3} ' <<< "$text" || die "$f has a heading above '####'"
   notes+=$'\n'"$text"$'\n'
 done <<< "$(git diff --name-only --diff-filter=A -M "$since" "$ref" -- 'release-notes/*.md' ':!release-notes/README.md' | LC_ALL=C sort)"
+
+if "$notes_only"; then
+  printf '%s' "${notes#$'\n'}"
+  exit
+fi
 
 # Without the heading: the release is already titled with its tag.
 list="$(generate "$tag" | tail -n +2 | sed '/./,$!d')"

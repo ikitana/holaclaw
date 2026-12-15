@@ -3,7 +3,8 @@
 What the people who run HolaClaw should hear about a release, written with
 each change and merged in the same PR. The release workflow prints the notes
 added since the last release at the top of the release on GitHub, above the
-list of changes ([DEVELOPMENT.md](../DEVELOPMENT.md), "Releasing").
+list of changes ([DEVELOPMENT.md](../DEVELOPMENT.md), "Releasing"), and adds
+them to the files of the release as `RELEASE_NOTES.md`.
 
 The files stay here after their release. A release takes only the ones it
 adds, so an older note that is edited or removed changes no release.
