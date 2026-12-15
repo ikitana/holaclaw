@@ -276,8 +276,9 @@ type Content struct {
 	Truncated bool   `json:"truncated,omitempty"`
 }
 
-// MaxContentBytes caps Content.HTML.
-const MaxContentBytes = 2 << 20
+// MaxContentBytes caps Content.HTML. It is well over what a tool returns: the
+// markup and inline scripts of a page weigh far more than its text.
+const MaxContentBytes = 5 << 20
 
 // Download is a file the browser saved. It stays in the sidecar.s quarantine
 // until fetched through PathDownload, the session closes, or MaxDownloadAge

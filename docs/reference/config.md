@@ -85,7 +85,7 @@ validates against, so this table can never disagree with `holaclaw check`.
 |---|---|---|---|---|---|
 | `browser` | table |  |  |  | browser executor navigation limits (docs/browser.md) |
 | `browser.allow` | list<string> |  |  |  | host allow-list this agent's browser may navigate to; unset or empty = any site |
-| `browser.enabled` | boolean |  | true |  | false keeps browser.do, web.search and fetch's `as: browser` from this agent when the browser is on |
+| `browser.enabled` | boolean |  | true |  | false keeps browser.do, web.search and fetch's `via: browser` from this agent when the browser is on |
 | `connectors` | list<string> |  |  |  | connector ids from connectors.toml whose tools this agent may use |
 | `limits` | table |  |  |  | per-turn limits; unset means the built-in default |
 | `limits.images_per_day` | integer |  | 20 |  | generated images per day; 0 refuses every call |

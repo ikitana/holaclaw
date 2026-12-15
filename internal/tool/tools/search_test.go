@@ -209,6 +209,25 @@ func TestSearchBoundsWhatAPageWrites(t *testing.T) {
 	}
 }
 
+// Ten results at every cap fit: the last one is as whole as the first.
+func TestSearchTenLongResultsFit(t *testing.T) {
+	long := strings.Repeat("widget ", 200)
+	var page strings.Builder
+	for i := range searchMaxLimit {
+		target := fmt.Sprintf("https://site%d.example/", i)
+		target += strings.Repeat("a", maxResultURLBytes-len(target))
+		fmt.Fprintf(&page, `<div class="result"><a class="result__a" href="%s">%s</a><div class="result__snippet">%s</div></div>`, target, long, long)
+	}
+	res := search(t, &fakeBrowser{doc: proto.Content{HTML: page.String()}}, `{"query":"widgets","limit":10}`, nil)
+	lines := strings.Split(res.Text, "\n")
+	if res.IsError || len(lines) != 3*searchMaxLimit {
+		t.Fatalf("%d lines (err=%v), want %d", len(lines), res.IsError, 3*searchMaxLimit)
+	}
+	if last := lines[len(lines)-1]; len(last) < maxResultSnippetBytes-len("widget ") || !strings.HasSuffix(last, "…") {
+		t.Errorf("the last snippet is %d bytes: %q", len(last), last)
+	}
+}
+
 func TestSearchArguments(t *testing.T) {
 	for args, want := range map[string]string{
 		`{"query":"  "}`: "query is required",
@@ -288,9 +307,9 @@ func fetchVia(t *testing.T, back BrowserBackend, args map[string]any, as func(*t
 	return res
 }
 
-// `as: browser` returns what the page's scripts wrote, which a plain GET of
+// `via: browser` returns what the page's scripts wrote, which a plain GET of
 // the same address does not have.
-func TestFetchAsBrowserReturnsWhatAGetDoesNot(t *testing.T) {
+func TestFetchViaBrowserReturnsWhatAGetDoesNot(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = fmt.Fprint(w, `<html><body><div id="app">Loading…</div><script>render()</script></body></html>`)
@@ -309,7 +328,7 @@ func TestFetchAsBrowserReturnsWhatAGetDoesNot(t *testing.T) {
 		t.Fatal("a plain fetch used the browser")
 	}
 
-	rendered := fetchVia(t, back, map[string]any{"url": srv.URL, "as": "browser"}, nil)
+	rendered := fetchVia(t, back, map[string]any{"url": srv.URL, "via": "browser"}, nil)
 	if rendered.IsError || !strings.Contains(rendered.Text, "The blue widget is in stock") || strings.Contains(rendered.Text, "Loading") {
 		t.Fatalf("browser fetch = %q", rendered.Text)
 	}
@@ -318,15 +337,15 @@ func TestFetchAsBrowserReturnsWhatAGetDoesNot(t *testing.T) {
 	}
 
 	// Markdown resolves links against where the browser ended up.
-	md := fetchVia(t, back, map[string]any{"url": srv.URL, "as": "browser", "format": "markdown"}, nil)
+	md := fetchVia(t, back, map[string]any{"url": srv.URL, "via": "browser", "format": "markdown"}, nil)
 	if want := "# Widgets\n\nThe blue widget is [in stock](" + srv.URL + "/w/1)."; md.Text != want {
 		t.Errorf("markdown = %q, want %q", md.Text, want)
 	}
 }
 
-// `as: browser` is refused, never quietly fetched over HTTP instead: with no
+// `via: browser` is refused, never quietly fetched over HTTP instead: with no
 // browser, off the agent's browser.allow, and for a guest.
-func TestFetchAsBrowserRefusals(t *testing.T) {
+func TestFetchViaBrowserRefusals(t *testing.T) {
 	hits := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits++
@@ -349,7 +368,7 @@ func TestFetchAsBrowserRefusals(t *testing.T) {
 		{"guest", &fakeBrowser{}, guest, "fetch: guests cannot use the browser"},
 		{"no page", &fakeBrowser{readErr: browser.ErrNoPage}, nil, "could not be opened in the browser"},
 	} {
-		res := fetchVia(t, tc.back, map[string]any{"url": srv.URL, "as": "browser"}, tc.as)
+		res := fetchVia(t, tc.back, map[string]any{"url": srv.URL, "via": "browser"}, tc.as)
 		if !res.IsError || !strings.Contains(res.Text, tc.want) {
 			t.Errorf("%s: result = %q (err=%v), want %q", tc.name, res.Text, res.IsError, tc.want)
 		}
@@ -363,15 +382,15 @@ func TestFetchAsBrowserRefusals(t *testing.T) {
 	}
 
 	_, err := newFetch(true, &fakeBrowser{readErr: errors.New("sidecar down")}).Run(context.Background(),
-		tool.Call{Name: "fetch", Args: json.RawMessage(`{"url":"` + srv.URL + `","as":"browser"}`), Agent: "muse"})
+		tool.Call{Name: "fetch", Args: json.RawMessage(`{"url":"` + srv.URL + `","via":"browser"}`), Agent: "muse"})
 	if err == nil {
 		t.Error("a sidecar failure was not a Go error")
 	}
 }
 
-func TestFetchAsBrowserSaysWhenThePageWasCut(t *testing.T) {
+func TestFetchViaBrowserSaysWhenThePageWasCut(t *testing.T) {
 	back := &fakeBrowser{doc: proto.Content{HTML: "<p>start of a long page</p>", Truncated: true}}
-	res := fetchVia(t, back, map[string]any{"url": "https://long.example/", "as": "browser"}, nil)
+	res := fetchVia(t, back, map[string]any{"url": "https://long.example/", "via": "browser"}, nil)
 	if res.IsError || !strings.Contains(res.Text, "start of a long page") || !strings.Contains(res.Text, "[page cut at") {
 		t.Errorf("result = %q", res.Text)
 	}
@@ -382,7 +401,7 @@ func TestFetchArgumentsRefused(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{map[string]any{"url": "https://a.example/", "as": "chrome"}, "as must be http or browser"},
+		{map[string]any{"url": "https://a.example/", "via": "chrome"}, "via must be curl or browser"},
 		{map[string]any{"url": "https://a.example/", "format": "html"}, "format must be text or markdown"},
 	} {
 		back := &fakeBrowser{}
@@ -398,9 +417,9 @@ func TestFetchSchema(t *testing.T) {
 	if n := tool.SchemaTokens(s); n > tool.MaxSchemaTokens {
 		t.Errorf("schema is %d tokens, cap %d", n, tool.MaxSchemaTokens)
 	}
-	// The values of `as` and `format` are in the schema, the first the
+	// The values of `via` and `format` are in the schema, the first the
 	// default; the description still says the result is not to be obeyed.
-	for _, want := range []string{`"as":{"enum":["http","browser"]}`, `"format":{"enum":["text","markdown"]}`, `"about":{"type":"string"}`} {
+	for _, want := range []string{`"via":{"enum":["curl","browser"]}`, `"format":{"enum":["text","markdown"]}`} {
 		if !strings.Contains(string(s.Parameters), want) {
 			t.Errorf("the schema lacks %s: %s", want, s.Parameters)
 		}
@@ -483,22 +502,25 @@ func TestFetchMarkdownOfPlainText(t *testing.T) {
 	}
 }
 
-// `about` returns the parts of the page that mention the words, and says so
-// when none does rather than returning nothing.
-func TestFetchAbout(t *testing.T) {
-	srv := articleServer(t)
-	res := fetchVia(t, nil, map[string]any{"url": srv.URL, "format": "markdown", "about": "opening hours", "max_bytes": 60}, nil)
-	if res.IsError || !strings.Contains(res.Text, "### Opening hours") || strings.Contains(res.Text, "Widget guide") {
-		t.Errorf("narrowed = %q", res.Text)
+// `format: markdown` asks the server for markdown, and what comes back as
+// markdown is returned as it is. A text fetch does not ask.
+func TestFetchMarkdownFromTheServer(t *testing.T) {
+	const md = "# Guide\n\n<b>kept</b> as *written*"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.Header.Get("Accept"), "text/markdown,") {
+			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+			_, _ = fmt.Fprint(w, md)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = fmt.Fprint(w, "<h1>Guide</h1>")
+	}))
+	defer srv.Close()
+	if res := fetchVia(t, nil, map[string]any{"url": srv.URL, "format": "markdown"}, nil); res.IsError || res.Text != md {
+		t.Errorf("markdown = %q (err=%v), want %q", res.Text, res.IsError, md)
 	}
-	if !strings.HasPrefix(res.Text, "[…]\n") {
-		t.Errorf("the narrowed page does not show what was left out: %q", res.Text)
-	}
-
-	none := fetchVia(t, nil, map[string]any{"url": srv.URL, "about": "zebra crossing"}, nil)
-	if none.IsError || !strings.HasPrefix(none.Text, `[nothing on the page mentions "zebra crossing"; this is the page from the top]`) ||
-		!strings.Contains(none.Text, "Widget guide") {
-		t.Errorf("no match = %q", none.Text)
+	if res := fetchVia(t, nil, map[string]any{"url": srv.URL}, nil); res.IsError || res.Text != "Guide" {
+		t.Errorf("text = %q (err=%v)", res.Text, res.IsError)
 	}
 }
 

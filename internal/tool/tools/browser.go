@@ -80,7 +80,7 @@ func RegisterBrowser(r *tool.Registry, b BrowserBackend, blobs BlobPutter, sink 
 	return r.Register(&webSearch{backend: b})
 }
 
-// readPage is what web.search and fetch's `as: browser` share: one page read
+// readPage is what web.search and fetch's `via: browser` share: one page read
 // through the agent's browser, and the failures a model can act on as a
 // Result. name is the tool's, for those messages.
 func readPage(ctx context.Context, b BrowserBackend, c tool.Call, name string, u *url.URL) (proto.Content, *tool.Result, error) {

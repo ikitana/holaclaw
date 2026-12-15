@@ -266,7 +266,7 @@ var schemas = []fileSchema{
 				{name: "images_per_day", kind: kInt, nonNeg: true, def: "20", desc: "generated images per day; 0 refuses every call"},
 			}},
 			{name: "browser", kind: kTable, desc: "browser executor navigation limits (docs/browser.md)", fields: []field{
-				{name: "enabled", kind: kBool, def: "true", desc: "false keeps browser.do, web.search and fetch's `as: browser` from this agent when the browser is on"},
+				{name: "enabled", kind: kBool, def: "true", desc: "false keeps browser.do, web.search and fetch's `via: browser` from this agent when the browser is on"},
 				{name: "allow", kind: kHostList, desc: "host allow-list this agent's browser may navigate to; unset or empty = any site"},
 			}},
 			{name: "skills", kind: kTable, desc: "skills (docs/skills.md)", fields: []field{

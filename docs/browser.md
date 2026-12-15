@@ -4,7 +4,7 @@ How `browser.do` works: the two processes, how to set them up, the tool the
 agent sees, the loop that drives a page, what each model is shown so that it
 can decide, and how a person approves, watches or takes over. And the two
 tools that read one page through the same browser with no loop: `web.search`
-and `fetch` with `as: browser`.
+and `fetch` with `via: browser`.
 
 ## Contents
 
@@ -154,7 +154,7 @@ sort = "throughput"              # the route dominates move-call latency
 ```toml
 # agents/<name>/agent.toml
 [browser]
-# enabled = false                # keep this agent off the browser, web.search and fetch's `as: browser` included
+# enabled = false                # keep this agent off the browser, web.search and fetch's `via: browser` included
 # allow   = ["example.com"]      # enforced in the sidecar; unset = any site
 
 [models]
@@ -708,23 +708,22 @@ with no results answers `no results for "<query>"`. A page that is not a
 results page (a captcha, a consent wall, markup that changed) is an error
 that names the engine, never an empty list. Nothing is followed: the agent
 picks a result and fetches it. A query is at most 400 bytes and the result
-at most 6000.
+at most 20000.
 
-**`fetch(url, as: "browser")`** returns the page as Chromium renders it,
-scripts run, where the default `as: "http"` is a plain GET that never touches
-the browser. The rest of `fetch` is the same for both: `format: "markdown"`
-keeps headings, links (made absolute), lists, tables and code blocks where
-the default `text` flattens them, `about` narrows the page (below) and
-`max_bytes` caps the result. `as` and `format` are enums in the schema, which
-with them is at the 150-token cap. At most 2 MiB of the document is read; a longer
-one says it was cut.
+**`fetch(url, via: "browser")`** returns the page as Chromium renders it, after
+its scripts have run. The default, `via: "curl"`, is a plain GET that never
+touches the browser.
 
-**`about`** takes a few words and returns only the lines of the page that
-mention them, with the lines around each, inside `max_bytes`; `[…]` marks
-what was left out. It is the word match of §5 and calls no model. When
-nothing on the page mentions the words the result says so and is the page
-from the top. A question that needs a page understood, not found, is a job
-for `browser.do`.
+The other arguments work the same way for both:
+
+- `format: "markdown"` keeps headings, links (made absolute), lists, tables and
+  code blocks, where the default `text` flattens them. With `via: "curl"`,
+  HolaClaw first asks the site for its own markdown version and returns that
+  as it is when there is one.
+- `max_bytes` caps the result.
+
+The browser reads at most 5 MiB of a page's HTML. The result says so when a
+page was longer.
 
 Both go through the executor and the sidecar, so the rules of a run hold:
 
@@ -737,7 +736,7 @@ Both go through the executor and the sidecar, so the rules of a run hold:
 - **Guests** are refused, as for `browser.do`. A guest keeps the plain
   `fetch`.
 - **No browser, no fallback.** With the browser off, or turned off for the
-  agent, both are an error the model can read. `as: "browser"` never quietly
+  agent, both are an error the model can read. `via: "browser"` never quietly
   becomes a plain GET.
 - **Tainted**, errors included, and `external` like `browser.do`
   ([security.md](security.md#4-tools-and-policies)).

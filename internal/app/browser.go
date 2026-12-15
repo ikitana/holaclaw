@@ -104,7 +104,7 @@ func (b browserBackend) Download(ctx context.Context, agentName string, d proto.
 }
 
 // Read is one page through the agent's browser, for web.search and fetch's
-// `as: browser`. Those reach it without being granted browser.do, so an agent
+// `via: browser`. Those reach it without being granted browser.do, so an agent
 // that turned the browser off is refused here.
 func (b browserBackend) Read(ctx context.Context, t browser.Task) (proto.Content, error) {
 	if b.a.Config == nil || !b.a.Config.Agents[t.Agent].Browser.Enabled {

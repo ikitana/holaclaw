@@ -2,13 +2,11 @@ package tools
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"net/url"
 	"strings"
 
 	"golang.org/x/net/html"
-	"golang.org/x/net/html/atom"
 
 	"holaclaw/internal/provider"
 	"holaclaw/internal/tool"
@@ -25,10 +23,11 @@ const (
 	// maxQueryBytes bounds the query. A longer one is refused, not cut.
 	maxQueryBytes = 400
 	// What one result may take: a page writes its own title and snippet.
-	maxResultTitleBytes   = 120
-	maxResultSnippetBytes = 300
+	maxResultTitleBytes   = 300
+	maxResultSnippetBytes = 1000
 	maxResultURLBytes     = 500
-	maxSearchResultBytes  = 6000
+	// maxSearchResultBytes has room for searchMaxLimit results at those caps.
+	maxSearchResultBytes = 20000
 )
 
 // searchResult is one entry of a results page.
@@ -36,8 +35,8 @@ type searchResult struct {
 	title, url, snippet string
 }
 
-// searchEngine is one results page web.search knows how to read. The names
-// are the values of browser.search (config.SearchEngines).
+// searchEngine is one results page web.search knows how to read, each in a
+// search_<name>.go of its own.
 type searchEngine struct {
 	// page is the address of the results for a query.
 	page func(query string) *url.URL
@@ -48,9 +47,11 @@ type searchEngine struct {
 	parse func(doc *html.Node) (results []searchResult, known bool)
 }
 
+// searchEngines are the engines by name, the values of browser.search
+// (config.SearchEngines).
 var searchEngines = map[string]searchEngine{
-	"duckduckgo": {page: queryURL("https://html.duckduckgo.com/html/"), parse: parseDuckDuckGo},
-	"bing":       {page: queryURL("https://www.bing.com/search"), parse: parseBing},
+	"duckduckgo": duckDuckGo,
+	"bing":       bing,
 }
 
 // queryURL builds a results address: base with the query as `q`.
@@ -176,116 +177,4 @@ func result(title, target, snippet string) (searchResult, bool) {
 		return searchResult{}, false
 	}
 	return searchResult{title: title, url: u.String(), snippet: snippet}, true
-}
-
-// --- DuckDuckGo, the HTML page -------------------------------------------------
-//
-// One <div class="result"> per result: the title is its <a class="result__a">,
-// the snippet its .result__snippet. A link goes through duckduckgo.com/l/ with
-// the target in `uddg`. An ad is a result too (class result--ad), with a link
-// that is not a target. A query with no results has a .no-results element.
-
-func parseDuckDuckGo(doc *html.Node) ([]searchResult, bool) {
-	var out []searchResult
-	seen, none := false, false
-	walk(doc, func(n *html.Node) bool {
-		if hasClass(n, "no-results") {
-			none = true
-		}
-		if n.DataAtom != atom.Div || !hasClass(n, "result") {
-			return true
-		}
-		seen = true
-		link := find(n, func(c *html.Node) bool { return c.DataAtom == atom.A && hasClass(c, "result__a") })
-		if link == nil || hasClass(n, "result--ad") {
-			return false
-		}
-		snippet := ""
-		if s := find(n, func(c *html.Node) bool { return hasClass(c, "result__snippet") }); s != nil {
-			snippet = nodeText(s)
-		}
-		if r, ok := result(nodeText(link), duckDuckGoTarget(attr(link, "href")), snippet); ok {
-			out = append(out, r)
-		}
-		return false
-	})
-	return out, seen || none
-}
-
-// duckDuckGoTarget is where a result link leads: the `uddg` of a redirect
-// link, the link itself when it is already a target.
-func duckDuckGoTarget(href string) string {
-	u, err := url.Parse(strings.TrimSpace(href))
-	if err != nil {
-		return ""
-	}
-	if u.Scheme == "" {
-		u.Scheme = "https" // the page writes //duckduckgo.com/l/?…
-	}
-	if !strings.HasSuffix(u.Hostname(), "duckduckgo.com") {
-		return u.String()
-	}
-	return u.Query().Get("uddg") // "" for anything of the engine's own
-}
-
-// --- Bing ------------------------------------------------------------------------
-//
-// One <li class="b_algo"> per result: the title is the link in its <h2>, the
-// snippet its first paragraph, which ends in a "read more" link that is not
-// part of it. A link goes through bing.com/ck/a with the target in `u`, as
-// "a1" and then base64url. A query with no results has a <li class="b_no">.
-
-func parseBing(doc *html.Node) ([]searchResult, bool) {
-	var out []searchResult
-	seen, none := false, false
-	walk(doc, func(n *html.Node) bool {
-		if n.DataAtom == atom.Li && hasClass(n, "b_no") {
-			none = true
-		}
-		if n.DataAtom != atom.Li || !hasClass(n, "b_algo") {
-			return true
-		}
-		seen = true
-		h2 := find(n, func(c *html.Node) bool { return c.DataAtom == atom.H2 })
-		if h2 == nil {
-			return false
-		}
-		link := find(h2, func(c *html.Node) bool { return c.DataAtom == atom.A })
-		if link == nil {
-			return false
-		}
-		snippet := ""
-		if p := find(n, func(c *html.Node) bool { return c.DataAtom == atom.P }); p != nil {
-			if more := find(p, func(c *html.Node) bool { return hasClass(c, "b_algoReadMore") }); more != nil {
-				more.Parent.RemoveChild(more)
-			}
-			snippet = nodeText(p)
-		}
-		if r, ok := result(nodeText(link), bingTarget(attr(link, "href")), snippet); ok {
-			out = append(out, r)
-		}
-		return false
-	})
-	return out, seen || none
-}
-
-// bingTarget is where a result link leads: the decoded `u` of a redirect
-// link, the link itself when it is already a target.
-func bingTarget(href string) string {
-	u, err := url.Parse(strings.TrimSpace(href))
-	if err != nil {
-		return ""
-	}
-	if !strings.HasSuffix(u.Hostname(), "bing.com") || !strings.HasPrefix(u.Path, "/ck/") {
-		return u.String()
-	}
-	enc, ok := strings.CutPrefix(u.Query().Get("u"), "a1")
-	if !ok {
-		return ""
-	}
-	target, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(enc, "="))
-	if err != nil {
-		return ""
-	}
-	return string(target)
 }

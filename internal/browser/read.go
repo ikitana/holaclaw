@@ -11,7 +11,7 @@ import (
 )
 
 // Reading a page without running a task (docs/browser.md §10): `web.search`
-// and `fetch` with `as: browser` want the document Chromium rendered, not an
+// and `fetch` with `via: browser` want the document Chromium rendered, not an
 // answer. There is no loop, no model call and no step that commits anything:
 // one navigation, one wait for the page to go quiet, one read. Everything else
 // is a run's: the agent's one-at-a-time queue, a page of its own, the
