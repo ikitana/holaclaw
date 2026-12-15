@@ -9,6 +9,10 @@ import (
 
 var _ provider.ModelLister = (*Client)(nil)
 
+// modelsPath asks for every model: OpenRouter lists only the ones that output
+// text unless output_modalities says otherwise. Other servers ignore it.
+const modelsPath = "/models?output_modalities=all"
+
 // Models lists the model ids the endpoint serves, from GET <base_url>/models
 // (provider.ModelLister). An answer without a single id is an error: it says
 // nothing about what the endpoint serves.
@@ -18,7 +22,7 @@ func (c *Client) Models(ctx context.Context) ([]string, error) {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	if err := c.doJSON(ctx, provider.Model{}, http.MethodGet, "/models", "", nil, &out); err != nil {
+	if err := c.doJSON(ctx, provider.Model{}, http.MethodGet, modelsPath, "", nil, &out); err != nil {
 		return nil, err
 	}
 	var ids []string

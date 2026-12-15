@@ -33,6 +33,26 @@ func TestModels(t *testing.T) {
 	}
 }
 
+// OpenRouter leaves out the models that do not output text unless it is asked
+// for all of them.
+func TestModelsOfEveryModality(t *testing.T) {
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("output_modalities") != "all" {
+			_, _ = io.WriteString(w, `{"data":[{"id":"vendor/text"}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[{"id":"vendor/text"},{"id":"vendor/image"}]}`)
+	}), Options{})
+
+	ids, err := c.Models(context.Background())
+	if err != nil {
+		t.Fatalf("models: %v", err)
+	}
+	if want := []string{"vendor/text", "vendor/image"}; !reflect.DeepEqual(ids, want) {
+		t.Errorf("ids = %v, want %v", ids, want)
+	}
+}
+
 func TestModelsFailures(t *testing.T) {
 	cases := []struct {
 		name   string
