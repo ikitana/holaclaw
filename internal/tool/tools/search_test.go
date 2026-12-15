@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -18,22 +19,32 @@ import (
 	"holaclaw/internal/tool"
 )
 
-// ddgPage is a DuckDuckGo HTML results page with n results, an ad first.
+// ddgPage is a DuckDuckGo lite results page with n results, an ad first.
 func ddgPage(n int) string {
 	var b strings.Builder
-	b.WriteString(`<html><body><div id="links" class="results">
-<div class="result results_links result--ad"><h2 class="result__title">
-<a class="result__a" href="https://duckduckgo.com/y.js?ad_provider=x">Buy widgets now</a></h2></div>`)
+	b.WriteString(`<html><body><table><tbody>
+<tr class="result-sponsored"><td>1.&nbsp;</td><td>
+<a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fduckduckgo.com%2Fy.js%3Fad_provider%3Dx&amp;rut=abc" class="result-link">Buy widgets now</a>
+(Sponsored link - <a href="https://duckduckgo.com/duckduckgo-help-pages/" class="result-link">more info</a>)</td></tr>
+<tr class="result-sponsored"><td></td><td class="result-snippet">Cheap widgets.</td></tr>`)
 	for i := 1; i <= n; i++ {
 		target := fmt.Sprintf("https://site%d.example/page?a=1&b=2", i)
-		fmt.Fprintf(&b, `
-<div class="result results_links results_links_deep web-result"><div class="links_main">
-<h2 class="result__title"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=%s&amp;rut=abc">Widget   guide %d</a></h2>
-<a class="result__snippet" href="//duckduckgo.com/l/?uddg=x">All about <b>widgets</b>, part %d.</a>
-</div></div>`, strings.ReplaceAll(strings.ReplaceAll(target, "&", "%26"), "?", "%3F"), i, i)
+		b.WriteString(ddgRows("//duckduckgo.com/l/?uddg="+url.QueryEscape(target)+"&amp;rut=abc",
+			fmt.Sprintf("Widget   guide %d", i), fmt.Sprintf("All about <b>widgets</b>, part %d.", i)))
 	}
-	b.WriteString(`</div></body></html>`)
+	b.WriteString(`</tbody></table></body></html>`)
 	return b.String()
+}
+
+// ddgRows is one result of a lite page.
+func ddgRows(href, title, snippet string) string {
+	return fmt.Sprintf(`
+<tr><td valign="top">1.&nbsp;</td><td><a rel="nofollow" href="%s" class="result-link">%s</a></td></tr>
+<tr><td>&nbsp;</td><td class="result-snippet">
+  %s
+</td></tr>
+<tr><td>&nbsp;</td><td><span class="link-text">site.example/page</span></td></tr>
+<tr><td>&nbsp;</td><td>&nbsp;</td></tr>`, href, title, snippet)
 }
 
 // bingPage is a Bing results page with n results.
@@ -139,7 +150,7 @@ func TestSearchResultShape(t *testing.T) {
 		t.Fatalf("%d reads, want 1", len(back.reads))
 	}
 	got := back.reads[0]
-	if got.URL != "https://html.duckduckgo.com/html/?q=widget+guide" || got.Agent != "muse" ||
+	if got.URL != "https://lite.duckduckgo.com/lite/?q=widget+guide" || got.Agent != "muse" ||
 		!slices.Equal(got.Allow, back.allow) || got.Intent != "" {
 		t.Errorf("read task = %+v", got)
 	}
@@ -166,13 +177,13 @@ func TestSearchNoResultsAndUnparseablePages(t *testing.T) {
 		isErr              bool
 		want               string
 	}{
-		{"ddg none", "duckduckgo", `<html><body><div class="no-results">No results found for zzqx.</div></body></html>`,
+		{"ddg none", "duckduckgo", `<html><body><table><tr><td><span class="no-results"><h1>No results found for zzqx</h1></span></td></tr></table></body></html>`,
 			false, `no results for "zzqx"`},
 		{"bing none", "bing", `<html><body><ol id="b_results"><li class="b_no"><h1>There are no results for zzqx</h1></li></ol></body></html>`,
 			false, `no results for "zzqx"`},
 		{"only an ad", "duckduckgo", ddgPage(0), false, `no results for "zzqx"`},
 		{"ddg challenge", "duckduckgo", `<html><body><form id="challenge-form"><div class="anomaly-modal__title">Unfortunately, bots use DuckDuckGo too.</div></form></body></html>`,
-			true, "html.duckduckgo.com did not answer with a results page"},
+			true, "lite.duckduckgo.com did not answer with a results page"},
 		{"bing consent wall", "bing", `<html><body><div id="bnp_container">Before you continue</div></body></html>`,
 			true, "www.bing.com did not answer with a results page"},
 		{"empty document", "duckduckgo", "", true, "did not answer with a results page"},
@@ -188,16 +199,18 @@ func TestSearchNoResultsAndUnparseablePages(t *testing.T) {
 // What a page writes cannot make a result long, or a link that is not one.
 func TestSearchBoundsWhatAPageWrites(t *testing.T) {
 	long := strings.Repeat("wídget ", 200)
-	page := `<html><body>
-<div class="result"><a class="result__a" href="javascript:alert(1)">Not a link</a></div>
-<div class="result"><a class="result__a" href="https://duckduckgo.com/settings">The engine's own</a></div>
-<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fok.example%2F">` + long + `</a>
-<div class="result__snippet">` + long + `</div></div>
-<div class="result"><a class="result__a" href="https://direct.example/x"> </a></div>
-</body></html>`
+	page := "<html><body><table>" +
+		ddgRows("//duckduckgo.com/l/?uddg=https%3A%2F%2Fok.example%2F", long, long) +
+		ddgRows("javascript:alert(1)", "Not a link", "A snippet of no result") +
+		ddgRows("https://duckduckgo.com/settings", "The engine's own", "A snippet of no result") +
+		ddgRows("https://direct.example/x", " ", "A snippet of no result") +
+		"</table></body></html>"
 	res := search(t, &fakeBrowser{doc: proto.Content{HTML: page}}, `{"query":"widgets"}`, nil)
 	if res.IsError || strings.Count(res.Text, "://") != 1 || !strings.Contains(res.Text, "https://ok.example/") {
 		t.Fatalf("result = %q", res.Text)
+	}
+	if strings.Contains(res.Text, "A snippet of no result") {
+		t.Errorf("a dropped result's snippet was given to another: %q", res.Text)
 	}
 	for _, line := range strings.Split(res.Text, "\n") {
 		if len(line) > maxResultSnippetBytes+len("   ") {
@@ -216,9 +229,9 @@ func TestSearchTenLongResultsFit(t *testing.T) {
 	for i := range searchMaxLimit {
 		target := fmt.Sprintf("https://site%d.example/", i)
 		target += strings.Repeat("a", maxResultURLBytes-len(target))
-		fmt.Fprintf(&page, `<div class="result"><a class="result__a" href="%s">%s</a><div class="result__snippet">%s</div></div>`, target, long, long)
+		page.WriteString(ddgRows(target, long, long))
 	}
-	res := search(t, &fakeBrowser{doc: proto.Content{HTML: page.String()}}, `{"query":"widgets","limit":10}`, nil)
+	res := search(t, &fakeBrowser{doc: proto.Content{HTML: "<table>" + page.String() + "</table>"}}, `{"query":"widgets","limit":10}`, nil)
 	lines := strings.Split(res.Text, "\n")
 	if res.IsError || len(lines) != 3*searchMaxLimit {
 		t.Fatalf("%d lines (err=%v), want %d", len(lines), res.IsError, 3*searchMaxLimit)
@@ -260,9 +273,9 @@ func TestSearchRefusals(t *testing.T) {
 		{"guest", &fakeBrowser{}, guest, "guests cannot use the browser"},
 		{"browser off", &fakeBrowser{readErr: ErrNoBrowser}, nil, "no browser is configured"},
 		{"off the allow-list", &fakeBrowser{readErr: fmt.Errorf("read: %w", browser.ErrNotAllowed), allow: []string{"shop.example"}}, nil,
-			"html.duckduckgo.com is not on this agent's browser.allow"},
+			"lite.duckduckgo.com is not on this agent's browser.allow"},
 		{"no page", &fakeBrowser{readErr: fmt.Errorf("%w: timed out", browser.ErrNoPage)}, nil,
-			"html.duckduckgo.com could not be opened in the browser"},
+			"lite.duckduckgo.com could not be opened in the browser"},
 	} {
 		res := search(t, tc.back, `{"query":"widgets"}`, tc.as)
 		if !res.IsError || !strings.Contains(res.Text, tc.want) {

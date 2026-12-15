@@ -702,7 +702,7 @@ returns what it lists, at most `limit` results (5 by default, 10 at most):
 ```
 
 There is no search API and no key. `browser.search` picks the engine:
-`duckduckgo` (the default, its HTML page) or `bing`. Each result's link is the
+`duckduckgo` (the default, its lite page) or `bing`. Each result's link is the
 address it leads to, not the engine's redirect; ads are left out. A query
 with no results answers `no results for "<query>"`. A page that is not a
 results page (a captcha, a consent wall, markup that changed) is an error

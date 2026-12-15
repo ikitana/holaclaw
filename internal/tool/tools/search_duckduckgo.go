@@ -8,40 +8,46 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
-// duckDuckGo is DuckDuckGo's HTML page.
+// duckDuckGo is DuckDuckGo's lite page.
 //
-// One <div class="result"> per result: the title is its <a class="result__a">,
-// the snippet its .result__snippet. A link goes through duckduckgo.com/l/ with
-// the target in `uddg`. An ad is a result too (class result--ad), with a link
-// that is not a target. A query with no results has a .no-results element.
+// One table lists the results, a few rows each: the title is the
+// <a class="result-link"> of the first, the snippet the
+// <td class="result-snippet"> of the next. A link goes through
+// duckduckgo.com/l/ with the target in `uddg`. An ad is laid out the same, in
+// rows of class result-sponsored. A query with no results has a .no-results
+// element.
 var duckDuckGo = searchEngine{
-	page:  queryURL("https://html.duckduckgo.com/html/"),
+	page:  queryURL("https://lite.duckduckgo.com/lite/"),
 	parse: parseDuckDuckGo,
 }
 
 func parseDuckDuckGo(doc *html.Node) ([]searchResult, bool) {
 	var out []searchResult
 	seen, none := false, false
+	// open is whether the last link read is the last of out: a snippet
+	// after a link that was no use is not the previous result's.
+	open := false
 	walk(doc, func(n *html.Node) bool {
-		if hasClass(n, "no-results") {
+		switch {
+		case hasClass(n, "no-results"):
 			none = true
-		}
-		if n.DataAtom != atom.Div || !hasClass(n, "result") {
-			return true
-		}
-		seen = true
-		link := find(n, func(c *html.Node) bool { return c.DataAtom == atom.A && hasClass(c, "result__a") })
-		if link == nil || hasClass(n, "result--ad") {
+		case n.DataAtom == atom.Tr && hasClass(n, "result-sponsored"):
+			seen, open = true, false
+			return false
+		case n.DataAtom == atom.A && hasClass(n, "result-link"):
+			seen = true
+			var r searchResult
+			if r, open = result(nodeText(n), duckDuckGoTarget(attr(n, "href")), ""); open {
+				out = append(out, r)
+			}
+			return false
+		case n.DataAtom == atom.Td && hasClass(n, "result-snippet"):
+			if open {
+				out[len(out)-1].snippet = nodeText(n)
+			}
 			return false
 		}
-		snippet := ""
-		if s := find(n, func(c *html.Node) bool { return hasClass(c, "result__snippet") }); s != nil {
-			snippet = nodeText(s)
-		}
-		if r, ok := result(nodeText(link), duckDuckGoTarget(attr(link, "href")), snippet); ok {
-			out = append(out, r)
-		}
-		return false
+		return true
 	})
 	return out, seen || none
 }
