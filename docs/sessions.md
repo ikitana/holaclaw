@@ -19,6 +19,12 @@ by side, what a message carries, and how a reply gets back.
   a room, or one conversation of an app. It holds the transcript, and it lives
   until it is deleted: there is no time-based reset, and compaction keeps a
   long one inside the model's window ([context.md](context.md)).
+- A session can be **archived**: its transcript and trace are kept, and
+  clients can filter and group these conversations. You can unarchive it
+  later. Use the `holaclaw sessions archive` command or the API to archive a
+  session. Everyone can archive their own sessions, and the owner can archive
+  those of any identity with an `admin` token. To delete one for good, use the
+  `holaclaw sessions delete` command or the API.
 - A **turn** is one run of the agent loop in a session: it reads the messages
   that arrived, calls the model and the tools, and ends with a reply.
 - Each session has one **actor**: a goroutine with a persisted mailbox. Turns

@@ -72,6 +72,7 @@ Generated from `api/openapi.yaml`. Every operation below declares an
 | POST | `/sessions` | `createSession` | client |  |
 | DELETE | `/sessions/{id}` | `deleteSession` | client | Cascades to messages, events, blobs and recall. |
 | GET | `/sessions/{id}` | `getSession` | client |  |
+| PATCH | `/sessions/{id}` | `updateSession` | client | Archives or unarchives the session. A token does it to its identity's sessions, and an admin token of the owner to any identity's. Only `archived_at` changes; asking for the state the session is already in is not an error. |
 | POST | `/sessions/{id}/abort` | `abortSession` | client |  |
 | GET | `/sessions/{id}/messages` | `listMessages` | client |  |
 | POST | `/sessions/{id}/messages` | `sendMessage` | client | Stores the message and queues a turn. The client-generated `id` (ULID) |

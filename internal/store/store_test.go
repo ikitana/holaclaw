@@ -231,6 +231,67 @@ func TestSessions(t *testing.T) {
 	}
 }
 
+func TestSessionArchive(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	sess := mustSession(t, s, "main/tg-main/42")
+	other := mustSession(t, s, "main/tg-main/43")
+	if sess.ArchivedAt != nil {
+		t.Fatalf("a new session is archived: %v", sess.ArchivedAt)
+	}
+
+	before := time.Now().Truncate(time.Millisecond)
+	first, err := s.SetSessionArchive(ctx, sess.ID, SessionArchived)
+	if err != nil || first.ArchivedAt == nil || first.ArchivedAt.Before(before) {
+		t.Fatalf("archive: archived_at = %v, err %v", first.ArchivedAt, err)
+	}
+	if !first.UpdatedAt.Equal(sess.UpdatedAt) {
+		t.Errorf("updated_at moved from %s to %s", sess.UpdatedAt, first.UpdatedAt)
+	}
+	// Archiving again keeps the first time.
+	if _, err := s.DB().Exec(`UPDATE sessions SET archived_at = 1000 WHERE id = ?`, string(sess.ID)); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.SetSessionArchive(ctx, sess.ID, SessionArchived)
+	if err != nil || again.ArchivedAt == nil || again.ArchivedAt.UnixMilli() != 1000 {
+		t.Fatalf("second archive: archived_at = %v, err %v", again.ArchivedAt, err)
+	}
+	if got, err := s.GetSession(ctx, other.ID); err != nil || got.ArchivedAt != nil {
+		t.Fatalf("another session: archived_at = %v, err %v", got.ArchivedAt, err)
+	}
+	list, err := s.ListSessions(ctx)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("list = %+v, err %v", list, err)
+	}
+	for _, l := range list {
+		if (l.ArchivedAt != nil) != (l.ID == sess.ID) {
+			t.Errorf("listed session %s: archived_at = %v", l.Key, l.ArchivedAt)
+		}
+	}
+
+	for range 2 {
+		got, err := s.SetSessionArchive(ctx, sess.ID, SessionUnarchived)
+		if err != nil || got.ArchivedAt != nil {
+			t.Fatalf("unarchive: archived_at = %v, err %v", got.ArchivedAt, err)
+		}
+	}
+
+	for _, to := range []SessionArchive{SessionArchived, SessionUnarchived} {
+		if _, err := s.SetSessionArchive(ctx, event.NewID(), to); !errors.Is(err, ErrNotFound) {
+			t.Errorf("missing session, state %d: %v", to, err)
+		}
+	}
+	if _, err := s.SetSessionArchive(ctx, sess.ID, SessionArchive(99)); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown state: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetSessionArchive(ctx, sess.ID, SessionArchived); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("closed store: %v", err)
+	}
+}
+
 func TestTurns(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)

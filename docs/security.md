@@ -122,9 +122,10 @@ own identity.
 
 | What | `client` token | `admin` token of an admin | `admin` token of the owner | Unix socket |
 |---|---|---|---|---|
-| Its identity's `holaclaw` conversations: open, read, send, delete, abort | yes | yes | yes | yes |
+| Its identity's `holaclaw` conversations: open, read, send, archive, delete, abort | yes | yes | yes | yes |
 | Its identity's DMs on other channels and its task sessions | read-only ([identity.md §4](identity.md#4-sessions-and-what-each-token-sees)) | read-only | read-only | read and write |
-| Other identities' sessions, and room sessions | no | no | no | yes |
+| Other identities' `holaclaw` conversations: archive, by id | no | no | yes | yes |
+| Other identities' sessions, and room sessions: anything else | no | no | no | yes |
 | Event stream and blobs | its sessions' | its sessions', plus events of no session | the same | all |
 | Traces | of its sessions | any, by id | any, by id | any |
 | Status, agents, models, channels, skills; watching the browser | yes | yes | yes | yes |

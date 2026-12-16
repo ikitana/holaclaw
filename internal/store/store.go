@@ -132,7 +132,16 @@ type Session struct {
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 	EndedAt       *time.Time
+	ArchivedAt    *time.Time // nil unless archived: kept, but out of the way
 }
+
+// SessionArchive is the archived state SetSessionArchive leaves a session in.
+type SessionArchive int
+
+const (
+	SessionArchived SessionArchive = iota
+	SessionUnarchived
+)
 
 // Blob is the metadata of a stored blob.
 type Blob struct {
@@ -273,6 +282,9 @@ type Store interface {
 	// that replaced a deleted one, and returns the row: one that has an owner
 	// keeps it.
 	AdoptSession(ctx context.Context, id, owner event.ID) (Session, error)
+	// SetSessionArchive archives or unarchives a session and returns the
+	// row. Asking for the state it is already in changes nothing.
+	SetSessionArchive(ctx context.Context, id event.ID, to SessionArchive) (Session, error)
 	GetSession(ctx context.Context, id event.ID) (Session, error)
 	ListSessions(ctx context.Context) ([]Session, error)
 	UpdateSessionContext(ctx context.Context, id event.ID, prefixHash string, summaryMsgID event.ID, compactFails int) error
