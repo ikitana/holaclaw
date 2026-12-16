@@ -17,8 +17,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -26,6 +28,7 @@ import (
 	"holaclaw/internal/event"
 	"holaclaw/internal/provider"
 	"holaclaw/internal/provider/responses"
+	"holaclaw/internal/provider/wire"
 )
 
 // modelsTimeout bounds the model lookup: the endpoint is unofficial and
@@ -219,21 +222,37 @@ func (p *Provider) fetchModels(ctx context.Context, token, accountID string) ([]
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, &provider.Error{
-			Kind: provider.ErrServer, Provider: p.name, Status: resp.StatusCode,
-			Message: "model list unavailable",
-		}
-	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		// The status says enough when the body cannot be read.
+		return nil, p.modelsError(resp.StatusCode, body, token)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return parseModels(body), nil
 }
 
-// parseModels accepts the two shapes seen in the wild: an OpenAI-style
-// {"data":[{"id":…}]} envelope and a bare {"models":["…"]}.
+// modelsError says what the model endpoint answered instead of a list. The
+// token is redacted before the body is cut: a cut token would not be found.
+func (p *Provider) modelsError(status int, body []byte, token string) error {
+	e := &provider.Error{
+		Kind: provider.ErrServer, Provider: p.name, Status: status,
+		Message: fmt.Sprintf("the model list answered HTTP %d", status),
+	}
+	detail := wire.ErrorMessage([]byte(redactSecrets(string(body), token)))
+	if detail = strings.Join(strings.Fields(detail), " "); detail != "" {
+		e.Message += ": " + detail
+	}
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		e.Kind = provider.ErrAuth
+		e.Message += ": " + loginHint
+	}
+	return e
+}
+
+// parseModels accepts the shape the backend answers, {"models":[{"slug":…}]},
+// a bare {"models":["…"]} and an OpenAI-style {"data":[{"id":…}]} envelope.
 func parseModels(body []byte) []string {
 	var env struct {
 		Data []struct {
@@ -280,13 +299,13 @@ func firstNonEmpty(vals ...string) string {
 }
 
 // modelsURL derives the model endpoint from the inference URL:
-// …/backend-api/codex/responses → …/backend-api/codex/models.
+// …/backend-api/codex/responses → …/backend-api/codex/models?client_version=….
 func modelsURL(inference string) string {
 	u := strings.TrimRight(inference, "/")
 	if i := strings.LastIndex(u, "/"); i > 0 {
 		u = u[:i]
 	}
-	return u + "/models"
+	return u + "/models?client_version=" + url.QueryEscape(ClientVersion)
 }
 
 // splitURL cuts an absolute endpoint into the base and path the Responses

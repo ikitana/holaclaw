@@ -146,6 +146,7 @@ func (s *failingStore) Set(sec secrets.Section, name string, kv map[string]strin
 type record struct {
 	Method string
 	Path   string
+	Query  url.Values
 	Header http.Header
 	Form   url.Values
 	Body   string
@@ -189,7 +190,7 @@ func newFake(t *testing.T) *fake {
 func (f *fake) wrap(pick func() http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		rec := record{Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone(), Body: string(body)}
+		rec := record{Method: r.Method, Path: r.URL.Path, Query: r.URL.Query(), Header: r.Header.Clone(), Body: string(body)}
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
 			rec.Form, _ = url.ParseQuery(string(body))
 		}

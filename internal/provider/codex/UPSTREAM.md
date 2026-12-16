@@ -14,7 +14,7 @@ the provider is declared supported; all of them live in `auth.go`
 6. Error codes `authorization_pending | slow_down | expired_token | access_denied`; `invalid_grant | invalid_request | unauthorized_client | refresh_token_reuse_detected` mean logged out (`invalid_request` may be too aggressive).
 7. `slow_down` widens the poll interval by 5 s.
 8. Account id claim: `https://api.openai.com/auth → chatgpt_account_id`; expiry from `exp`.
-9. Model list at `<backend>/codex/models`. `gpt-6.1-sol` was confirmed against the live service on 2026-10-16.
+9. Model list at `<backend>/codex/models?client_version=<major.minor.patch>`, answered as `{"models":[{"slug":…}]}`. The version is required and filters the list by each model's `minimal_client_version`: `ClientVersion` is above any real Codex CLI release, so that no model is hidden. The live service accepted `0.999.0` on 2026-12-16. `gpt-6.1-sol` was confirmed against the live service on 2026-10-16.
 10. `originator` is sent on auth requests too; header names `chatgpt-account-id`, `originator`, `session_id`.
 11. An account with device code sign-in turned off (ChatGPT Security Settings) gets the user code all the same; OpenAI's page then refuses it. Not confirmed against the live service: polling is assumed to stay pending until the code expires, so `login.go` names the setting on a pending login and on an expired code.
 

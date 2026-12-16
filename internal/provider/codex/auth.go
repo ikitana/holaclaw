@@ -31,6 +31,10 @@ const (
 	DefaultInferenceURL = "https://chatgpt.com/backend-api/codex/responses"
 	// Originator identifies the client to the backend.
 	Originator = "codex_cli_rs"
+	// ClientVersion is sent to the model endpoint, which requires it and leaves
+	// out the models that need a newer client. It is above any real Codex CLI
+	// release on purpose, so that the list never hides a model the account has.
+	ClientVersion = "0.999.0"
 
 	pathUserCode    = "/api/accounts/deviceauth/usercode"
 	pathDeviceToken = "/api/accounts/deviceauth/token"
