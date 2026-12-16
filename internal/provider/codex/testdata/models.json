@@ -1,1 +1,4 @@
-{"data": [{"id": "gpt-6.1-sol"}, {"id": "gpt-6-luna"}]}
+{"models": [
+  {"slug": "gpt-6.1-sol", "display_name": "GPT-6.1 Sol", "visibility": "list", "minimal_client_version": "0.100.0"},
+  {"slug": "gpt-6-luna", "display_name": "GPT-6 Luna", "visibility": "list", "minimal_client_version": "0.100.0"}
+]}

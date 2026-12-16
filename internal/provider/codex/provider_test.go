@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -156,6 +157,9 @@ func TestModels(t *testing.T) {
 		if rec.Header.Get("originator") != Originator {
 			t.Errorf("originator header missing")
 		}
+		if got := rec.Query.Get("client_version"); got != ClientVersion {
+			t.Errorf("client_version = %q, want %q", got, ClientVersion)
+		}
 		if rec.Header.Get("chatgpt-account-id") != storedAccount {
 			t.Errorf("account header = %q", rec.Header.Get("chatgpt-account-id"))
 		}
@@ -168,8 +172,14 @@ func TestModels(t *testing.T) {
 		seedStale(t, sec, "codex")
 		p := newProvider(t, f, sec, newClock(), event.Discard)
 
-		if models, err := p.Models(context.Background()); err == nil {
-			t.Fatalf("models = %v, want an error", models)
+		models, err := p.Models(context.Background())
+		if provider.KindOf(err) != provider.ErrAuth {
+			t.Fatalf("models = %v, err = %v, want an auth error", models, err)
+		}
+		for _, want := range []string{"HTTP 401", "access token expired", loginHint} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("error %q does not say %q", err, want)
+			}
 		}
 		if c := f.count(pathOAuthToken); c != 0 {
 			t.Errorf("refreshes = %d, want 0", c)
@@ -178,6 +188,78 @@ func TestModels(t *testing.T) {
 			t.Errorf("the stored refresh token changed")
 		}
 	})
+
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{"models with slugs", `{"models":[{"slug":"gpt-6.1-sol"},{"slug":"gpt-6-luna"}]}`},
+		{"bare models", `{"models":["gpt-6.1-sol","gpt-6-luna"]}`},
+		{"data with ids", `{"data":[{"id":"gpt-6.1-sol"},{"id":"gpt-6-luna"}]}`},
+	} {
+		t.Run("the shape "+tc.name, func(t *testing.T) {
+			f := newFake(t)
+			f.models = jsonHandler(http.StatusOK, tc.body)
+			sec := newSecrets(t)
+			seedFresh(t, sec, "codex")
+			p := newProvider(t, f, sec, newClock(), event.Discard)
+
+			models, err := p.Models(context.Background())
+			if err != nil || !slices.Equal(models, []string{"gpt-6.1-sol", "gpt-6-luna"}) {
+				t.Fatalf("models = %v, err = %v", models, err)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		kind   provider.ErrorKind
+		want   string // the whole message
+	}{
+		{
+			"a refused request", http.StatusBadRequest, `{"detail":"client_version is required"}`,
+			provider.ErrServer, `the model list answered HTTP 400: {"detail":"client_version is required"}`,
+		},
+		{
+			"a forbidden account", http.StatusForbidden, `{"error":{"message":"no access"}}`,
+			provider.ErrAuth, "the model list answered HTTP 403: no access: " + loginHint,
+		},
+		{
+			"a page over several lines", http.StatusBadGateway, "<html>\n  <h1>Bad gateway</h1>\n</html>\n",
+			provider.ErrServer, "the model list answered HTTP 502: <html> <h1>Bad gateway</h1> </html>",
+		},
+		{
+			"an empty body", http.StatusServiceUnavailable, "",
+			provider.ErrServer, "the model list answered HTTP 503",
+		},
+		{
+			"a long body", http.StatusInternalServerError, strings.Repeat("x", 5000),
+			provider.ErrServer, "the model list answered HTTP 500: " + strings.Repeat("x", 400) + "…",
+		},
+		{
+			// The cut falls inside the token.
+			"a quoted token", http.StatusBadRequest, strings.Repeat("x", 380) + noClaimsAccess,
+			provider.ErrServer, "the model list answered HTTP 400: " + strings.Repeat("x", 380) + "[redacted]",
+		},
+	} {
+		t.Run("the error says what was answered: "+tc.name, func(t *testing.T) {
+			f := newFake(t)
+			f.models = jsonHandler(tc.status, tc.body)
+			sec := newSecrets(t)
+			seedFresh(t, sec, "codex")
+			p := newProvider(t, f, sec, newClock(), event.Discard)
+
+			_, err := p.Models(context.Background())
+			var pe *provider.Error
+			if !errors.As(err, &pe) {
+				t.Fatalf("not a provider error: %v", err)
+			}
+			if pe.Kind != tc.kind || pe.Status != tc.status || pe.Message != tc.want {
+				t.Errorf("error = %s %d %q, want %s %d %q", pe.Kind, pe.Status, pe.Message, tc.kind, tc.status, tc.want)
+			}
+		})
+	}
 
 	for _, tc := range []struct {
 		name    string
