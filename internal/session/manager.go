@@ -602,8 +602,9 @@ func (a *actor) wasAborted() bool {
 	return a.aborted
 }
 
-// apologize stores and delivers a short fixed reply. model.error is already
-// emitted by the loop, so nothing is emitted here.
+// apologize stores and delivers a short fixed reply. It emits reply as a
+// normal answer does, because that is what ends the turn for an API client;
+// model.error is already emitted by the loop.
 func (a *actor) apologize(ctx context.Context, sess store.Session, traceID event.ID) {
 	m := a.m
 	ctx = context.WithoutCancel(ctx)
@@ -614,6 +615,11 @@ func (a *actor) apologize(ctx context.Context, sess store.Session, traceID event
 	if _, err := m.d.Store.AppendMessage(ctx, msg, false); err != nil {
 		m.log.Error("session: store apology", "session", sess.ID, "error", err)
 	}
+	ev := event.New(event.Reply, traceID, sess.ID, "", map[string]any{
+		"text_bytes": len(msg.Text), "attachments": len(msg.Attachments),
+	})
+	ev.MessageID = msg.ID
+	m.emit(ctx, ev)
 	a.deliver(ctx, sess, traceID, msg)
 }
 
