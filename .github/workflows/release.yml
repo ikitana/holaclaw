@@ -1,7 +1,8 @@
-# Releases: the binaries, the systemd units, install.sh and SHA256SUMS on a
-# GitHub release, and the container images on ghcr.io, all signed keyless
+# Releases: the binaries, the systemd units, install.sh, RELEASE_NOTES.md
+# (when the release has release notes) and SHA256SUMS on a GitHub release, and the container images on ghcr.io, all signed keyless
 # with cosign as this workflow (docs/security.md#9-deployment says how to
-# verify them).
+# verify them). The notes of the release are written here, from the history
+# (DEVELOPMENT.md, "Releasing").
 #
 # Three jobs, so that nothing that builds can sign:
 #
@@ -63,7 +64,10 @@ jobs:
       INPUT_TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      # The whole history: the notes of a pre-release are read from it.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/ci-setup
         with:
           go-cache-key: release
@@ -99,6 +103,26 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
+      # Before anything is built: a malformed release note fails here. Both
+      # files are kept out of the checkout, so nothing is built from them.
+      # release-notes.md is the text of the GitHub release. RELEASE_NOTES.md
+      # has the release notes alone, and Build adds it to the files of the
+      # release; a release without any has no such file.
+      - name: Release notes
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          nix develop --command scripts/release-notes.sh "$TAG" > "$RUNNER_TEMP/release-notes.md"
+          mkdir "$RUNNER_TEMP/asset"
+          nix develop --command scripts/release-notes.sh --notes-only "$TAG" > "$RUNNER_TEMP/asset/RELEASE_NOTES.md"
+          [ -s "$RUNNER_TEMP/asset/RELEASE_NOTES.md" ] || rm "$RUNNER_TEMP/asset/RELEASE_NOTES.md"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.md
+          if-no-files-found: error
+
       - name: Build
         run: |
           rm -rf dist
@@ -106,7 +130,12 @@ jobs:
           # docs/deployments/linux.md installs the units from the release, and
           # README.md's quickstart runs install.sh from it.
           cp deploy/holaclaw.service deploy/holaclaw-browser.service deploy/install.sh dist/
-          cd dist && sha256sum holaclaw-linux-* holaclaw.service holaclaw-browser.service install.sh > SHA256SUMS
+          files=(holaclaw.service holaclaw-browser.service install.sh)
+          if [ -f "$RUNNER_TEMP/asset/RELEASE_NOTES.md" ]; then
+            cp "$RUNNER_TEMP/asset/RELEASE_NOTES.md" dist/
+            files+=(RELEASE_NOTES.md)
+          fi
+          cd dist && sha256sum holaclaw-linux-* "${files[@]}" > SHA256SUMS
 
       - uses: actions/upload-artifact@v7
         with:
@@ -274,6 +303,11 @@ jobs:
           name: signatures
           path: dist
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+          path: notes
+
       # Every file and its signature. A file without one fails the release
       # rather than going out unsigned.
       # gh is not in the dev shell; take it from the flake's pinned nixpkgs.
@@ -288,7 +322,7 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "$TAG" \
-              --generate-notes \
+              --notes-file notes/release-notes.md \
               --prerelease="$PRERELEASE"
 
       # latest and slim follow the newest release that is not a pre-release,

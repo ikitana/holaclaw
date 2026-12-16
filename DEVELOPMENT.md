@@ -10,6 +10,35 @@ nix develop -c just docs-check   # fail on drift
 
 `docs/reference/*` is generated; do not edit it by hand.
 
+## Releasing
+
+A release is a tag: push `vX.Y.Z` on a commit of `main`, or run the `release`
+workflow (`.github/workflows/release.yml`) from `main` with the tag. Nothing
+is prepared or committed for it. The workflow writes the notes of the GitHub
+release from the history, in two parts, both written as the changes are
+merged:
+
+- The release notes: what users should hear about, in a file per change that
+  its PR adds to `release-notes/` ([its README](release-notes/README.md) says
+  when and how). Most changes have none; a breaking change must. A release
+  prints the files added since the release before it.
+- The list of changes, which [git-cliff](https://git-cliff.org) writes from
+  the commit subjects on `main` (`cliff.toml`), so a PR title is an entry:
+  `feat`, `fix`, `perf` and `docs` are listed, the other types only when
+  they are breaking.
+
+A subject that is not a Conventional Commit is left out of the list, so CI
+checks the title and the commits of every PR, and that one with a breaking
+change (`!` in a subject) adds a release note (`scripts/subjects.sh`,
+`just subjects` for the commits of a branch).
+
+`nix develop -c just release-notes vX.Y.Z` prints what a release tagged now
+would say. To change it, fix it before the tag: reword a release note in a
+PR, or edit the published release on GitHub afterwards. A pre-release
+(`vX.Y.Z-rc1`) is written the same way and is not a boundary: its notes and
+commits come again in the release it leads to.
+[RELEASING.md](RELEASING.md) has every step.
+
 Chromium and Xvfb are in the dev shell; tests that need them skip under
 `-short` or when they are missing. Evals (`tools/eval`) drive the real agent
 library and the browser executor against synthetic scenarios and sites, live

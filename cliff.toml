@@ -1,0 +1,64 @@
+# git-cliff writes the list of changes in the notes of each GitHub release
+# from the Conventional Commit subjects on main (DEVELOPMENT.md, "Releasing").
+# It reads the git history only: no GitHub API, no token.
+
+[changelog]
+# One section per release, of which scripts/release-notes.sh takes one. A
+# breaking change is listed once, at the top: what to do about it is in its
+# release note, which the script puts above the list.
+body = """
+{%- macro entry(commit) -%}
+{% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.message | split(pat="\n") | first | trim }}
+{%- endmacro entry -%}
+
+## {{ version | default(value="Unreleased") }}{% if version %} ({{ timestamp | date(format="%Y-%m-%d") }}){% endif %}
+{% set breaking = commits | filter(attribute="breaking", value=true) -%}
+{% if breaking | length > 0 %}
+### Breaking changes
+
+{% for commit in breaking -%}
+- {{ self::entry(commit=commit) }}
+{% endfor -%}
+{% endif -%}
+{% for group, commits in commits | filter(attribute="breaking", value=false) | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+
+{% for commit in commits -%}
+- {{ self::entry(commit=commit) }}
+{% endfor -%}
+{% endfor -%}
+{% if version and previous.version %}
+**Full changelog**: <https://github.com/ikitana/holaclaw/compare/{{ previous.version }}...{{ version }}>
+{% endif %}
+"""
+trim = false
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+# A squash merge keeps the commits of its PR in the body: only the subject,
+# the PR's title, is an entry.
+split_commits = false
+# A subject ends with the number of its PR: link it, as GitHub does not in a
+# file.
+commit_preprocessors = [
+  { pattern = '^(.*) \(#([0-9]+)\)', replace = "${1} ([#${2}](https://github.com/ikitana/holaclaw/pull/${2}))" },
+]
+# The comment orders the sections and is stripped from the heading. What a
+# user of a release does not see (chore, ci, build, test, refactor) is left
+# out, unless it is a breaking change.
+commit_parsers = [
+  { message = "^feat", group = "<!-- 0 -->Features" },
+  { message = "^fix", group = "<!-- 1 -->Fixes" },
+  { message = "^perf", group = "<!-- 2 -->Performance" },
+  { message = "^docs", group = "<!-- 3 -->Documentation" },
+  { message = ".*", skip = true },
+]
+protect_breaking_commits = true
+filter_commits = false
+# A pre-release (v1.2.0-rc1) is not a section: its commits belong to the
+# release it leads to.
+tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+"
+ignore_tags = "^v[0-9]+\\.[0-9]+\\.[0-9]+-"
+topo_order = false
+sort_commits = "oldest"

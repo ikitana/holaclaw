@@ -99,6 +99,18 @@ config files.
 
 ## 3. Upgrades
 
+Before you upgrade, read what changed since the version you run:
+
+```
+holaclaw release-notes
+```
+
+It prints the release notes of every release after yours, newest first. To
+compare two releases, name them: `holaclaw release-notes v1.3.0 v1.5.0`. The
+notes are downloaded from GitHub, so the command needs internet access.
+Small releases often have no notes. Their changes are listed on the
+[releases page](https://github.com/ikitana/holaclaw/releases).
+
 Install the new release [the way your deployment does](../deployments/README.md#upgrade),
 then run `holaclaw config migrate`. It says whether the config format
 changed; `--write` applies the diff. The database migrates by itself at
