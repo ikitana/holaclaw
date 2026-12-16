@@ -12,17 +12,17 @@ import (
 )
 
 const sessionColumns = `id, key, agent, kind, user_id, origin, title, prefix_hash, summary_msg_id,
-	compact_fails, turn_token, run_generation, created_at, updated_at, ended_at`
+	compact_fails, turn_token, run_generation, created_at, updated_at, ended_at, archived_at`
 
 func scanSession(sc interface{ Scan(...any) error }) (Session, error) {
 	var s Session
 	var id, key, kind, origin string
 	var userID sql.NullString
 	var created, updated int64
-	var ended sql.NullInt64
+	var ended, archived sql.NullInt64
 	var summaryMsgID string
 	if err := sc.Scan(&id, &key, &s.Agent, &kind, &userID, &origin, &s.Title, &s.PrefixHash,
-		&summaryMsgID, &s.CompactFails, &s.TurnToken, &s.RunGeneration, &created, &updated, &ended); err != nil {
+		&summaryMsgID, &s.CompactFails, &s.TurnToken, &s.RunGeneration, &created, &updated, &ended, &archived); err != nil {
 		return Session{}, err
 	}
 	s.ID, s.Key, s.Kind = event.ID(id), key, SessionKind(kind)
@@ -32,6 +32,10 @@ func scanSession(sc interface{ Scan(...any) error }) (Session, error) {
 	if ended.Valid {
 		t := fromMS(ended.Int64)
 		s.EndedAt = &t
+	}
+	if archived.Valid {
+		t := fromMS(archived.Int64)
+		s.ArchivedAt = &t
 	}
 	if origin != "" {
 		if err := json.Unmarshal([]byte(origin), &s.Origin); err != nil {
@@ -101,6 +105,26 @@ func (s *SQLite) AdoptSession(ctx context.Context, id, owner event.ID) (Session,
 	if _, err := s.exec(ctx, `UPDATE sessions SET user_id = ? WHERE id = ? AND user_id IS NULL`,
 		string(owner), string(id)); err != nil {
 		return Session{}, fmt.Errorf("store: adopt session: %w", err)
+	}
+	return s.GetSession(ctx, id)
+}
+
+// SetSessionArchive archives or unarchives a session and returns the row.
+// Nothing else changes, updated_at included: the conversation is the same. An
+// archived session keeps the time it was first archived.
+func (s *SQLite) SetSessionArchive(ctx context.Context, id event.ID, to SessionArchive) (Session, error) {
+	var err error
+	switch to {
+	case SessionArchived:
+		_, err = s.exec(ctx, `UPDATE sessions SET archived_at = COALESCE(archived_at, ?) WHERE id = ?`,
+			time.Now().UnixMilli(), string(id))
+	case SessionUnarchived:
+		_, err = s.exec(ctx, `UPDATE sessions SET archived_at = NULL WHERE id = ?`, string(id))
+	default:
+		err = fmt.Errorf("unknown state %d", to)
+	}
+	if err != nil {
+		return Session{}, fmt.Errorf("store: set session archive: %w", err)
 	}
 	return s.GetSession(ctx, id)
 }

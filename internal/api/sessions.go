@@ -127,6 +127,45 @@ func (h *handlers) GetSession(w http.ResponseWriter, r *http.Request, id gen.Id)
 	h.writeSession(w, r, http.StatusOK, sess)
 }
 
+// UpdateSession archives or unarchives a session: one of the caller's own, or
+// any identity's for the owner with admin scope. A read-only session refuses
+// it: the conversation goes on in another channel or in its task, and an
+// archived mark here would say otherwise.
+func (h *handlers) UpdateSession(w http.ResponseWriter, r *http.Request, id gen.Id) {
+	p, _ := PrincipalFrom(r.Context())
+	sess, ok := h.loadIf(w, r, id, archivable)
+	if !ok || !writable(w, p, sess) {
+		return
+	}
+	// A pointer, unlike gen.SessionUpdate's field: a body without `archived`
+	// is a bad request, not a request to unarchive.
+	var in struct {
+		Archived *bool `json:"archived"`
+	}
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	if in.Archived == nil {
+		badRequest(w, "archived is required")
+		return
+	}
+	to := store.SessionUnarchived
+	if *in.Archived {
+		to = store.SessionArchived
+	}
+	sess, err := h.b.Store.SetSessionArchive(r.Context(), sess.ID, to)
+	if err != nil {
+		// Deleted since it was loaded.
+		if errors.Is(err, store.ErrNotFound) {
+			notFound(w)
+			return
+		}
+		h.b.fail(w, "update session", err)
+		return
+	}
+	h.writeSession(w, r, http.StatusOK, sess)
+}
+
 func (h *handlers) DeleteSession(w http.ResponseWriter, r *http.Request, id gen.Id) {
 	p, _ := PrincipalFrom(r.Context())
 	sess, ok := h.load(w, r, id)
@@ -490,6 +529,12 @@ func safeName(name, fallback string) string {
 // load reads a session the caller may see. A session of another identity is a
 // not_found, not a forbidden: existence is not the caller's business.
 func (h *handlers) load(w http.ResponseWriter, r *http.Request, id gen.Id) (store.Session, bool) {
+	return h.loadIf(w, r, id, visible)
+}
+
+// loadIf reads a session that allowed lets the caller reach, and answers
+// not_found for any other.
+func (h *handlers) loadIf(w http.ResponseWriter, r *http.Request, id gen.Id, allowed func(auth.Principal, store.Session) bool) (store.Session, bool) {
 	p, _ := PrincipalFrom(r.Context())
 	sess, err := h.b.Store.GetSession(r.Context(), event.ID(id))
 	if err != nil {
@@ -500,7 +545,7 @@ func (h *handlers) load(w http.ResponseWriter, r *http.Request, id gen.Id) (stor
 		h.b.fail(w, "get session", err)
 		return store.Session{}, false
 	}
-	if !visible(p, sess) {
+	if !allowed(p, sess) {
 		notFound(w)
 		return store.Session{}, false
 	}
@@ -520,6 +565,13 @@ func visible(p auth.Principal, s store.Session) bool {
 		return false
 	}
 	return s.Origin.ConversationKind != event.ConversationRoom
+}
+
+// archivable is who may archive a session: whoever sees it, and the owner with
+// admin scope, who reaches every identity's by id. An admin does not: they may
+// inspect other identities' conversations, not change them.
+func archivable(p auth.Principal, s store.Session) bool {
+	return (p.Role == store.RoleOwner && p.Scope == auth.ScopeAdmin) || visible(p, s)
 }
 
 // isSocket reports whether p is the unix socket's holaclaw:cli, the owner on
@@ -573,16 +625,17 @@ func (h *handlers) anyVisible(ctx context.Context, p auth.Principal, ids []event
 
 func (h *handlers) session(s store.Session) gen.Session {
 	out := gen.Session{
-		Id:        string(s.ID),
-		Key:       s.Key,
-		Agent:     s.Agent,
-		Kind:      gen.SessionKind(s.Kind),
-		UserId:    optID(s.UserID),
-		Origin:    toGenOrigin(s.Origin),
-		Title:     optString(s.Title),
-		ReadOnly:  readOnly(s),
-		CreatedAt: s.CreatedAt,
-		UpdatedAt: s.UpdatedAt,
+		Id:         string(s.ID),
+		Key:        s.Key,
+		Agent:      s.Agent,
+		Kind:       gen.SessionKind(s.Kind),
+		UserId:     optID(s.UserID),
+		Origin:     toGenOrigin(s.Origin),
+		Title:      optString(s.Title),
+		ReadOnly:   readOnly(s),
+		CreatedAt:  s.CreatedAt,
+		UpdatedAt:  s.UpdatedAt,
+		ArchivedAt: s.ArchivedAt,
 	}
 	if h.b.Sessions != nil {
 		out.Busy = ptr(h.b.Sessions.Busy(s.ID))
