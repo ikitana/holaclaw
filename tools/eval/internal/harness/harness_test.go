@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"holaclaw/internal/provider"
@@ -315,32 +316,35 @@ func TestSkippedTarget(t *testing.T) {
 	}
 }
 
+// The bubble's fake clock skips the agent's own retry waits.
 func TestRateLimitedRunIsRetriedThenSkipped(t *testing.T) {
-	_, ss := scenarioDir(t, chatScenario)
-	fake := &scripted{err: &provider.Error{Kind: provider.ErrRateLimit, Provider: "fake", RetryAfter: time.Second}}
-	var waits []time.Duration
-	rep, err := Run(context.Background(), Options{
-		Targets:   []Target{target("fake", fake)},
-		Scenarios: ss,
-		Mode:      record.ModeLive,
-		RecordDir: t.TempDir(),
-		Sleep:     func(d time.Duration) { waits = append(waits, d) },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := rep.Runs[0]
-	if run.Status != StatusSkip || run.Reason != "skipped: rate limited" {
-		t.Fatalf("run = %+v", run)
-	}
-	if len(waits) != maxRateLimitRetries {
-		t.Fatalf("waited %v, want %d retries", waits, maxRateLimitRetries)
-	}
-	for _, w := range waits {
-		if w != time.Second {
-			t.Fatalf("wait %v, want the provider RetryAfter", w)
+	synctest.Test(t, func(t *testing.T) {
+		_, ss := scenarioDir(t, chatScenario)
+		fake := &scripted{err: &provider.Error{Kind: provider.ErrRateLimit, Provider: "fake", RetryAfter: time.Second}}
+		var waits []time.Duration
+		rep, err := Run(context.Background(), Options{
+			Targets:   []Target{target("fake", fake)},
+			Scenarios: ss,
+			Mode:      record.ModeLive,
+			RecordDir: t.TempDir(),
+			Sleep:     func(d time.Duration) { waits = append(waits, d) },
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
+		run := rep.Runs[0]
+		if run.Status != StatusSkip || run.Reason != "skipped: rate limited" {
+			t.Fatalf("run = %+v", run)
+		}
+		if len(waits) != maxRateLimitRetries {
+			t.Fatalf("waited %v, want %d retries", waits, maxRateLimitRetries)
+		}
+		for _, w := range waits {
+			if w != time.Second {
+				t.Fatalf("wait %v, want the provider RetryAfter", w)
+			}
+		}
+	})
 }
 
 func TestRunRejectsEmptyInput(t *testing.T) {

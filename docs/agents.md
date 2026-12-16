@@ -234,8 +234,9 @@ has.
 
 A scheduled task can set a lower step limit for its runs, never a higher one.
 
-If the `chat` model fails before it has written anything, because of a
-timeout, a server error or a rate limit, the `fallback` model takes over for
+If the `chat` model hits a rate limit or a server error before it has written
+anything, the agent waits a little and asks it again, up to 3 times. If it
+still fails, or the problem is a timeout, the `fallback` model takes over for
 the rest of the turn, when one is set.
 
 ## 9. Changing an agent

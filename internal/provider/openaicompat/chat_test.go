@@ -587,18 +587,22 @@ func TestChatHTTPErrorMapping(t *testing.T) {
 }
 
 func TestChatRetryAfter(t *testing.T) {
-	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Retry-After", "42")
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = io.WriteString(w, `{"error":{"message":"slow down"}}`)
-	}), Options{})
-	_, _, err := chatOnce(t, c, provider.Request{Model: testModel()})
-	var pe *provider.Error
-	if !errors.As(err, &pe) {
-		t.Fatalf("error = %v", err)
-	}
-	if pe.RetryAfter != 42*time.Second {
-		t.Errorf("retry-after = %v", pe.RetryAfter)
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Retry-After", "42")
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, `{"error":{"message":"slow down"}}`)
+			}), Options{})
+			_, _, err := chatOnce(t, c, provider.Request{Model: testModel()})
+			var pe *provider.Error
+			if !errors.As(err, &pe) {
+				t.Fatalf("error = %v", err)
+			}
+			if pe.RetryAfter != 42*time.Second {
+				t.Errorf("retry-after = %v", pe.RetryAfter)
+			}
+		})
 	}
 }
 
