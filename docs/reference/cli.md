@@ -59,6 +59,18 @@ usage: holaclaw init [flags]
 | `--provider string` |  | the provider to write a config for: openai\|openai-codex\|openrouter\|openai-compat |
 | `--token-file string` |  | also create an init binding with one admin token, and write the token to this new file, mode 0600 |
 
+### `holaclaw release-notes`
+
+what changed between two releases
+
+```
+usage: holaclaw release-notes [from] [to]
+
+Print the release notes of every release after <from>, up to and including
+<to>, newest first. <from> is the version of this binary unless given, and
+<to> the latest release. The notes are downloaded from GitHub.
+```
+
 ### `holaclaw restart`
 
 restart the daemon, which reads its config again
