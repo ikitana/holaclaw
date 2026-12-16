@@ -16,7 +16,7 @@ import (
 // registerTools adds the compiled-in tools to the registry. The store and the
 // memory backend open later, so tools reach them through small proxies.
 func registerTools(a *App) error {
-	if err := tools.Register(a.Registry, tools.Deps{Blobs: blobs{a}, ExecPath: execPath()}); err != nil {
+	if err := tools.Register(a.Registry, tools.Deps{Blobs: blobs{a}, Browser: browserBackend{a}, ExecPath: execPath()}); err != nil {
 		return err
 	}
 	if err := tools.RegisterMemory(a.Registry, lazyMemory{a}, sinkProxy{a}); err != nil {
@@ -38,8 +38,9 @@ func registerTools(a *App) error {
 	if err := tools.RegisterReact(a.Registry, lazyReacter{a}); err != nil {
 		return err
 	}
-	// browser.do is always registered; the backend refuses every call with
-	// ErrNoBrowser when config.toml has no [browser] table (docs/browser.md).
+	// browser.do and web.search are always registered; the backend refuses
+	// every call with ErrNoBrowser when config.toml has no [browser] table
+	// (docs/browser.md).
 	return tools.RegisterBrowser(a.Registry, browserBackend{a}, blobs{a}, sinkProxy{a})
 }
 

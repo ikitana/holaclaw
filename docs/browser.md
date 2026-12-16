@@ -2,7 +2,9 @@
 
 How `browser.do` works: the two processes, how to set them up, the tool the
 agent sees, the loop that drives a page, what each model is shown so that it
-can decide, and how a person approves, watches or takes over.
+can decide, and how a person approves, watches or takes over. And the two
+tools that read one page through the same browser with no loop: `web.search`
+and `fetch` with `via: browser`.
 
 ## Contents
 
@@ -15,6 +17,7 @@ can decide, and how a person approves, watches or takes over.
 7. [People](#7-people)
 8. [The sidecar and Chromium](#8-the-sidecar-and-chromium)
 9. [Events and troubleshooting](#9-events-and-troubleshooting)
+10. [Searching and reading a page](#10-searching-and-reading-a-page)
 
 ## 1. Concepts
 
@@ -147,6 +150,7 @@ system install or a container. Use it to try the browser out.
 # socket   = "/run/holaclaw-browser/browser.sock"   # the default
 # binary   = "/usr/bin/chromium" # an absolute path, only when Chromium is not on PATH
 # headless = false               # true on hosts without X; a window on Xvfb by default
+# search   = "duckduckgo"        # the results page web.search reads: duckduckgo or bing
 
 [providers.openrouter]
 sort = "throughput"              # the route dominates move-call latency
@@ -155,7 +159,7 @@ sort = "throughput"              # the route dominates move-call latency
 ```toml
 # agents/<name>/agent.toml
 [browser]
-# enabled = false                # keep this agent off the browser
+# enabled = false                # keep this agent off the browser, web.search and fetch's `via: browser` included
 # allow   = ["example.com"]      # enforced in the sidecar; unset = any site
 
 [models]
@@ -166,9 +170,9 @@ vision = "planner"               # optional: the screen read and the look rung
 
 `HOLACLAW_BROWSER_ENABLED` wins over `enabled`; empty counts as unset, and a
 value that isn't a boolean is a config error. With the browser on, every agent
-has `browser.do` without listing it in `tools`. Listing it (as `browser.do` or
-`browser`) while the browser is off, or in an agent that turned it off, is a
-config error. `decide` must name a decision model (`api = "decisions"`), and
+has `browser.do` and `web.search` (§10) without listing them in `tools`.
+Listing one (as `browser.do` or `browser`, `web.search` or `web`) while the
+browser is off, or in an agent that turned it off, is a config error. `decide` must name a decision model (`api = "decisions"`), and
 `plan` and `vision` a chat model. The roles are in [models.md](models.md#4-roles).
 
 `holaclaw check` covers the browser when it is on:
@@ -685,3 +689,63 @@ token counts.
 - **The browser doesn't start.** `holaclaw check` names the cause: no binary
   or one too old (`BRW001`), no Xvfb (`BRW002`), a sandbox the kernel won't
   allow (`BRW003`), or no sidecar on the socket (`BRW004`).
+
+## 10. Searching and reading a page
+
+Two tools use the browser without a run: they open one page, wait for it to
+go quiet and read the document Chromium built. No model is asked anything, so
+they cost a page load and nothing else.
+
+**`web.search(query, limit?)`** loads the results page of a search engine and
+returns what it lists, at most `limit` results (5 by default, 10 at most):
+
+```
+1. <title>
+   <url>
+   <snippet>
+2. …
+```
+
+There is no search API and no key. `browser.search` picks the engine:
+`duckduckgo` (the default, its lite page) or `bing`. Each result's link is the
+address it leads to, not the engine's redirect; ads are left out. A query
+with no results answers `no results for "<query>"`. A page that is not a
+results page (a captcha, a consent wall, markup that changed) is an error
+that names the engine, never an empty list. Nothing is followed: the agent
+picks a result and fetches it. A query is at most 400 bytes and the result
+at most 20000.
+
+**`fetch(url, via: "browser")`** returns the page as Chromium renders it, after
+its scripts have run. The default, `via: "curl"`, is a plain GET that never
+touches the browser.
+
+The other arguments work the same way for both:
+
+- `format: "markdown"` keeps headings, links (made absolute), lists, tables and
+  code blocks, where the default `text` flattens them. With `via: "curl"`,
+  HolaClaw first asks the site for its own markdown version and returns that
+  as it is when there is one.
+- `max_bytes` caps the result.
+
+The browser reads at most 5 MiB of a page's HTML. The result says so when a
+page was longer.
+
+Both go through the executor and the sidecar, so the rules of a run hold:
+
+- **The allow-list** (§8) applies to the page they open. With `browser.allow`
+  set, `web.search` needs the engine's host on it (`duckduckgo.com` or
+  `bing.com`) and is refused, naming the host, when it is not.
+- **One at a time.** They wait in the agent's queue behind a run or another
+  read (§4), on a tab of their own, and wait for a person who has taken the
+  browser over (§7).
+- **Guests** are refused, as for `browser.do`. A guest keeps the plain
+  `fetch`.
+- **No browser, no fallback.** With the browser off, or turned off for the
+  agent, both are an error the model can read. `via: "browser"` never quietly
+  becomes a plain GET.
+- **Tainted**, errors included, and `external` like `browser.do`
+  ([security.md](security.md#4-tools-and-policies)).
+
+A read emits no `browser.task.*` events: a wait in the queue is a
+`browser.step` with `held: queued`, and a refused address a `browser.blocked`
+with `why: not_allowed`.

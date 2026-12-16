@@ -28,6 +28,8 @@ type Engine interface {
 	Act(ctx context.Context, agent string, a proto.Action) (proto.ActResult, error)
 	// Screenshot is one JPEG of the active tab.
 	Screenshot(ctx context.Context, agent string) ([]byte, error)
+	// Content is the active tab's document as rendered, capped.
+	Content(ctx context.Context, agent string) (proto.Content, error)
 	// Download opens one quarantined file for reading and removes it from the
 	// quarantine once the reader is closed. ErrBadAction for an unknown id.
 	Download(ctx context.Context, agent, id string) (io.ReadCloser, proto.Download, error)

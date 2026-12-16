@@ -121,6 +121,43 @@ func TestBrowserBackendUnknownAgent(t *testing.T) {
 	}
 }
 
+// A read is refused without a browser, and for an agent that turned its own
+// off: web.search and fetch reach the backend without browser.do's grant.
+func TestBrowserReadNeedsTheAgentsBrowser(t *testing.T) {
+	ctx := context.Background()
+	off := testApp(t, "")
+	if _, err := (browserBackend{off}).Read(ctx, browser.Task{Agent: "main", URL: "https://example.test/"}); !errors.Is(err, tools.ErrNoBrowser) {
+		t.Errorf("Read without a [browser] table: %v, want ErrNoBrowser", err)
+	}
+
+	a := testApp(t, "/nonexistent/browser.sock")
+	a.SetBrowserHumans(noHumans{})
+	b := browserBackend{a}
+	for _, agent := range []string{"main", "ghost"} {
+		if _, err := b.Read(ctx, browser.Task{Agent: agent, URL: "https://example.test/"}); !errors.Is(err, tools.ErrNoBrowser) {
+			t.Errorf("Read for %s, whose browser is off: %v, want ErrNoBrowser", agent, err)
+		}
+	}
+
+	main := a.Config.Agents["main"]
+	main.Browser.Enabled = true
+	a.Config.Agents["main"] = main
+	// The agent has a browser now: the read gets as far as the sidecar,
+	// which is not there.
+	_, err := b.Read(ctx, browser.Task{Agent: "main", URL: "https://example.test/"})
+	if err == nil || errors.Is(err, tools.ErrNoBrowser) {
+		t.Errorf("Read with the browser on: %v, want the sidecar's failure", err)
+	}
+}
+
+func TestBrowserSearchEngine(t *testing.T) {
+	a := testApp(t, "/nonexistent/browser.sock")
+	a.Config.Browser.Search = "bing"
+	if got := (browserBackend{a}).SearchEngine(); got != "bing" {
+		t.Errorf("SearchEngine = %q", got)
+	}
+}
+
 func TestBrowserNeedsTheDaemon(t *testing.T) {
 	a := testApp(t, "/nonexistent/browser.sock")
 	_, err := (browserBackend{a}).Run(context.Background(), browser.Task{Agent: "main"})

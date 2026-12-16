@@ -155,6 +155,13 @@ func (c *Client) Screenshot(ctx context.Context, agent string) ([]byte, error) {
 	return jpeg, nil
 }
 
+// Content is the active tab's document as rendered.
+func (c *Client) Content(ctx context.Context, agent string) (proto.Content, error) {
+	var out proto.Content
+	err := c.call(ctx, http.MethodPost, proto.PathContent, map[string]string{"agent": agent}, nil, &out)
+	return out, err
+}
+
 // Download opens one quarantined file. The sidecar deletes it once the body
 // has been read, so the caller must close the reader. The call is bounded by
 // ctx alone: a large file may take longer than an ordinary call.

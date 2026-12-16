@@ -12,7 +12,7 @@ import (
 )
 
 // fullTools is a tool registry the full fixture validates against.
-var fullTools = []string{"memory.save", "memory.search", "files.read", "files.write", "fetch", "browser.do"}
+var fullTools = []string{"memory.save", "memory.search", "files.read", "files.write", "fetch", "browser.do", "web.search"}
 
 const agentFile = "agents/main/" + FileAgent
 

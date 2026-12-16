@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"holaclaw/internal/browser/chromium"
 	"holaclaw/internal/browser/proto"
@@ -342,6 +344,11 @@ func testServer(t *testing.T) *httptest.Server {
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.Header().Set("Content-Disposition", `attachment; filename="notes.txt"`)
 			_, _ = io.WriteString(w, "quarantined bytes")
+		})
+		// A document longer than a content read returns, in two-byte runes.
+		mux.HandleFunc("/long", func(w http.ResponseWriter, _ *http.Request) {
+			html(w, "<!doctype html><html><head><title>long</title></head><body><p>"+
+				strings.Repeat("é", proto.MaxContentBytes)+"</p></body></html>")
 		})
 		mux.HandleFunc("/big", func(w http.ResponseWriter, _ *http.Request) {
 			size := int64(proto.MaxDownloadBytes) + (1 << 20)
@@ -858,6 +865,44 @@ func TestIntegrationScreenshot(t *testing.T) {
 	}
 	if len(img) < 1000 || img[0] != 0xFF || img[1] != 0xD8 {
 		t.Fatalf("screenshot is %d bytes and does not start with a JPEG marker", len(img))
+	}
+}
+
+// Content is the document as the page's scripts left it, not as it was
+// served, and a long one is cut on a rune.
+func TestIntegrationContent(t *testing.T) {
+	e := open(t, "alpha")
+	goTo(t, e, "alpha", "/tick")
+	ticked := regexp.MustCompile(`id="t"[^>]*>([1-9][0-9]*)<`)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		c, err := e.Content(ctxT(t), "alpha")
+		if err != nil {
+			t.Fatalf("Content: %v", err)
+		}
+		if strings.HasPrefix(c.Title, "tick n=") && ticked.MatchString(c.HTML) {
+			if c.URL != testServer(t).URL+"/tick" || c.Truncated || !strings.Contains(c.HTML, "Order coffee") {
+				t.Fatalf("content = %q %q truncated=%v", c.URL, c.Title, c.Truncated)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the document never showed what the script wrote: %q\n%s", c.Title, c.HTML)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	goTo(t, e, "alpha", "/long")
+	c, err := e.Content(ctxT(t), "alpha")
+	if err != nil {
+		t.Fatalf("Content of a long page: %v", err)
+	}
+	if !c.Truncated || len(c.HTML) > proto.MaxContentBytes || len(c.HTML) < proto.MaxContentBytes-4 || !utf8.ValidString(c.HTML) {
+		t.Fatalf("long page: %d bytes, truncated=%v, valid=%v", len(c.HTML), c.Truncated, utf8.ValidString(c.HTML))
+	}
+
+	if _, err := e.Content(ctxT(t), "nobody"); !isCode(err, proto.ErrNoSession) {
+		t.Errorf("Content without a session = %v", err)
 	}
 }
 

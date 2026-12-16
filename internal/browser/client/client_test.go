@@ -72,6 +72,9 @@ func (f *fakeSidecar) routes() *http.ServeMux {
 		_ = json.NewDecoder(r.Body).Decode(&a)
 		writeJSON(w, http.StatusOK, proto.ActResult{OK: true, URL: a.URL, Navigated: a.Kind == proto.ActNavigate})
 	})
+	mux.HandleFunc("POST "+proto.PathContent, func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, proto.Content{URL: "https://example.test", Title: r.PathValue("agent"), HTML: "<p>hi</p>"})
+	})
 	mux.HandleFunc("POST "+proto.PathScreenshot, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "image/jpeg")
 		_, _ = w.Write([]byte{0xff, 0xd8, 0xff})
@@ -126,6 +129,10 @@ func TestCalls(t *testing.T) {
 	shot, err := c.Screenshot(ctx, "main")
 	if err != nil || len(shot) != 3 {
 		t.Fatalf("screenshot = %v, %v", shot, err)
+	}
+	doc, err := c.Content(ctx, "main")
+	if err != nil || doc.Title != "main" || doc.HTML != "<p>hi</p>" {
+		t.Fatalf("content = %+v, %v", doc, err)
 	}
 	if err := c.Close(ctx, "main"); err != nil {
 		t.Fatalf("close: %v", err)

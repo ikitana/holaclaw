@@ -144,7 +144,7 @@ func TestLoadFull(t *testing.T) {
 	// Converters.
 	def := cfg.Definition("main")
 	// The fixture has a [browser] table, so the agent gets browser.do too.
-	if def.Name != "main" || def.MaxSteps != 10 || def.ReplyReserve != 1024 || len(def.Tools) != 4 || def.Tools[3] != "browser.do" {
+	if def.Name != "main" || def.MaxSteps != 10 || def.ReplyReserve != 1024 || !slices.Equal(def.Tools, []string{"memory", "files", "fetch", "browser.do", "web.search"}) {
 		t.Errorf("definition = %+v", def)
 	}
 	if def.Core != "" {
@@ -386,7 +386,7 @@ func TestValidateUnknownTool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	if err := Validate(cfg, []string{"memory.save", "memory.search", "files.read", "files.write", "fetch", "browser.do"}); err != nil {
+	if err := Validate(cfg, []string{"memory.save", "memory.search", "files.read", "files.write", "fetch", "browser.do", "web.search"}); err != nil {
 		t.Fatalf("validate: %v", err)
 	}
 	err = Validate(cfg, []string{"memory.save", "files.read", "fetc"})
@@ -729,6 +729,37 @@ func TestBrowserConfig(t *testing.T) {
 	}
 }
 
+// TestBrowserSearch: browser.search picks the results page web.search reads,
+// from the engines it knows.
+func TestBrowserSearch(t *testing.T) {
+	base, err := os.ReadFile(filepath.Join(dir("minimal"), FileConfig))
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := func(table string) (*Config, error) {
+		d := t.TempDir()
+		copyDir(t, dir("minimal"), d)
+		write(t, filepath.Join(d, FileConfig), string(base)+table)
+		return Load(d)
+	}
+	cfg, err := load("\n[browser]\n")
+	if err != nil || cfg.Browser.Search != "duckduckgo" {
+		t.Errorf("default: search = %q, %v", cfg.Browser.Search, err)
+	}
+	cfg, err = load("\n[browser]\nsearch = \"bing\"\n")
+	if err != nil || cfg.Browser.Search != "bing" {
+		t.Errorf("bing: search = %q, %v", cfg.Browser.Search, err)
+	}
+	_, err = load("\n[browser]\nsearch = \"altavista\"\n")
+	var ps Problems
+	if !errors.As(err, &ps) {
+		t.Fatalf("an unknown engine loaded: %v", err)
+	}
+	if p, ok := has(ps, CodeBadEnum); !ok || p.Key != "browser.search" {
+		t.Errorf("problems = %v", ps)
+	}
+}
+
 // TestBrowserSocketRelative pins the bad-value message for a relative socket.
 func TestBrowserSocketRelative(t *testing.T) {
 	d := t.TempDir()
@@ -839,7 +870,7 @@ func TestBrowserToolWithoutTable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
-	if err := Validate(cfg, []string{"memory.save", "memory.search", "files.read", "files.write", "fetch", "browser.do"}); err != nil {
+	if err := Validate(cfg, []string{"memory.save", "memory.search", "files.read", "files.write", "fetch", "browser.do", "web.search"}); err != nil {
 		t.Fatalf("validate: %v", err)
 	}
 }
@@ -930,7 +961,10 @@ func TestProblemsFormatting(t *testing.T) {
 // 86 -> 87 (2026-12-02): server.config_api, issue #56: the switch that turns
 // off reading and changing the config files over the API, for an operator
 // who wants the files to be the only way.
-const wantKeyCount = 87
+// 87 -> 88 (2026-12-10): browser.search, issue #81: which search engine's
+// results page web.search reads, for an operator whose default engine
+// answers with a captcha or who prefers another index.
+const wantKeyCount = 88
 
 func TestKeyCountPinned(t *testing.T) {
 	if got := KeyCount(); got != wantKeyCount {
@@ -1110,7 +1144,7 @@ func TestEnvOverrides(t *testing.T) {
 	if cfg.Browser.Socket != DefaultBrowserSocket {
 		t.Errorf("socket = %q, want the default", cfg.Browser.Socket)
 	}
-	if got := cfg.Agents["main"].Tools; !slices.Equal(got, []string{"memory", "browser.do"}) {
+	if got := cfg.Agents["main"].Tools; !slices.Equal(got, []string{"memory", "browser.do", "web.search"}) {
 		t.Errorf("tools = %v, want browser.do granted", got)
 	}
 
@@ -1157,7 +1191,8 @@ func TestBrowserEnabled(t *testing.T) {
 	}
 
 	cfg, err := load(t, "\n[browser]\nenabled = false\n", "")
-	if err != nil || cfg.Browser.Enabled || slices.Contains(cfg.Agents["main"].Tools, "browser.do") {
+	if err != nil || cfg.Browser.Enabled || slices.Contains(cfg.Agents["main"].Tools, "browser.do") ||
+		slices.Contains(cfg.Agents["main"].Tools, "web.search") {
 		t.Errorf("enabled = false: %+v %v %v", cfg.Browser, cfg.Agents["main"].Tools, err)
 	}
 	t.Run("env wins", func(t *testing.T) {
@@ -1169,8 +1204,30 @@ func TestBrowserEnabled(t *testing.T) {
 	})
 
 	cfg, err = load(t, "\n[browser]\n", "\n[browser]\nenabled = false\n")
-	if err != nil || !cfg.Browser.Enabled || slices.Contains(cfg.Agents["main"].Tools, "browser.do") {
+	if err != nil || !cfg.Browser.Enabled || slices.Contains(cfg.Agents["main"].Tools, "browser.do") ||
+		slices.Contains(cfg.Agents["main"].Tools, "web.search") {
 		t.Errorf("agent opt-out: %+v %v %v", cfg.Browser, cfg.Agents["main"].Tools, err)
+	}
+
+	// An agent that lists one of the two is still given the other, once, and
+	// one that lists web.search with the browser off is told so.
+	d2 := t.TempDir()
+	copyDir(t, dir("minimal"), d2)
+	write(t, filepath.Join(d2, FileConfig), string(base)+"\n[browser]\n")
+	write(t, filepath.Join(d2, "agents", "main", FileAgent),
+		"version = 1\ntools = [\"web\", \"memory\"]\n\n[models]\nchat = \"gemma\"\n")
+	cfg, err = Load(d2)
+	if err != nil || !slices.Equal(cfg.Agents["main"].Tools, []string{"web", "memory", "browser.do"}) {
+		t.Errorf("listing web: tools = %v, %v", cfg.Agents["main"].Tools, err)
+	}
+	write(t, filepath.Join(d2, FileConfig), string(base))
+	_, err = Load(d2)
+	var off Problems
+	if !errors.As(err, &off) {
+		t.Fatalf("web.search with the browser off loaded: %v", err)
+	}
+	if p, ok := has(off, CodeMissingRequired); !ok || !strings.Contains(p.Message, `"web"`) {
+		t.Errorf("problems = %v", off)
 	}
 
 	d := t.TempDir()
