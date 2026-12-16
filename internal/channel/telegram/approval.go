@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"holaclaw/internal/channel"
+	"holaclaw/internal/channel/textutil"
 	"holaclaw/internal/event"
 )
 
@@ -18,6 +19,8 @@ const (
 	callbackPrefix  = "a:"
 	maxCallbackData = 64
 	shortIDBytes    = 6
+	// maxCallbackText is the Bot API's limit for the answer to a press.
+	maxCallbackText = 200
 )
 
 // PromptApproval renders an approval request with one button per choice.
@@ -100,7 +103,7 @@ func (a *Adapter) lookupApproval(short string) (event.ID, bool) {
 // handleCallback resolves a button press and answers the query so the client
 // stops spinning. An accepted press rewrites the message without its keyboard,
 // recording the choice; a settled approval loses its keyboard too; a refused
-// press leaves it for the requesters.
+// press leaves it for the requesters, and tells the presser who they are.
 func (a *Adapter) handleCallback(ctx context.Context, q *wireCallbackQuery) {
 	parts := strings.SplitN(q.Data, ":", 3)
 	if len(parts) != 3 || parts[0] != strings.TrimSuffix(callbackPrefix, ":") {
@@ -125,8 +128,19 @@ func (a *Adapter) handleCallback(ctx context.Context, q *wireCallbackQuery) {
 		a.answerCallback(ctx, q.ID, "")
 		a.finishPrompt(ctx, q, "Already answered.")
 	default:
-		a.answerCallback(ctx, q.ID, "Only the requester can answer this.")
+		a.alertCallback(ctx, q.ID, a.refusal(ctx, id))
 	}
+}
+
+// refusal tells someone who may not answer an approval who may, leaving the
+// names out when they don't fit.
+func (a *Adapter) refusal(ctx context.Context, id event.ID) string {
+	if a.approvers != nil {
+		if text := channel.ApprovalRefusal(a.approvers(ctx, id)); textutil.UTF16Len(text) <= maxCallbackText {
+			return text
+		}
+	}
+	return channel.ApprovalRefusal(nil)
 }
 
 func (a *Adapter) answerCallback(ctx context.Context, id, text string) {
@@ -134,6 +148,16 @@ func (a *Adapter) answerCallback(ctx context.Context, id, text string) {
 	if text != "" {
 		body["text"] = text
 	}
+	a.sendCallbackAnswer(ctx, body)
+}
+
+// alertCallback answers a press with a dialog only the presser sees, which
+// stays until closed, unlike answerCallback's brief notice.
+func (a *Adapter) alertCallback(ctx context.Context, id, text string) {
+	a.sendCallbackAnswer(ctx, map[string]any{"callback_query_id": id, "text": text, "show_alert": true})
+}
+
+func (a *Adapter) sendCallbackAnswer(ctx context.Context, body map[string]any) {
 	if err := a.call(ctx, "answerCallbackQuery", body, nil); err != nil {
 		a.log.Warn("telegram answerCallbackQuery failed", "channel", a.name, "error", describe(err))
 	}

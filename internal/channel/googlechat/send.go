@@ -28,6 +28,13 @@ type chatMessage struct {
 	Thread  *wireThreadID `json:"thread,omitempty"`
 	CardsV2 []any         `json:"cardsV2,omitempty"`
 	Quoted  *quotedMeta   `json:"quotedMessageMetadata,omitempty"`
+	// Viewer makes the message private: only that user and the app see it.
+	Viewer *viewer `json:"privateMessageViewer,omitempty"`
+}
+
+// viewer is the one user who sees a private message.
+type viewer struct {
+	Name string `json:"name"` // users/<id>
 }
 
 // quotedMeta names the message a reply quotes. Chat refuses a quote whose

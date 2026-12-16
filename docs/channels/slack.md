@@ -145,9 +145,12 @@ Who may talk to the agent, and with what role: [identity.md](../identity.md).
 - **Approvals** are Block Kit buttons, acknowledged within Slack's 3 seconds.
   The presser comes from the interaction payload's user, never from the
   button value, and must be one of the approval's requesters. When core
-  accepts the press, the message records the choice and loses its buttons;
-  anyone else's press is ignored, and the buttons stay. A press on an
-  approval already answered or expired removes them ("Already answered.").
+  accepts the press, the message records the choice and loses its buttons.
+  The buttons stay after anyone else's press. That person, even if they are the
+  owner or an admin, gets a message only they can see. It says they can't
+  approve or reject the request, and who in the channel can. A press on an
+  approval already answered or expired removes the buttons ("Already
+  answered.").
 - **Rate limits.** The adapter waits as long as Slack's `Retry-After` says
   before it sends again.
 

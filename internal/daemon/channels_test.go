@@ -23,6 +23,7 @@ import (
 	"holaclaw/internal/provider"
 	"holaclaw/internal/store"
 	"holaclaw/internal/testmodel"
+	"holaclaw/internal/tool"
 )
 
 // These are the end-to-end tests of the channel path: a real daemon with a
@@ -955,6 +956,59 @@ func TestChannelApprovalButtonForAUserInADM(t *testing.T) {
 	evs.await(event.Reply)
 	if _, err := os.Stat(e.workspaceFile("asked.txt")); err != nil {
 		t.Fatalf("the approved write did not happen: %v", err)
+	}
+}
+
+// In a group, the owner's press on a member's approval changes nothing, and
+// tells the owner who can answer it.
+func TestChannelApprovalButtonInAGroupNamesWhoCanAnswer(t *testing.T) {
+	e := startTG(t, tgOpts{rooms: "approved", reply: "mention", tools: `["files","memory"]`, policy: `write = "ask"`},
+		testmodel.Step{Text: "hello everyone"},
+		testmodel.Step{ToolCalls: []provider.ToolCall{call("c1", "files.write", `{"path":"asked.txt","content":"ok"}`)}},
+		testmodel.Step{Text: "written after the button"},
+	)
+	evs := e.watch("")
+	e.linkOwner(angel, 1234)
+	e.link(e.invite(gen.InviteCreate{}), bob, 5678)
+	member, err := e.daemon.Auth.Resolve(e.ctx, "tg", []string{fmt.Sprintf("tg:%d", bob.ID)})
+	if err != nil || member.Name == "" {
+		t.Fatalf("bob's identity = %+v, %v", member, err)
+	}
+
+	e.fake.pushGroup(angel, -100600700, "hello", true)
+	evs.await(event.Reply)
+	e.fake.pushGroup(bob, -100600700, "write asked.txt", true)
+	id := attr(t, evs.await(event.ApprovalRequested), "id")
+	until(t, "the inline keyboard", func() bool {
+		for _, c := range e.fake.seen("sendMessage") {
+			if _, ok := c.Body["reply_markup"]; ok {
+				return true
+			}
+		}
+		return false
+	})
+	data := callbackData(t, e.fake.seen("sendMessage"), "always")
+
+	e.fake.pushCallback(angel, -100600700, data)
+	until(t, "the owner's press to be answered", func() bool { return e.fake.count("answerCallbackQuery") > 0 })
+	answer := e.fake.seen("answerCallbackQuery")[0]
+	want := "You can't approve or reject this request. Only " + member.Name + " can."
+	if got := answer.str("text"); got != want || answer.Body["show_alert"] != true {
+		t.Errorf("answer = %+v, want the alert %q", answer.Body, want)
+	}
+	if a, err := e.daemon.Approvals.Get(e.ctx, event.ID(id)); err != nil || a.Status != tool.ApprovalPending {
+		t.Fatalf("after the owner's press: approval = %+v, %v; want it pending", a, err)
+	}
+
+	e.fake.pushCallback(bob, -100600700, data)
+	evs.await(event.Reply)
+	if _, err := os.Stat(e.workspaceFile("asked.txt")); err != nil {
+		t.Fatalf("the approved write did not happen: %v", err)
+	}
+
+	// An approval that does not exist has nobody to name.
+	if got := e.daemon.channels.approvers(e.ctx, event.NewID()); got != nil {
+		t.Errorf("approvers of an unknown approval = %v", got)
 	}
 }
 

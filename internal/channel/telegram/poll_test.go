@@ -460,14 +460,15 @@ func TestCallbackFlow(t *testing.T) {
 }
 
 // pressFirst prompts in a group and presses the first button, with OnApproval
-// reporting out.
-func pressFirst(t *testing.T, out channel.ApprovalOutcome) *fakeAPI {
+// reporting out and Approvers naming approvers.
+func pressFirst(t *testing.T, out channel.ApprovalOutcome, approvers ...string) *fakeAPI {
 	t.Helper()
 	f := newFake(t)
 	f.on("sendMessage", wireMessage{MessageID: 77, Chat: wireChat{ID: -100, Type: "group"}})
 	called := 0
 	a, _, _ := newAdapter(t, f, func(o *Options) {
 		o.OnApproval = func(context.Context, event.ID, string, []string) channel.ApprovalOutcome { called++; return out }
+		o.Approvers = func(context.Context, event.ID) []string { return approvers }
 	})
 	target := event.Origin{Conversation: "-100", ConversationKind: event.ConversationRoom}
 	if err := a.PromptApproval(t.Context(), target, event.NewID(), "Run it?", []string{"allow", "deny"}); err != nil {
@@ -486,15 +487,28 @@ func pressFirst(t *testing.T, out channel.ApprovalOutcome) *fakeAPI {
 	return f
 }
 
-// A refused press is answered so the client stops spinning, and the keyboard
-// stays for the requesters.
-func TestRefusedCallbackKeepsTheKeyboard(t *testing.T) {
-	f := pressFirst(t, channel.ApprovalRefused)
-	if got := f.seen("answerCallbackQuery")[0].str("text"); got != "Only the requester can answer this." {
-		t.Fatalf("answer = %q", got)
-	}
-	if n := f.count("editMessageText") + f.count("editMessageReplyMarkup"); n != 0 {
-		t.Fatalf("the keyboard was removed (%d edits)", n)
+// A refused press is answered with a dialog that says who may answer, and the
+// keyboard stays for them. With nobody to name, or names over the Bot API's
+// limit, it says so without names.
+func TestRefusedCallbackNamesTheApprovers(t *testing.T) {
+	unnamed := "You can't approve or reject this request. Only the person who asked for it can."
+	for _, tc := range []struct {
+		approvers []string
+		want      string
+	}{
+		{[]string{"Ana"}, "You can't approve or reject this request. Only Ana can."},
+		{[]string{"Ana", "Bea"}, "You can't approve or reject this request. Only Ana or Bea can."},
+		{nil, unnamed},
+		{[]string{strings.Repeat("a", maxCallbackText)}, unnamed},
+	} {
+		f := pressFirst(t, channel.ApprovalRefused, tc.approvers...)
+		answer := f.seen("answerCallbackQuery")[0]
+		if got := answer.str("text"); got != tc.want || answer.Body["show_alert"] != true {
+			t.Errorf("approvers %v: answer = %+v, want the alert %q", tc.approvers, answer.Body, tc.want)
+		}
+		if n := f.count("editMessageText") + f.count("editMessageReplyMarkup"); n != 0 {
+			t.Errorf("the keyboard was removed (%d edits)", n)
+		}
 	}
 }
 
@@ -502,6 +516,9 @@ func TestRefusedCallbackKeepsTheKeyboard(t *testing.T) {
 // without a choice.
 func TestSettledCallbackRemovesTheKeyboard(t *testing.T) {
 	f := pressFirst(t, channel.ApprovalSettled)
+	if _, ok := f.seen("answerCallbackQuery")[0].Body["show_alert"]; ok {
+		t.Error("a settled approval answered with an alert")
+	}
 	edits := f.seen("editMessageText")
 	if len(edits) != 1 {
 		t.Fatalf("%d edits", len(edits))

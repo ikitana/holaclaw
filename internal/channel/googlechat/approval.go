@@ -66,7 +66,7 @@ func (a *Adapter) PromptApproval(ctx context.Context, target event.Origin, appro
 // When OnApproval accepts the press, the card is rewritten without its
 // buttons to record the outcome; an approval already settled loses its
 // buttons too. A refused press leaves the card as it is, so a requester can
-// still answer it.
+// still answer it, and tells the presser who they are.
 func (a *Adapter) handleCardClick(ctx context.Context, ev *wireEvent) {
 	fn, params := clickParams(ev)
 	if fn != approvalFunction {
@@ -98,7 +98,31 @@ func (a *Adapter) handleCardClick(ctx context.Context, ev *wireEvent) {
 	case channel.ApprovalSettled:
 		a.settle(ctx, ev, "Already answered.")
 	default:
-		a.log.Debug("googlechat approval press not accepted; card left as is")
+		a.refuse(ctx, ev, event.ID(id))
+	}
+}
+
+// refuse tells the presser, in a private message next to the card, that they
+// can't answer the approval and who can.
+func (a *Adapter) refuse(ctx context.Context, ev *wireEvent, id event.ID) {
+	if ev.Space == nil {
+		return
+	}
+	target := event.Origin{Conversation: ev.Space.Name}
+	if ev.Message != nil && ev.Message.Thread != nil {
+		target.Thread = ev.Message.Thread.Name
+	}
+	if err := checkTarget(target); err != nil {
+		a.log.Warn("googlechat approval refusal not sent", "error", describe(err))
+		return
+	}
+	var names []string
+	if a.opt.Approvers != nil {
+		names = a.opt.Approvers(ctx, id)
+	}
+	msg := chatMessage{Text: defuse(channel.ApprovalRefusal(names)), Viewer: &viewer{Name: ev.User.Name}}
+	if _, err := a.createMessage(ctx, target, msg); err != nil {
+		a.log.Warn("googlechat approval refusal not sent", "error", describe(err))
 	}
 }
 
