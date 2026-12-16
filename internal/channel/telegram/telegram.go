@@ -62,6 +62,9 @@ type Options struct {
 	// OnApproval is called when an approval button is pressed. The keyboard
 	// is removed unless it reports the press refused.
 	OnApproval func(ctx context.Context, approvalID event.ID, choice string, fromAliases []string) channel.ApprovalOutcome
+	// Approvers names who may answer an approval prompted in a group, to tell
+	// someone whose press was refused. None when there is nobody to name.
+	Approvers func(ctx context.Context, approvalID event.ID) []string
 	// OnJoined is called when the bot is added to a group; such updates carry
 	// no message and so produce no envelope.
 	OnJoined    func(ctx context.Context, chatID string, byAliases []string)
@@ -81,6 +84,7 @@ type Adapter struct {
 	blobs       channel.BlobOpener
 	putBlob     func(context.Context, io.Reader, string) (string, int64, error)
 	onApproval  func(context.Context, event.ID, string, []string) channel.ApprovalOutcome
+	approvers   func(context.Context, event.ID) []string
 	onJoined    func(context.Context, string, []string)
 	hc          *http.Client
 	log         *slog.Logger
@@ -116,6 +120,7 @@ func New(opts Options) *Adapter {
 		blobs:       opts.Blobs,
 		putBlob:     opts.PutBlob,
 		onApproval:  opts.OnApproval,
+		approvers:   opts.Approvers,
 		onJoined:    opts.OnJoined,
 		hc:          opts.HTTPClient,
 		log:         opts.Logger,

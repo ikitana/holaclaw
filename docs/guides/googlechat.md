@@ -425,8 +425,10 @@ and deny, or once and deny for a step of a running call. Press one. The card is 
   deny for a step). Only a press from
   the person who asked for the call counts. Once a press is accepted, the
   card is rewritten in place to "`Approved (<choice>) by <name>`" or "`Denied by <name>`" and the
-  buttons are gone. A press that is not accepted (someone else, or an
-  approval already settled) leaves the card untouched.
+  buttons are gone. If someone else presses a button, the card stays as it
+  is. They get a message in the space that only they can see, saying who can
+  answer. A press on an approval already settled removes the buttons
+  ("Already answered.").
 - **Files in, not out.** Images and documents sent to the app are downloaded
   (capped at 20 MiB) and attached to the turn. Files kept in Drive rather
   than uploaded directly are never downloaded — the agent sees

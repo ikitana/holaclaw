@@ -44,7 +44,10 @@ type Options struct {
 	PutBlob func(ctx context.Context, r io.Reader, mime string) (string, int64, error)
 	// OnApproval reports a button press back to core. The buttons are
 	// removed unless it reports the press refused.
-	OnApproval  func(ctx context.Context, approvalID event.ID, choice string, fromAliases []string) channel.ApprovalOutcome
+	OnApproval func(ctx context.Context, approvalID event.ID, choice string, fromAliases []string) channel.ApprovalOutcome
+	// Approvers names who may answer an approval prompted in a room, to tell
+	// someone whose press was refused. None when there is nobody to name.
+	Approvers   func(ctx context.Context, approvalID event.ID) []string
 	HTTPClient  *http.Client
 	Logger      *slog.Logger
 	MaxDownload int64 // default 20 MiB

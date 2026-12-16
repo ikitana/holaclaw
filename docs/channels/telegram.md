@@ -65,9 +65,11 @@ Who may talk to the agent, and with what role: [identity.md](../identity.md).
   `callback_data`, which Telegram caps at 64 bytes. The presser comes from
   the callback query, never from the payload, and must be one of the
   approval's requesters. When core accepts the press, the message records
-  the choice and loses its keyboard; anyone else's press is answered "Only the
-  requester can answer this." and the keyboard stays. A press on an approval
-  already answered or expired removes the keyboard ("Already answered.").
+  the choice and loses its keyboard. If anyone else presses a button, even the
+  owner or an admin, a pop-up that only they see tells them they can't approve
+  or reject the request, and who in the group can. The keyboard stays for the
+  requesters. A press on an approval already answered or expired removes the
+  keyboard ("Already answered.").
 - **Rate limits.** The adapter waits as long as Telegram's `retry_after` says
   before it sends again.
 

@@ -163,25 +163,63 @@ func TestCardClickSettledClearsCard(t *testing.T) {
 }
 
 // A press core refuses (not a requester) leaves the card and its buttons in
-// place for a requester to answer.
-func TestCardClickNotAcceptedLeavesCard(t *testing.T) {
-	f := newFake(t)
-	called := 0
-	a, _ := newAdapter(t, f, func(o *Options) {
-		o.OnApproval = func(context.Context, event.ID, string, []string) channel.ApprovalOutcome {
-			called++
-			return channel.ApprovalRefused
+// place for a requester to answer, and tells the presser alone who can.
+func TestCardClickRefusedNamesTheApprovers(t *testing.T) {
+	for _, tc := range []struct {
+		thread    string
+		approvers []string
+		want      string
+	}{
+		{"", []string{"Ana", "<users/all>"}, "You can't approve or reject this request. Only Ana or " + defuse("<users/all>") + " can."},
+		{"spaces/S1/threads/T1", nil, "You can't approve or reject this request. Only the person who asked for it can."},
+	} {
+		f := newFake(t)
+		called := 0
+		a, _ := newAdapter(t, f, func(o *Options) {
+			o.OnApproval = func(context.Context, event.ID, string, []string) channel.ApprovalOutcome {
+				called++
+				return channel.ApprovalRefused
+			}
+			o.Approvers = func(context.Context, event.ID) []string { return tc.approvers }
+		})
+		ev := clickEvent("hb_approval", map[string]string{"approval_id": string(approvalID), "choice": "once"}, alice)
+		if tc.thread != "" {
+			ev["message"].(map[string]any)["thread"] = map[string]any{"name": tc.thread}
 		}
-	})
-	deliver(t, a, clickEvent("hb_approval", map[string]string{"approval_id": string(approvalID), "choice": "once"}, alice))
-	if called != 1 {
-		t.Fatalf("called = %d", called)
+		deliver(t, a, ev)
+		if called != 1 {
+			t.Fatalf("called = %d", called)
+		}
+		if p := f.records("patch"); len(p) != 0 {
+			t.Fatalf("a refused press rewrote the card: %+v", p)
+		}
+		sent := f.records("create")
+		if len(sent) != 1 {
+			t.Fatalf("creates = %d", len(sent))
+		}
+		body := sent[0].json(t)
+		if v, _ := body["privateMessageViewer"].(map[string]any); v["name"] != "users/111" {
+			t.Fatalf("the refusal is not private to the presser: %v", body)
+		}
+		thread, _ := body["thread"].(map[string]any)
+		if name, _ := thread["name"].(string); body["text"] != tc.want || name != tc.thread {
+			t.Errorf("refusal = %v, want %q in thread %q", body, tc.want, tc.thread)
+		}
+		if len(f.records("ack")) != 1 {
+			t.Error("click not acked")
+		}
 	}
-	if p := f.records("patch"); len(p) != 0 {
-		t.Fatalf("a refused press rewrote the card: %+v", p)
-	}
-	if len(f.records("ack")) != 1 {
-		t.Error("click not acked")
+}
+
+// A click whose space is missing or malformed has nowhere to send a refusal.
+func TestCardClickRefusedWithoutASpace(t *testing.T) {
+	f := newFake(t)
+	a, _ := newAdapter(t, f, nil)
+	user := &wireUser{Name: "users/111"}
+	a.refuse(context.Background(), &wireEvent{User: user}, approvalID)
+	a.refuse(context.Background(), &wireEvent{User: user, Space: &wireSpace{Name: "../x"}}, approvalID)
+	if n := len(f.records("create")); n != 0 {
+		t.Fatalf("creates = %d", n)
 	}
 }
 

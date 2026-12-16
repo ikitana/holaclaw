@@ -269,7 +269,7 @@ type interaction struct {
 // handleInteractive reports the pressed choice. An accepted press rewrites the
 // message so the buttons are gone and the decision is on the record; a press
 // on a settled approval removes the buttons too; a refused one leaves them for
-// the requesters.
+// the requesters, and tells the presser who they are.
 func (a *Adapter) handleInteractive(ctx context.Context, payload json.RawMessage) {
 	var p interaction
 	if err := json.Unmarshal(payload, &p); err != nil {
@@ -300,7 +300,32 @@ func (a *Adapter) handleInteractive(ctx context.Context, payload json.RawMessage
 			a.settleApproval(ctx, p, "*"+escapeEntities(choice)+"* — <@"+p.User.ID+">")
 		case channel.ApprovalSettled:
 			a.settleApproval(ctx, p, "_Already answered._")
+		default:
+			a.refuseApproval(ctx, p, event.ID(id))
 		}
+	}
+}
+
+// refuseApproval tells the presser, in a message only they see, that they
+// can't answer the approval and who can.
+func (a *Adapter) refuseApproval(ctx context.Context, p interaction, id event.ID) {
+	var names []string
+	if a.opt.Approvers != nil {
+		names = a.opt.Approvers(ctx, id)
+	}
+	req := struct {
+		Channel  string `json:"channel"`
+		User     string `json:"user"`
+		ThreadTS string `json:"thread_ts,omitempty"`
+		Text     string `json:"text"`
+	}{
+		Channel:  p.Channel.ID,
+		User:     p.User.ID,
+		ThreadTS: p.Message.ThreadTS,
+		Text:     escapeEntities(channel.ApprovalRefusal(names)),
+	}
+	if err := a.callJSON(ctx, "chat.postEphemeral", a.botToken(), req, nil); err != nil {
+		a.log.Warn("slack: chat.postEphemeral failed", "err", a.redact(err.Error()))
 	}
 }
 

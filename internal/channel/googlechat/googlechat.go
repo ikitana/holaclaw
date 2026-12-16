@@ -68,6 +68,9 @@ type Options struct {
 	// card is rewritten without its buttons unless it reports the press
 	// refused.
 	OnApproval func(ctx context.Context, approvalID event.ID, choice string, fromAliases []string) channel.ApprovalOutcome
+	// Approvers names who may answer an approval prompted in a room, to tell
+	// someone whose press was refused. None when there is nobody to name.
+	Approvers func(ctx context.Context, approvalID event.ID) []string
 	// OnJoined is called when the app is added to a space (not a DM).
 	OnJoined    func(ctx context.Context, space string, byAliases []string)
 	HTTPClient  *http.Client

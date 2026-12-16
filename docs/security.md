@@ -284,7 +284,9 @@ database as an approval, with who requested it, who answered and how.
   approval lists the answers it takes (`answers`), and only those are
   offered. In a room
   everyone sees the prompt, which names the requesters, and only their press
-  or reaction counts: anyone else's is ignored, and the buttons stay.
+  or reaction counts: anyone else's changes nothing, and the buttons stay.
+  Whoever pressed a button is told who can answer, in the room itself but
+  visible only to them.
   Also over the API with any token: `holaclaw approvals`, `holaclaw approve`,
   `holaclaw deny`, or the GUI. The first answer wins.
 - **History.** `holaclaw approvals` lists pending approvals; `--status

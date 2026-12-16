@@ -316,20 +316,22 @@ func TestInteractiveIgnoresForeignAction(t *testing.T) {
 	}
 }
 
-// press presses the allow button as U3, with OnApproval reporting out.
-func press(t *testing.T, out channel.ApprovalOutcome) *fakeSlack {
+// press presses the allow button as U3, on a prompt in the thread threadTS if
+// any, with OnApproval reporting out and Approvers naming approvers.
+func press(t *testing.T, out channel.ApprovalOutcome, threadTS string, approvers ...string) *fakeSlack {
 	t.Helper()
 	f := newFakeSlack(t)
 	called := 0
 	a := mappingAdapter(t, f, func(o *Options) {
 		o.OnApproval = func(context.Context, event.ID, string, []string) channel.ApprovalOutcome { called++; return out }
+		o.Approvers = func(context.Context, event.ID) []string { return approvers }
 	})
 	payload := map[string]any{
 		"type":    "block_actions",
 		"user":    map[string]any{"id": "U3", "name": "bea"},
 		"team":    map[string]any{"id": "T1"},
 		"channel": map[string]any{"id": "C1"},
-		"message": map[string]any{"ts": "300.1", "text": "Run rm?"},
+		"message": map[string]any{"ts": "300.1", "thread_ts": threadTS, "text": "Run rm?"},
 		"actions": []any{map[string]any{"action_id": approvalActionID, "value": "AP1:allow"}},
 	}
 	a.handleInteractive(context.Background(), rawJSON(t, payload))
@@ -339,18 +341,39 @@ func press(t *testing.T, out channel.ApprovalOutcome) *fakeSlack {
 	return f
 }
 
-// A refused press leaves the buttons for the requesters.
-func TestInteractiveRefusedPressKeepsTheButtons(t *testing.T) {
-	f := press(t, channel.ApprovalRefused)
-	if n := len(f.callsFor("chat.update")); n != 0 {
-		t.Fatalf("the buttons were removed (%d chat.update calls)", n)
+// A refused press leaves the buttons for the requesters, and tells the presser
+// alone who they are, in the prompt's thread when it has one.
+func TestInteractiveRefusedPressNamesTheApprovers(t *testing.T) {
+	for _, tc := range []struct {
+		thread    string
+		approvers []string
+		want      string
+	}{
+		{"", []string{"Ana", "<!channel>"}, "You can't approve or reject this request. Only Ana or &lt;!channel&gt; can."},
+		{"200.1", nil, "You can't approve or reject this request. Only the person who asked for it can."},
+	} {
+		f := press(t, channel.ApprovalRefused, tc.thread, tc.approvers...)
+		if n := len(f.callsFor("chat.update")) + len(f.callsFor("chat.postMessage")); n != 0 {
+			t.Fatalf("%d messages everyone sees", n)
+		}
+		sent := f.callsFor("chat.postEphemeral")
+		if len(sent) != 1 {
+			t.Fatalf("chat.postEphemeral calls = %d", len(sent))
+		}
+		thread, _ := sent[0].JSON["thread_ts"].(string)
+		if b := sent[0].JSON; b["channel"] != "C1" || b["user"] != "U3" || b["text"] != tc.want || thread != tc.thread {
+			t.Errorf("chat.postEphemeral = %v, want %q to U3 in thread %q", b, tc.want, tc.thread)
+		}
 	}
 }
 
 // A press on an approval settled elsewhere removes the buttons and says so,
 // without a choice.
 func TestInteractiveSettledPressRemovesTheButtons(t *testing.T) {
-	f := press(t, channel.ApprovalSettled)
+	f := press(t, channel.ApprovalSettled, "")
+	if n := len(f.callsFor("chat.postEphemeral")); n != 0 {
+		t.Errorf("a settled approval sent %d refusals", n)
+	}
 	upd := f.callsFor("chat.update")
 	if len(upd) != 1 {
 		t.Fatalf("chat.update calls = %d", len(upd))

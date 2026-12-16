@@ -106,7 +106,7 @@ func (cs *channels) build(name string, cc config.Channel) (channel.Channel, erro
 			Name: name, Token: a.Secrets.Lookup(secrets.Channels, name, "bot_token"),
 			BaseURL: cs.d.opts.ChannelBaseURL[name],
 			State:   state, Blobs: blobOpener{a.Store}, PutBlob: put, OnApproval: onApproval, OnJoined: onJoined,
-			Logger: cs.d.log,
+			Approvers: cs.approvers, Logger: cs.d.log,
 		}), nil
 	case "slack":
 		return slack.New(slack.Options{
@@ -114,14 +114,15 @@ func (cs *channels) build(name string, cc config.Channel) (channel.Channel, erro
 			BotToken:   a.Secrets.Lookup(secrets.Channels, name, "bot_token"),
 			AppToken:   a.Secrets.Lookup(secrets.Channels, name, "app_token"),
 			APIBaseURL: cs.d.opts.ChannelBaseURL[name],
-			State:      state, Blobs: blobOpener{a.Store}, PutBlob: put, OnApproval: onApproval, Logger: cs.d.log,
+			State:      state, Blobs: blobOpener{a.Store}, PutBlob: put, OnApproval: onApproval,
+			Approvers: cs.approvers, Logger: cs.d.log,
 		}), nil
 	case "googlechat":
 		return googlechat.New(googlechat.Options{
 			Name: name, Key: a.Secrets.Lookup(secrets.Channels, name, "service_account"),
 			BaseURL: cs.d.opts.ChannelBaseURL[name],
 			State:   state, Blobs: blobOpener{a.Store}, PutBlob: put, OnApproval: onApproval, OnJoined: onJoined,
-			Logger: cs.d.log,
+			Approvers: cs.approvers, Logger: cs.d.log,
 		}), nil
 	case "whatsapp":
 		// The session database is the credential, one file per instance
@@ -349,13 +350,22 @@ func (cs *channels) prompt(ctx context.Context, e event.Event) {
 
 // forRequesters names who may act on a prompt in a room, where everyone sees
 // it and anyone else is refused: " (for Ana or Bea to answer)", with what to
-// do. In a DM the one person there is the requester, and it says nothing. A
-// requester with no name is left out; with none named, it says nothing. Names
-// are admin-set, but cleaned like any label shown back.
+// do. With none named, it says nothing.
 func (cs *channels) forRequesters(ctx context.Context, sess store.Session, requesters []event.ID, do string) string {
+	names := cs.requesterNames(ctx, sess, requesters)
+	if len(names) == 0 {
+		return ""
+	}
+	return " (for " + strings.Join(names, " or ") + " to " + do + ")"
+}
+
+// requesterNames is the names of a prompt's requesters in a room. In a DM the
+// one person there is the requester, and there are none. A requester with no
+// name is left out. Names are admin-set, but cleaned like any label shown back.
+func (cs *channels) requesterNames(ctx context.Context, sess store.Session, requesters []event.ID) []string {
 	room, err := cs.d.App.Store.GetIdentity(ctx, sess.UserID)
 	if err != nil || room.Kind != store.KindRoom {
-		return ""
+		return nil
 	}
 	var names []string
 	for _, id := range requesters {
@@ -363,10 +373,23 @@ func (cs *channels) forRequesters(ctx context.Context, sess store.Session, reque
 			names = append(names, agent.SanitizeSender(i.Name))
 		}
 	}
-	if len(names) == 0 {
-		return ""
+	return names
+}
+
+// approvers names who may answer an approval prompted in a room, for a channel
+// to tell someone whose press was refused.
+func (cs *channels) approvers(ctx context.Context, id event.ID) []string {
+	a, err := cs.d.Approvals.Get(ctx, id)
+	if err != nil {
+		cs.d.log.Warn("approvers not named", "approval", id, "err", err)
+		return nil
 	}
-	return " (for " + strings.Join(names, " or ") + " to " + do + ")"
+	sess, err := cs.d.App.Store.GetSession(ctx, a.SessionID)
+	if err != nil {
+		cs.d.log.Warn("approvers not named", "approval", id, "err", err)
+		return nil
+	}
+	return cs.requesterNames(ctx, sess, a.Requesters)
 }
 
 // reactToAnswer closes an approval prompt on a channel without buttons: the

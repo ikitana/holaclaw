@@ -5,6 +5,7 @@ package channel
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"holaclaw/internal/event"
@@ -149,6 +150,16 @@ const (
 	// buttons go.
 	ApprovalSettled
 )
+
+// ApprovalRefusal is what a channel tells, in private, someone whose press was
+// refused: that they can't answer, and the names of who can, if there are any.
+func ApprovalRefusal(approvers []string) string {
+	who := "the person who asked for it"
+	if len(approvers) > 0 {
+		who = strings.Join(approvers, " or ")
+	}
+	return "You can't approve or reject this request. Only " + who + " can."
+}
 
 // ApprovalPrompter renders an approval request with buttons in the channel.
 // The adapter reports the choice through the resolve callback given at
