@@ -799,6 +799,13 @@ func TestTurnErrorApology(t *testing.T) {
 	if len(h.ev.of(event.ModelError)) != 0 {
 		t.Fatal("manager duplicated model.error")
 	}
+	replies := h.ev.of(event.Reply)
+	if len(replies) != 1 {
+		t.Fatalf("reply events = %+v, want exactly one", replies)
+	}
+	if ev := replies[0]; ev.MessageID != ms[1].ID || ev.TraceID != ms[1].TraceID || ev.SessionID != sess.ID {
+		t.Fatalf("reply = %+v, want it to name the apology %+v", ev, ms[1])
+	}
 }
 
 // A crash leftover is healed and the turn retried once.
