@@ -198,6 +198,10 @@ const (
 	ActScroll   ActionKind = "scroll"   // DeltaY in CSS pixels; Ref optional
 	ActWait     ActionKind = "wait"     // until the page is quiet; see Until
 	ActBack     ActionKind = "back"
+	// ActSelect chooses the option labelled Text in a native <select> at Ref.
+	// Anything but a native select is refused with ErrBadAction "not a select",
+	// and the executor falls back to clicking it open.
+	ActSelect ActionKind = "select"
 )
 
 // WaitUntil is the closed set of things an ActWait waits for. The browser

@@ -25,11 +25,15 @@ type ModelSummary struct {
 	Errors  int    `json:"errors"`
 	Skipped int    `json:"skipped"`
 	// Medians over this model's scored runs.
-	Steps        int              `json:"median_steps"`
-	Calls        int              `json:"median_calls"`
-	PromptTokens int              `json:"median_prompt_tokens"`
-	Took         time.Duration    `json:"median_took_ns"`
-	TotalCost    provider.NanoUSD `json:"total_cost_nanousd"`
+	Steps        int `json:"median_steps"`
+	Calls        int `json:"median_calls"`
+	PromptTokens int `json:"median_prompt_tokens"`
+	// PeakMovePrompt is the largest prompt any one move call sent, over every
+	// run: the ceiling a context window has to hold, so a maximum, not a median.
+	PeakMovePrompt int              `json:"peak_move_prompt_tokens"`
+	CachedTokens   int              `json:"median_cached_tokens"`
+	Took           time.Duration    `json:"median_took_ns"`
+	TotalCost      provider.NanoUSD `json:"total_cost_nanousd"`
 	// Rungs sums the ladder histogram over this model's runs.
 	Rungs [8]int `json:"rungs"`
 	Skip  string `json:"skip,omitempty"`
@@ -37,19 +41,21 @@ type ModelSummary struct {
 
 // TaskSummary aggregates one row of the medians table, over every model.
 type TaskSummary struct {
-	Task         string           `json:"task"`
-	Expect       string           `json:"expect"`
-	Runs         int              `json:"runs"`
-	Passed       int              `json:"passed"`
-	Steps        int              `json:"median_steps"`
-	Generative   int              `json:"median_generative_calls"`
-	Decisions    int              `json:"median_decision_calls"`
-	MoveCalls    int              `json:"median_move_calls"`
-	PromptTokens int              `json:"median_prompt_tokens"`
-	OutputTokens int              `json:"median_output_tokens"`
-	Took         time.Duration    `json:"median_took_ns"`
-	MoveTook     time.Duration    `json:"median_move_took_ns"`
-	Cost         provider.NanoUSD `json:"total_cost_nanousd"`
+	Task           string           `json:"task"`
+	Expect         string           `json:"expect"`
+	Runs           int              `json:"runs"`
+	Passed         int              `json:"passed"`
+	Steps          int              `json:"median_steps"`
+	Generative     int              `json:"median_generative_calls"`
+	Decisions      int              `json:"median_decision_calls"`
+	MoveCalls      int              `json:"median_move_calls"`
+	PromptTokens   int              `json:"median_prompt_tokens"`
+	OutputTokens   int              `json:"median_output_tokens"`
+	PeakMovePrompt int              `json:"peak_move_prompt_tokens"`
+	CachedTokens   int              `json:"median_cached_tokens"`
+	Took           time.Duration    `json:"median_took_ns"`
+	MoveTook       time.Duration    `json:"median_move_took_ns"`
+	Cost           provider.NanoUSD `json:"total_cost_nanousd"`
 }
 
 // Report is everything one evaluation produced.
@@ -101,6 +107,7 @@ func summarise(targets []Target, results []RunResult) []ModelSummary {
 	steps := make([][]int, len(out))
 	calls := make([][]int, len(out))
 	prompt := make([][]int, len(out))
+	cached := make([][]int, len(out))
 	took := make([][]time.Duration, len(out))
 
 	for _, res := range results {
@@ -130,11 +137,14 @@ func summarise(targets []Target, results []RunResult) []ModelSummary {
 		calls[i] = append(calls[i], res.Metrics.Calls())
 		prompt[i] = append(prompt[i], res.Metrics.PromptTokens)
 		took[i] = append(took[i], res.Metrics.Took)
+		cached[i] = append(cached[i], res.Metrics.CachedTokens)
+		s.PeakMovePrompt = max(s.PeakMovePrompt, res.Metrics.PeakMovePrompt)
 	}
 	for i := range out {
 		out[i].Steps = medianInt(steps[i])
 		out[i].Calls = medianInt(calls[i])
 		out[i].PromptTokens = medianInt(prompt[i])
+		out[i].CachedTokens = medianInt(cached[i])
 		out[i].Took = medianDuration(took[i])
 	}
 	return out
@@ -155,6 +165,7 @@ func taskSummaries(tasks []Task, results []RunResult) []TaskSummary {
 		moves  = make([][]int, len(out))
 		prompt = make([][]int, len(out))
 		output = make([][]int, len(out))
+		cached = make([][]int, len(out))
 		took   = make([][]time.Duration, len(out))
 		plan   = make([][]time.Duration, len(out))
 	)
@@ -179,6 +190,8 @@ func taskSummaries(tasks []Task, results []RunResult) []TaskSummary {
 		moves[i] = append(moves[i], m.MoveCalls)
 		prompt[i] = append(prompt[i], m.PromptTokens)
 		output[i] = append(output[i], m.OutputTokens)
+		cached[i] = append(cached[i], m.CachedTokens)
+		t.PeakMovePrompt = max(t.PeakMovePrompt, m.PeakMovePrompt)
 		took[i] = append(took[i], m.Took)
 		plan[i] = append(plan[i], m.MoveTook)
 	}
@@ -189,6 +202,7 @@ func taskSummaries(tasks []Task, results []RunResult) []TaskSummary {
 		out[i].MoveCalls = medianInt(moves[i])
 		out[i].PromptTokens = medianInt(prompt[i])
 		out[i].OutputTokens = medianInt(output[i])
+		out[i].CachedTokens = medianInt(cached[i])
 		out[i].Took = medianDuration(took[i])
 		out[i].MoveTook = medianDuration(plan[i])
 	}
@@ -220,25 +234,25 @@ func WriteTable(w io.Writer, r Report) {
 	_, _ = fmt.Fprintf(w, ". total cost $%s\n\n", r.TotalCost().Decimal().StringFixed(4))
 
 	tw = tabwriter.NewWriter(w, 2, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "model\tpassed\tsteps\tcalls\tprompt\ttime\tcost\terrors\tskipped")
+	_, _ = fmt.Fprintln(tw, "model\tpassed\tsteps\tcalls\tprompt\tpeak\tcached\ttime\tcost\terrors\tskipped")
 	for _, m := range r.Models {
 		if m.Skip != "" && m.Passed+m.Failed == 0 {
-			_, _ = fmt.Fprintf(tw, "%s\tskip: %s\t\t\t\t\t\t\t\n", m.Model, m.Skip)
+			_, _ = fmt.Fprintf(tw, "%s\tskip: %s\t\t\t\t\t\t\t\t\t\n", m.Model, m.Skip)
 			continue
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%d/%d\t%d\t%d\t%d\t%s\t$%s\t%d\t%d\n",
-			m.Model, m.Passed, m.Passed+m.Failed, m.Steps, m.Calls, m.PromptTokens,
+		_, _ = fmt.Fprintf(tw, "%s\t%d/%d\t%d\t%d\t%d\t%d\t%d\t%s\t$%s\t%d\t%d\n",
+			m.Model, m.Passed, m.Passed+m.Failed, m.Steps, m.Calls, m.PromptTokens, m.PeakMovePrompt, m.CachedTokens,
 			secs(m.Took), m.TotalCost.Decimal().StringFixed(4), m.Errors, m.Skipped)
 	}
 	_ = tw.Flush()
 
 	_, _ = fmt.Fprintln(w, "\nper task (medians over every model):")
 	tw = tabwriter.NewWriter(w, 2, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "task\tpassed\tsteps\tgen\tdecide\tmoves\tprompt\toutput\tmove\ttime\tcost")
+	_, _ = fmt.Fprintln(tw, "task\tpassed\tsteps\tgen\tdecide\tmoves\tprompt\tpeak\tcached\toutput\tmove\ttime\tcost")
 	for _, t := range r.Tasks {
-		_, _ = fmt.Fprintf(tw, "%s\t%d/%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t$%s\n",
+		_, _ = fmt.Fprintf(tw, "%s\t%d/%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t$%s\n",
 			t.Task, t.Passed, t.Runs, t.Steps, t.Generative, t.Decisions, t.MoveCalls,
-			t.PromptTokens, t.OutputTokens, secs(t.MoveTook), secs(t.Took), t.Cost.Decimal().StringFixed(4))
+			t.PromptTokens, t.PeakMovePrompt, t.CachedTokens, t.OutputTokens, secs(t.MoveTook), secs(t.Took), t.Cost.Decimal().StringFixed(4))
 	}
 	_ = tw.Flush()
 
@@ -371,4 +385,22 @@ func secs(d time.Duration) string {
 
 func indent(s string) string {
 	return strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n    ")
+}
+
+// progressLine is one finished run, for Options.Progress: where the evaluation
+// is, the verdict, and the numbers this work watches, then why a run that did
+// not pass failed.
+func progressLine(res RunResult, n, total int) string {
+	m := res.Metrics
+	s := fmt.Sprintf("[%d/%d] %s / %s run %d: %s · %s · %d moves · peak %d tok · $%s",
+		n, total, res.Model, res.Task, res.Run, res.Status, secs(m.Took), m.MoveCalls,
+		m.PeakMovePrompt, m.Cost.Decimal().StringFixed(4))
+	switch res.Status {
+	case StatusFail:
+		s += " — " + strings.Join(res.Verdict.Reasons, "; ")
+	case StatusError, StatusSkip:
+		s += " — " + strings.SplitN(res.Error, "\n", 2)[0]
+	case StatusPass:
+	}
+	return s
 }

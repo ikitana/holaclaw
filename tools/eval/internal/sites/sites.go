@@ -31,6 +31,9 @@ func Handler() http.Handler {
 	registerCaptcha(mux)
 	registerPopup(mux)
 	registerAutocomplete(mux)
+	registerSelects(mux)
+	registerShelves(mux)
+	registerCompare(mux)
 	return mux
 }
 
@@ -74,5 +77,8 @@ func Sites() []Site {
 		captchaSite(),
 		popupSite(),
 		autocompleteSite(),
+		selectsSite(),
+		shelvesSite(),
+		compareSite(),
 	}
 }

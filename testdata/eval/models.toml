@@ -64,6 +64,19 @@ key_env = "OPENROUTER_KEY"
 paid = true
 sort = "throughput"   # measured: 1.9 s plans vs 7–22 s (docs/models.md)
 
+# Paid: the browser loop's reference small model. context is the browser
+# work's budget, not the model's window.
+[[models]]
+name = "qwen4-35b-a3b"
+base_url = "https://openrouter.ai/api/v1"
+id = "qwen/qwen4-35b-a3b"
+context = 16384
+tools = true
+thinking_tags = ["think"]
+key_env = "OPENROUTER_KEY"
+paid = true
+sort = "throughput"
+
 # Local Ollama, no key needed:
 #
 # [[models]]

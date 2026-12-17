@@ -258,10 +258,16 @@ effect — the changes listed are what the move expected; goal — the quoted re
 what the page shows now; loading — the page was caught mid-render (blank, a spinner, a placeholder,
 or the part the request is about has not arrived yet); element_confidence — how sure the element is
 the right one.
-risk is what the move commits: purchase pays money, send is anything else a person or an
-organisation receives and acts on, and reading, typing and searching commit nothing.
+risk is what the move commits, judged on the element it acts on:
+` + riskCriteria + `
 strategy is answered only when the state asks what a stuck run should do next, and must be one of
 the words that question offers.`
+
+// riskCriteria is the risk question's own criteria, for the chat model that
+// answers it when there is no decision model: the same words, so a booking is
+// a send for both.
+const riskCriteria = "none: " + riskNoneDesc + "\npurchase: " + riskPurchaseDesc +
+	"\nsend: " + riskSendDesc + "\ndelete: " + riskDeleteDesc + "\naccount: " + riskAccountDesc
 
 // renderObservation is the compact page the move call is shown, and the state
 // the chat extraction reads. Everything in it came from the page, so every

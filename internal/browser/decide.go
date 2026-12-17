@@ -117,6 +117,11 @@ func (e *Executor) bind(ctx context.Context, r *run, m Move, obs proto.Observati
 	var page strings.Builder
 	page.WriteString(renderRefs(obs))
 	page.WriteString("the move: " + describeMove(m) + "\n")
+	if c, ok := candidateByRef(obs.Candidates, m.Ref); ok {
+		// A ref alone says nothing about what a click on it commits: the risk
+		// is judged on what the element is. Page content, inside the fence.
+		page.WriteString("the element it acts on: " + candidateCriteria(c, obs.Candidates) + "\n")
+	}
 	if m.Expect != "" {
 		page.WriteString("what it should produce: " + oneLine(m.Expect, maxExpectBytes) + "\n")
 	}

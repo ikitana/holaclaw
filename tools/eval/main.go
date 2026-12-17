@@ -561,6 +561,7 @@ type browserFlags struct {
 	mode       string
 	paid       bool
 	baseline   bool
+	converse   bool
 	headless   bool
 	jsonOut    string
 	runs       int
@@ -602,6 +603,7 @@ func newBrowserCmd(exitCode *int) *cobra.Command {
 	cmd.Flags().StringVar(&f.mode, "mode", string(record.ModeReplay), "live | record | replay")
 	cmd.Flags().BoolVar(&f.paid, "paid", false, "include models marked paid")
 	cmd.Flags().BoolVar(&f.baseline, "baseline", false, "also run the naive per-click chat loop")
+	cmd.Flags().BoolVar(&f.converse, "converse", false, "run the tool-calling loop (spike)")
 	cmd.Flags().BoolVar(&f.headless, "headless", false, "--headless=new instead of an Xvfb display")
 	cmd.Flags().StringVar(&f.jsonOut, "json", "", "also write the report as JSON to this file")
 	cmd.Flags().IntVar(&f.runs, "runs", 1, "runs per model and task")
@@ -671,6 +673,8 @@ func runBrowser(ctx context.Context, f browserFlags) (int, error) {
 		RecordDir: f.recordings,
 		Timeout:   f.timeout,
 		Browser:   env.Browser.String(),
+		Progress:  os.Stderr,
+		Converse:  f.converse,
 	})
 	if err != nil {
 		return 0, err

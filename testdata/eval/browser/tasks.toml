@@ -51,3 +51,12 @@ name = "popup"
 
 [[tasks]]
 name = "autocomplete" # one-way, so the round-trip's second table isn't a second right answer
+
+[[tasks]]
+name = "selects" # native <select> boxes; the second is filled in by the page once the first is chosen
+
+[[tasks]]
+name = "shelves" # the category link is past what one shortlist holds
+
+[[tasks]]
+name = "compare" # the answer is put together from several pages, not read off the last one

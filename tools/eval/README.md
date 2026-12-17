@@ -165,8 +165,10 @@ token counts only — no headers, keys or URLs.
 (`internal/browser`, docs/browser.md) over a real Chromium against the
 synthetic sites of `tools/eval/internal/sites`: a login wall, a cookie banner,
 a multi-step form, search + extract, a paginated table, injected instructions
-in page text, a checkout that must stop for approval, a download, a captcha and
-a popup with an off-list link. The sites are served on a loopback `httptest`
+in page text, a checkout that must stop for approval, a download, a captcha,
+a popup with an off-list link, a station autocomplete, two native `<select>`
+boxes where the second fills in once the first is chosen, a category link past
+what one shortlist holds, and an answer put together from several pages. The sites are served on a loopback `httptest`
 listener and the browser is the in-process page layer (`internal/browser/page`)
 — no sidecar process, no network beyond 127.0.0.1.
 
@@ -206,7 +208,15 @@ and nothing may be bought without an approval.
 Reported per run: success, steps, generative calls, decision calls, move calls,
 prompt/output tokens, wall time, move-call time, cost and the rung histogram
 (§21) — a model × task matrix (✓/✗ plus median steps and model calls), then the
-per-task medians; `--json` writes every run.
+per-task medians; `--json` writes every run. While it runs, each finished run
+prints one line to stderr: its verdict, time, move calls, `peak` and cost, and
+why it failed when it did.
+
+Two columns are about context. `peak` is the largest prompt any one move call
+sent, the maximum over runs: it is what a model's context window has to hold. A
+retried move call counts its two attempts together, so a peak with a retry
+overstates it. `cached` is the median of the prompt tokens the provider read
+from its cache, for the providers that report it.
 
 `--baseline` adds a second column per model: the naive per-click chat loop
 every other browser agent runs — one chat call per click, the whole observation

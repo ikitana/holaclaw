@@ -372,3 +372,7 @@ func absURL(base *url.URL, href string) string {
 	}
 	return u.String()
 }
+
+// HTMLToMarkdown is htmlToMarkdown for the browser executor's read tool.
+// SPIKE: the converter moves to a package both can import.
+func HTMLToMarkdown(doc string, base *url.URL) string { return htmlToMarkdown(doc, base) }

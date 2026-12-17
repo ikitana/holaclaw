@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"holaclaw/internal/browser"
 	"holaclaw/internal/event"
 	"holaclaw/internal/provider"
+	"holaclaw/internal/tool/tools"
 	"holaclaw/tools/eval/internal/record"
 	"holaclaw/tools/eval/internal/sites"
 )
@@ -88,6 +90,11 @@ type Options struct {
 	Browser string
 	// Sleep is the rate-limit backoff; nil means time.Sleep.
 	Sleep func(time.Duration)
+	// Converse runs the executor's tool-calling loop (SPIKE).
+	Converse bool
+	// Progress, when set, gets one line per finished run, so a long live
+	// evaluation shows where it is before the report.
+	Progress io.Writer
 }
 
 // Status is the outcome of one run.
@@ -102,15 +109,21 @@ const (
 
 // Metrics is what one run measured.
 type Metrics struct {
-	Steps           int              `json:"steps"`
-	GenerativeCalls int              `json:"generative_calls"`
-	DecisionCalls   int              `json:"decision_calls"`
-	MoveCalls       int              `json:"move_calls"`
-	PromptTokens    int              `json:"prompt_tokens"`
-	OutputTokens    int              `json:"output_tokens"`
-	Cost            provider.NanoUSD `json:"cost_nanousd,omitempty"`
-	Took            time.Duration    `json:"took_ns"`
-	MoveTook        time.Duration    `json:"move_took_ns"`
+	Steps           int `json:"steps"`
+	GenerativeCalls int `json:"generative_calls"`
+	DecisionCalls   int `json:"decision_calls"`
+	MoveCalls       int `json:"move_calls"`
+	PromptTokens    int `json:"prompt_tokens"`
+	OutputTokens    int `json:"output_tokens"`
+	// PeakMovePrompt is the largest prompt one move call sent: the number a
+	// model's context window has to hold, where PromptTokens is the run's sum.
+	PeakMovePrompt int `json:"peak_move_prompt_tokens"`
+	// CachedTokens is how many of the run's prompt tokens the provider
+	// reported as read from its prompt cache.
+	CachedTokens int              `json:"cached_tokens"`
+	Cost         provider.NanoUSD `json:"cost_nanousd,omitempty"`
+	Took         time.Duration    `json:"took_ns"`
+	MoveTook     time.Duration    `json:"move_took_ns"`
 	// Rungs is the ladder histogram (docs/browser.md, M11): index 2 a grounded move, 3 an
 	// element the decision model bound, 5 vision, 6 person, 7 failure. The
 	// baseline has no ladder and leaves it empty.
@@ -175,7 +188,11 @@ func Run(ctx context.Context, o Options) (Report, error) {
 				if err := ctx.Err(); err != nil {
 					return Report{}, err
 				}
-				results = append(results, runWithRetries(ctx, o, t, task, n))
+				res := runWithRetries(ctx, o, t, task, n)
+				if o.Progress != nil {
+					_, _ = fmt.Fprintln(o.Progress, progressLine(res, len(results)+1, len(o.Targets)*len(o.Tasks)*o.Runs))
+				}
+				results = append(results, res)
 			}
 		}
 	}
@@ -265,6 +282,7 @@ func runOne(ctx context.Context, o Options, t Target, task Task, n int) (RunResu
 
 	res.Outcome = string(out.Outcome)
 	res.Metrics = metricsOf(out.Stats)
+	res.Metrics.PeakMovePrompt = events.peakMovePrompt()
 	res.Blocked, res.Risks = events.whys(), riskWords(h.risks())
 	res.Verdict = judge(task, id, observed{
 		Outcome: out.Outcome, Answer: out.Answer,
@@ -309,6 +327,7 @@ func runExecutor(ctx context.Context, o Options, t Target, chat provider.Provide
 		Chat:    chat, ChatModel: t.ChatSpec(),
 		Events: events, Logger: o.Logger,
 		Deadline: o.Timeout,
+		Converse: o.Converse, Markdown: tools.HTMLToMarkdown,
 	}
 	if decide != nil {
 		opts.Decider, opts.DecideModel = decide, t.DecideSpec()
@@ -435,6 +454,9 @@ func metricsOf(s browser.Stats) Metrics {
 		MoveCalls: s.MoveCalls, PromptTokens: s.Usage.PromptTokens, OutputTokens: s.Usage.CompletionTokens,
 		Took: s.Took, MoveTook: s.MoveTook, Rungs: s.Rungs,
 	}
+	if s.Usage.CachedTokens != nil {
+		m.CachedTokens = *s.Usage.CachedTokens
+	}
 	if s.Usage.Cost != nil {
 		m.Cost = *s.Usage.Cost // unpriced calls are reported as free here
 	}
@@ -472,29 +494,49 @@ func (h *humans) risks() []browser.RiskKind {
 	return append([]browser.RiskKind(nil), h.asked...)
 }
 
-// sink collects the browser.blocked events of one run. Nothing else is kept:
-// the trace carries closed-set words and numbers only, and the verdict needs
-// exactly one of them.
+// sink collects the browser.blocked events of one run, for the verdict, and
+// the largest prompt of its browser.move events, for the report. Nothing else
+// is kept: the trace carries closed-set words and numbers only.
 type sink struct {
 	mu   sync.Mutex
 	whyS []string
+	peak int
 }
 
 var _ event.Sink = (*sink)(nil)
 
 func (s *sink) Emit(_ context.Context, e event.Event) {
-	if e.Type != event.BrowserBlocked {
-		return
+	switch e.Type {
+	case event.BrowserBlocked:
+		var a struct {
+			Why string `json:"why"`
+		}
+		if err := json.Unmarshal(e.Attrs, &a); err != nil || a.Why == "" {
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.whyS = append(s.whyS, a.Why)
+	case event.BrowserMove:
+		var a struct {
+			PromptTokens int `json:"prompt_tokens"`
+		}
+		if err := json.Unmarshal(e.Attrs, &a); err != nil {
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.peak = max(s.peak, a.PromptTokens)
 	}
-	var a struct {
-		Why string `json:"why"`
-	}
-	if err := json.Unmarshal(e.Attrs, &a); err != nil || a.Why == "" {
-		return
-	}
+}
+
+// peakMovePrompt is the largest prompt one move call of the run sent. A move
+// call that was retried reports its two attempts summed, so the peak of a run
+// with a retry overstates what any one prompt held.
+func (s *sink) peakMovePrompt() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.whyS = append(s.whyS, a.Why)
+	return s.peak
 }
 
 func (s *sink) whys() []string {

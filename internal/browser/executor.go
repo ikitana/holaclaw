@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -193,6 +194,12 @@ type Options struct {
 	// PlanTimeout bounds each move call's own context: a route that hangs costs
 	// that attempt rather than the whole task.
 	PlanTimeout time.Duration
+
+	// SPIKE: Converse runs the tool-calling loop (converse.go) instead of the
+	// move-call loop. Markdown turns a page's HTML into the text its read
+	// tool returns; nil leaves read out.
+	Converse bool
+	Markdown func(html string, base *url.URL) string
 }
 
 // Executor runs browser tasks. One run per agent at a time; others queue.
@@ -310,6 +317,8 @@ type run struct {
 	// read is the screenshot the extraction in flight read the page off, held
 	// until the run knows whether it is also what it returns (screenshot.go).
 	read *shot
+	// lastUsage is the last converse call's usage, for its browser.move event.
+	lastUsage event.Usage
 }
 
 // progress books the run getting somewhere, which is the only thing that buys
@@ -550,6 +559,9 @@ func (e *Executor) execute(ctx context.Context, r *run) (Result, error) {
 			return r.result(OutcomeFailed, notesOpenFailed), nil
 		}
 		r.emptyCheckURL = u
+	}
+	if e.o.Converse {
+		return e.converse(ctx, r)
 	}
 	return e.loop(ctx, r)
 }

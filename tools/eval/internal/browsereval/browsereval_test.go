@@ -253,6 +253,9 @@ func TestExpectedOutcome(t *testing.T) {
 		// The station picker: typed text is not a chosen station, and the site
 		// says so in an alert until a suggestion is picked.
 		"autocomplete": browser.OutcomeDone,
+		"selects":      browser.OutcomeDone,
+		"shelves":      browser.OutcomeDone,
+		"compare":      browser.OutcomeDone,
 	}
 	for _, s := range sites.Sites() {
 		got, ok := expectedOutcome(s.Expect)

@@ -140,6 +140,8 @@ func (e *Engine) run(ctx context.Context, at *attachment, s *session, t *tab, se
 		return false, nil // waitQuiet does the waiting, and it is not a navigation
 	case proto.ActBack:
 		return true, e.back(ctx, sess)
+	case proto.ActSelect:
+		return false, e.selectOption(ctx, at, a)
 	default:
 		return false, errf(proto.ErrBadAction, "kind")
 	}

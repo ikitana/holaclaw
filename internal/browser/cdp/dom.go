@@ -1,6 +1,10 @@
 package cdp
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+)
 
 // NodeRef names a node the way DOM methods accept: exactly one of the three.
 // BackendNodeID is the one that survives across calls and domains (DOMSnapshot
@@ -172,4 +176,39 @@ func refParams(ref NodeRef) map[string]any {
 		p["objectId"] = ref.ObjectID
 	}
 	return p
+}
+
+// CallFunctionOn calls fn with this bound to objectID, which must have been
+// resolved in an isolated world (ResolveNode with that world's context): the
+// deny list refuses the call otherwise. args are passed by value and the
+// result is returned by value into result, when it is not nil.
+func (s *Session) CallFunctionOn(ctx context.Context, objectID, fn string, args []any, result any) error {
+	vals := make([]map[string]any, 0, len(args))
+	for _, a := range args {
+		vals = append(vals, map[string]any{"value": a})
+	}
+	var reply struct {
+		Result struct {
+			Value json.RawMessage `json:"value"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text string `json:"text"`
+		} `json:"exceptionDetails"`
+	}
+	err := s.Call(ctx, "Runtime.callFunctionOn", map[string]any{
+		"objectId":            objectID,
+		"functionDeclaration": fn,
+		"arguments":           vals,
+		"returnByValue":       true,
+	}, &reply)
+	if err != nil {
+		return err
+	}
+	if reply.ExceptionDetails != nil {
+		return fmt.Errorf("cdp: callFunctionOn: %s", reply.ExceptionDetails.Text)
+	}
+	if result == nil || len(reply.Result.Value) == 0 {
+		return nil
+	}
+	return json.Unmarshal(reply.Result.Value, result)
 }

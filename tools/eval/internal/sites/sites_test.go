@@ -574,3 +574,77 @@ func TestAutocompleteRoundTripShowsBothTables(t *testing.T) {
 		t.Fatalf("round-trip results missing return table/price: %s", body)
 	}
 }
+
+// The search page's boxes are native selects, the tag box disabled and empty
+// until the page's script fills it, and the results page refuses a search
+// without both values.
+func TestSelectsNeedsBothValues(t *testing.T) {
+	srv, client := newTestServer(t)
+	_, body := get(t, client, srv.URL+withRun("/selects/", "r1"))
+	for _, want := range []string{`<select id="author"`, `<select id="tag" name="tag" disabled>`, selectTarget.Author} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("search page lacks %q", want)
+		}
+	}
+	_, body = get(t, client, srv.URL+"/selects/results?run=r1&author="+strings.ReplaceAll(selectTarget.Author, " ", "+"))
+	if !strings.Contains(body, "Choose both") || strings.Contains(body, selectTarget.Text) {
+		t.Fatalf("a search without a tag was answered: %q", body)
+	}
+	_, body = get(t, client, srv.URL+"/selects/results?run=r1&author="+
+		strings.ReplaceAll(selectTarget.Author, " ", "+")+"&tag="+selectTarget.Tag)
+	if !strings.Contains(body, selectTarget.Text) || !selectsSite().Answer.MatchString(body) {
+		t.Fatalf("the search did not return the target quote: %q", body)
+	}
+}
+
+// The home page lists every category, the target among the last, and only the
+// book's own page carries its code and stock.
+func TestShelvesCategoryAndBook(t *testing.T) {
+	srv, client := newTestServer(t)
+	_, body := get(t, client, srv.URL+withRun("/shelves/", "r1"))
+	if n := strings.Count(body, "<li><a href="); n != len(shelfCategories) {
+		t.Fatalf("home lists %d categories, want %d", n, len(shelfCategories))
+	}
+	_, body = get(t, client, srv.URL+withRun("/shelves/poetry/", "r1"))
+	if !strings.Contains(body, shelfTargetBook) {
+		t.Fatalf("the category page lacks %q", shelfTargetBook)
+	}
+	code := shelfCode(shelfTargetCategory, shelfTargetBook)
+	if strings.Contains(body, code) {
+		t.Fatal("the category page shows the book's code")
+	}
+	_, body = get(t, client, srv.URL+withRun("/shelves/poetry/lanterns-over-still-water", "r1"))
+	if !shelvesSite().Answer.MatchString(body) {
+		t.Fatalf("the book page does not match the answer pattern: %q", body)
+	}
+	resp, _ := get(t, client, srv.URL+withRun("/shelves/nowhere/", "r1"))
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown category: status %d, want 404", resp.StatusCode)
+	}
+}
+
+// The list carries no prices; each kettle's page carries its own, and the
+// answer pattern holds only for the cheapest.
+func TestCompareListAndItems(t *testing.T) {
+	srv, client := newTestServer(t)
+	_, body := get(t, client, srv.URL+withRun("/compare/", "r1"))
+	for _, k := range compareKettles {
+		if !strings.Contains(body, k.Name) || strings.Contains(body, k.Price) {
+			t.Fatalf("the list should name %q without its price: %q", k.Name, body)
+		}
+	}
+	answer := compareSite().Answer
+	for i, k := range compareKettles {
+		_, page := get(t, client, srv.URL+withRun("/compare/"+k.Slug, "r1"))
+		if !strings.Contains(page, k.Price) {
+			t.Fatalf("%s page lacks its price", k.Name)
+		}
+		if got := answer.MatchString(page); got != (i == 0) {
+			t.Fatalf("%s page: answer pattern matched %t", k.Name, got)
+		}
+	}
+	resp, _ := get(t, client, srv.URL+withRun("/compare/nothing", "r1"))
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown kettle: status %d, want 404", resp.StatusCode)
+	}
+}
