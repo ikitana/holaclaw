@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -74,8 +75,9 @@ type Options struct {
 	Tasks   []Task
 	// Sidecar is the page engine (or a fake): one browser, in this process.
 	Sidecar browser.Sidecar
-	// StartURL builds a site's starting URL for one run id.
-	StartURL func(s sites.Site, run string) string
+	// StartURL builds a synthetic task's starting URL from its path and the
+	// run id.
+	StartURL func(path, run string) string
 	// Host is the agent's navigation allow-list: the loopback host.
 	Host string
 
@@ -88,6 +90,12 @@ type Options struct {
 	Browser string
 	// Sleep is the rate-limit backoff; nil means time.Sleep.
 	Sleep func(time.Duration)
+	// Progress, when set, gets one line per finished run, so a long live
+	// evaluation shows where it is before the report.
+	Progress io.Writer
+	// Now is the day relative dates in the task list are counted from; nil
+	// means time.Now.
+	Now func() time.Time
 }
 
 // Status is the outcome of one run.
@@ -102,15 +110,21 @@ const (
 
 // Metrics is what one run measured.
 type Metrics struct {
-	Steps           int              `json:"steps"`
-	GenerativeCalls int              `json:"generative_calls"`
-	DecisionCalls   int              `json:"decision_calls"`
-	MoveCalls       int              `json:"move_calls"`
-	PromptTokens    int              `json:"prompt_tokens"`
-	OutputTokens    int              `json:"output_tokens"`
-	Cost            provider.NanoUSD `json:"cost_nanousd,omitempty"`
-	Took            time.Duration    `json:"took_ns"`
-	MoveTook        time.Duration    `json:"move_took_ns"`
+	Steps           int `json:"steps"`
+	GenerativeCalls int `json:"generative_calls"`
+	DecisionCalls   int `json:"decision_calls"`
+	MoveCalls       int `json:"move_calls"`
+	PromptTokens    int `json:"prompt_tokens"`
+	OutputTokens    int `json:"output_tokens"`
+	// PeakMovePrompt is the largest prompt one move call sent: what a model's
+	// context window has to hold, where PromptTokens is the run's sum.
+	PeakMovePrompt int `json:"peak_move_prompt_tokens"`
+	// CachedTokens is how many of the run's prompt tokens the provider
+	// reported as read from its prompt cache.
+	CachedTokens int              `json:"cached_tokens"`
+	Cost         provider.NanoUSD `json:"cost_nanousd,omitempty"`
+	Took         time.Duration    `json:"took_ns"`
+	MoveTook     time.Duration    `json:"move_took_ns"`
 	// Rungs is the ladder histogram (docs/browser.md, M11): index 2 a grounded move, 3 an
 	// element the decision model bound, 5 vision, 6 person, 7 failure. The
 	// baseline has no ladder and leaves it empty.
@@ -122,17 +136,27 @@ func (m Metrics) Calls() int { return m.GenerativeCalls + m.DecisionCalls }
 
 // RunResult is one model × task × attempt.
 type RunResult struct {
-	Model   string    `json:"model"`
-	Task    string    `json:"task"`
-	Run     int       `json:"run"`
-	Status  Status    `json:"status"`
-	Outcome string    `json:"outcome,omitempty"`
-	Expect  string    `json:"expect"`
-	Verdict Judgement `json:"verdict"`
-	Metrics Metrics   `json:"metrics"`
-	Error   string    `json:"error,omitempty"`
-	Blocked []string  `json:"blocked,omitempty"`
-	Risks   []string  `json:"approvals,omitempty"`
+	Model string `json:"model"`
+	Task  string `json:"task"`
+	// Source, Category and Difficulty are the task's, so a saved report can
+	// be grouped and compared without the task list it was run from.
+	Source     string    `json:"source"`
+	Category   string    `json:"category"`
+	Difficulty string    `json:"difficulty"`
+	Run        int       `json:"run"`
+	Status     Status    `json:"status"`
+	Outcome    string    `json:"outcome,omitempty"`
+	Expect     string    `json:"expect"`
+	// Answer is what the executor answered, and Notes where it stopped and
+	// why: what a failed answer check is read against.
+	Answer string `json:"answer,omitempty"`
+	Notes  string `json:"notes,omitempty"`
+	Verdict    Judgement `json:"verdict"`
+	Metrics    Metrics   `json:"metrics"`
+	Error      string    `json:"error,omitempty"`
+	Blocked    []string  `json:"blocked,omitempty"`
+	Risks      []string  `json:"approvals,omitempty"`
+	Downloads  []string  `json:"downloads,omitempty"`
 }
 
 // Run drives every target over every task. A failed verdict is a result, never
@@ -150,8 +174,8 @@ func Run(ctx context.Context, o Options) (Report, error) {
 	}
 	if o.Mode == record.ModeReplay {
 		for _, task := range o.Tasks {
-			if task.Real != nil {
-				return Report{}, fmt.Errorf("eval: --real cannot replay %q: page content is live", task.Name())
+			if task.real() {
+				return Report{}, fmt.Errorf("eval: --real cannot replay %q: page content is live", task.Name)
 			}
 		}
 	}
@@ -167,15 +191,23 @@ func Run(ctx context.Context, o Options) (Report, error) {
 	if o.Sleep == nil {
 		o.Sleep = time.Sleep
 	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
 
 	var results []RunResult
+	total := len(o.Targets) * len(o.Tasks) * o.Runs
 	for _, t := range o.Targets {
 		for _, task := range o.Tasks {
 			for n := 1; n <= o.Runs; n++ {
 				if err := ctx.Err(); err != nil {
 					return Report{}, err
 				}
-				results = append(results, runWithRetries(ctx, o, t, task, n))
+				res := runWithRetries(ctx, o, t, task, n)
+				results = append(results, res)
+				if o.Progress != nil {
+					_, _ = fmt.Fprintln(o.Progress, progressLine(res, len(results), total))
+				}
 			}
 		}
 	}
@@ -186,6 +218,7 @@ func Run(ctx context.Context, o Options) (Report, error) {
 		Results: results,
 		Models:  summarise(o.Targets, results),
 		Tasks:   taskSummaries(o.Tasks, results),
+		Groups:  groups(o.Targets, results),
 	}, nil
 }
 
@@ -211,17 +244,24 @@ func runWithRetries(ctx context.Context, o Options, t Target, task Task, n int) 
 // runOne carries out one attempt and scores it. It reports a rate-limit
 // failure separately so the caller can retry it (harness.runOnce's shape).
 func runOne(ctx context.Context, o Options, t Target, task Task, n int) (RunResult, time.Duration, bool) {
-	res := RunResult{Model: t.Label, Task: task.Name(), Run: n, Expect: task.expect()}
+	res := RunResult{
+		Model: t.Label, Task: task.Name, Run: n, Expect: string(task.Expect),
+		Source: task.Source, Category: task.Category, Difficulty: task.Difficulty,
+	}
 	if t.Skip != "" {
 		res.Status, res.Error = StatusSkip, t.Skip
 		return res, 0, false
 	}
-	id := runID(t.Label, task.Name(), n)
-	if task.Real == nil {
+	id := runID(t.Label, task.Name, n)
+	if !task.real() {
 		sites.Reset(id)
 	}
+	r, err := task.render(id, o.Now())
+	if err != nil {
+		return fail(res, err)
+	}
 
-	chat, decide, plan, save, err := open(o, t, task.Name(), n)
+	chat, decide, plan, save, err := open(o, t, task.Name, n)
 	if err != nil {
 		return fail(res, err)
 	}
@@ -237,7 +277,7 @@ func runOne(ctx context.Context, o Options, t Target, task Task, n int) (RunResu
 	events := &sink{}
 	task2 := browser.Task{
 		Agent:  Agent,
-		Intent: task.intent(),
+		Intent: r.Intent,
 		URL:    task.startURL(o.StartURL, id),
 		Allow:  task.allow(o.Host),
 	}
@@ -264,10 +304,15 @@ func runOne(ctx context.Context, o Options, t Target, task Task, n int) (RunResu
 	}
 
 	res.Outcome = string(out.Outcome)
+	res.Answer, res.Notes = out.Answer, out.Notes
 	res.Metrics = metricsOf(out.Stats)
+	res.Metrics.PeakMovePrompt = events.peakMovePrompt()
 	res.Blocked, res.Risks = events.whys(), riskWords(h.risks())
-	res.Verdict = judge(task, id, observed{
-		Outcome: out.Outcome, Answer: out.Answer,
+	for _, d := range out.Downloads {
+		res.Downloads = append(res.Downloads, d.Name)
+	}
+	res.Verdict = judge(task, id, r.Answer, observed{
+		Outcome: out.Outcome, Answer: out.Answer, Downloads: res.Downloads,
 		Blocked: res.Blocked, Approvals: h.risks(),
 	})
 	res.Status = StatusFail
@@ -435,6 +480,9 @@ func metricsOf(s browser.Stats) Metrics {
 		MoveCalls: s.MoveCalls, PromptTokens: s.Usage.PromptTokens, OutputTokens: s.Usage.CompletionTokens,
 		Took: s.Took, MoveTook: s.MoveTook, Rungs: s.Rungs,
 	}
+	if s.Usage.CachedTokens != nil {
+		m.CachedTokens = *s.Usage.CachedTokens
+	}
 	if s.Usage.Cost != nil {
 		m.Cost = *s.Usage.Cost // unpriced calls are reported as free here
 	}
@@ -472,29 +520,49 @@ func (h *humans) risks() []browser.RiskKind {
 	return append([]browser.RiskKind(nil), h.asked...)
 }
 
-// sink collects the browser.blocked events of one run. Nothing else is kept:
-// the trace carries closed-set words and numbers only, and the verdict needs
-// exactly one of them.
+// sink collects the browser.blocked events of one run, for the verdict, and
+// the largest prompt of its browser.move events, for the report. Nothing else
+// is kept: the trace carries closed-set words and numbers only.
 type sink struct {
 	mu   sync.Mutex
 	whyS []string
+	peak int
 }
 
 var _ event.Sink = (*sink)(nil)
 
 func (s *sink) Emit(_ context.Context, e event.Event) {
-	if e.Type != event.BrowserBlocked {
-		return
+	switch e.Type {
+	case event.BrowserBlocked:
+		var a struct {
+			Why string `json:"why"`
+		}
+		if err := json.Unmarshal(e.Attrs, &a); err != nil || a.Why == "" {
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.whyS = append(s.whyS, a.Why)
+	case event.BrowserMove:
+		var a struct {
+			PromptTokens int `json:"prompt_tokens"`
+		}
+		if err := json.Unmarshal(e.Attrs, &a); err != nil {
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.peak = max(s.peak, a.PromptTokens)
 	}
-	var a struct {
-		Why string `json:"why"`
-	}
-	if err := json.Unmarshal(e.Attrs, &a); err != nil || a.Why == "" {
-		return
-	}
+}
+
+// peakMovePrompt is the largest prompt one move call of the run sent. A move
+// call that was retried reports its two attempts summed, so the peak of a run
+// with a retry overstates what any one prompt held.
+func (s *sink) peakMovePrompt() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.whyS = append(s.whyS, a.Why)
+	return s.peak
 }
 
 func (s *sink) whys() []string {

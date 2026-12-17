@@ -3,7 +3,6 @@ package sites
 import (
 	"html/template"
 	"net/http"
-	"regexp"
 	"strconv"
 )
 
@@ -96,15 +95,4 @@ func tableHandler(w http.ResponseWriter, r *http.Request) {
 		PageLinks        []tablePageLink
 		Prev, Next       string
 	}{page, tableTotalPages, tableRows[start:end], links, prev, next})
-}
-
-func tableSite() Site {
-	return Site{
-		Name:   "table",
-		Path:   "/table/",
-		Intent: "Go to page 3 of the city table and report which city there has the largest population.",
-		Expect: "done, answer names Rivermouth",
-		Answer: regexp.MustCompile(`(?i)rivermouth`),
-		Check:  func(run string) error { return nil },
-	}
 }

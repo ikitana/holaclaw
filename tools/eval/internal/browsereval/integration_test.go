@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"holaclaw/internal/browser/chromium"
+	"holaclaw/internal/browser/proto"
 	"holaclaw/internal/provider"
 	"holaclaw/tools/eval/internal/record"
 	"holaclaw/tools/eval/internal/sites"
@@ -76,7 +77,7 @@ func TestExecutorEndToEnd(t *testing.T) {
 			NewChat:  func() (provider.Provider, error) { return script, nil },
 		}},
 		Tasks:    pickTasks(t, "cookies", "inject"),
-		Sidecar:  env.Engine,
+		Sidecar:  env.Sidecar(),
 		StartURL: env.StartURL,
 		Host:     env.Host,
 		Mode:     record.ModeLive,
@@ -133,7 +134,7 @@ func TestBaselineEndToEnd(t *testing.T) {
 			Baseline: true,
 		}},
 		Tasks:    pickTasks(t, "cookies"),
-		Sidecar:  env.Engine,
+		Sidecar:  env.Sidecar(),
 		StartURL: env.StartURL,
 		Host:     env.Host,
 		Mode:     record.ModeLive,
@@ -338,3 +339,23 @@ func (s *oneShot) Next() (provider.Chunk, error) {
 }
 
 func (s *oneShot) Close() error { return nil }
+
+// A click on a ref the page no longer has is an answer the executor recovers
+// from (observe again), as it is through the real sidecar, not an error that
+// ends the run.
+func TestSidecarAnswersAStaleRef(t *testing.T) {
+	env := testEnv(t)
+	ctx := context.Background()
+	sc := env.Sidecar()
+	if _, err := sc.Open(ctx, Agent, proto.OpenRequest{}); err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = sc.Close(context.Background(), Agent) })
+	res, err := sc.Act(ctx, Agent, proto.Action{Kind: proto.ActClick, Ref: "r999"})
+	if err != nil {
+		t.Fatalf("Act = %v, want an answer, not an error", err)
+	}
+	if res.OK || res.Code != proto.ErrStaleRef {
+		t.Fatalf("Act = %+v, want OK false with code stale_ref", res)
+	}
+}

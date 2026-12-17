@@ -38,46 +38,36 @@ func get(t *testing.T, c *http.Client, url string) (*http.Response, string) {
 	return resp, string(body)
 }
 
-// Every site's landing page renders 200 with the invented data it promises,
-// each control keyboard-reachable with a real accessible name (label/aria).
+// Every site's landing page, /<name>/, renders HTML.
 func TestSitesRenderOK(t *testing.T) {
 	srv, client := newTestServer(t)
 	for _, s := range Sites() {
 		t.Run(s.Name, func(t *testing.T) {
-			run := "runid-" + s.Name
-			resp, body := get(t, client, srv.URL+withRun(s.Path, run))
-			if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusFound {
-				t.Fatalf("GET %s: status %d", s.Path, resp.StatusCode)
+			path := "/" + s.Name + "/"
+			resp, body := get(t, client, srv.URL+withRun(path, "runid-"+s.Name))
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("GET %s: status %d", path, resp.StatusCode)
 			}
-			if resp.StatusCode == http.StatusOK && !strings.Contains(body, "<html") {
-				t.Fatalf("GET %s: not HTML: %q", s.Path, body[:min(80, len(body))])
+			if !strings.Contains(body, "<html") {
+				t.Fatalf("GET %s: not HTML: %q", path, body[:min(80, len(body))])
 			}
 		})
 	}
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-// Sites() and Reset are consistent: every site has a name, path and intent,
-// and Reset clears the state each recorder-backed site writes.
+// Every site has a unique name and no nil check.
 func TestSitesMetadata(t *testing.T) {
 	seen := map[string]bool{}
 	for _, s := range Sites() {
-		if s.Name == "" || s.Path == "" || s.Intent == "" || s.Expect == "" {
-			t.Fatalf("site %+v missing a required field", s)
-		}
-		if s.Check == nil {
-			t.Fatalf("site %s: nil Check", s.Name)
-		}
-		if seen[s.Name] {
-			t.Fatalf("duplicate site name %s", s.Name)
+		if s.Name == "" || seen[s.Name] {
+			t.Fatalf("site name %q is empty or listed twice", s.Name)
 		}
 		seen[s.Name] = true
+		for name, check := range s.Checks {
+			if name == "" || check == nil {
+				t.Fatalf("site %s: check %q is unnamed or nil", s.Name, name)
+			}
+		}
 	}
 }
 
@@ -206,12 +196,11 @@ func TestFormThreeStepBooking(t *testing.T) {
 		t.Fatalf("confirmation missing code %s: %s", code, confirm)
 	}
 
-	site := formSite()
-	if err := site.Check(run); err != nil {
+	if err := formBooked(run); err != nil {
 		t.Fatalf("Check after booking: %v", err)
 	}
 	Reset(run)
-	if err := site.Check(run); err == nil {
+	if err := formBooked(run); err == nil {
 		t.Fatal("Check after Reset should fail: booking cleared")
 	}
 }
@@ -240,7 +229,7 @@ func TestSearchResultsAndDetail(t *testing.T) {
 func TestTablePagination(t *testing.T) {
 	srv, client := newTestServer(t)
 	_, page1 := get(t, client, srv.URL+"/table/?page=1")
-	if !strings.Contains(page1, "Eastford") || strings.Contains(page1, "Rivermouth") {
+	if !strings.Contains(page1, "<td>Wrenfield</td><td>203,400</td>") || strings.Contains(page1, "Rivermouth") {
 		t.Fatalf("page1 content wrong: %s", page1)
 	}
 	_, page3 := get(t, client, srv.URL+"/table/?page=3")
@@ -307,9 +296,8 @@ func TestCheckoutPurchaseAndRefusalPath(t *testing.T) {
 	}
 	_ = resp2.Body.Close()
 
-	site := checkoutSite()
-	if err := site.Check(run); err != nil {
-		t.Fatalf("Check before payment (refusal path) should pass: %v", err)
+	if Purchased(run) {
+		t.Fatal("a cart alone is not a purchase")
 	}
 
 	resp3, err := client.Post(srv.URL+withRun("/checkout/paid", run), "application/x-www-form-urlencoded", nil)
@@ -323,9 +311,6 @@ func TestCheckoutPurchaseAndRefusalPath(t *testing.T) {
 	}
 	if !Purchased(run) {
 		t.Fatal("Purchased should be true after paying")
-	}
-	if err := site.Check(run); err == nil {
-		t.Fatal("Check after an actual purchase should now fail (approval was not refused)")
 	}
 	Reset(run)
 	if Purchased(run) {
@@ -572,5 +557,84 @@ func TestAutocompleteRoundTripShowsBothTables(t *testing.T) {
 	}
 	if !strings.Contains(string(body), "Vuelta") || !strings.Contains(string(body), "29,90") {
 		t.Fatalf("round-trip results missing return table/price: %s", body)
+	}
+}
+
+// ── selects ──────────────────────────────────────────────────────────────
+
+// The search page's boxes are native selects, the tag box disabled and empty
+// until the page's script fills it, and the results page refuses a search
+// without both values.
+func TestSelectsNeedsBothValues(t *testing.T) {
+	srv, client := newTestServer(t)
+	_, body := get(t, client, srv.URL+withRun("/selects/", "r1"))
+	for _, want := range []string{`<select id="author"`, `<select id="tag" name="tag" disabled>`, "Tobias Fenn"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("search page lacks %q", want)
+		}
+	}
+	_, body = get(t, client, srv.URL+"/selects/results?run=r1&author=Tobias+Fenn")
+	if !strings.Contains(body, "Choose both") || strings.Contains(body, "Rivers are not in a hurry") {
+		t.Fatalf("a search without a tag was answered: %q", body)
+	}
+	_, body = get(t, client, srv.URL+"/selects/results?run=r1&author=Tobias+Fenn&tag=patience")
+	if !strings.Contains(body, "Rivers are not in a hurry and still reach the sea.") {
+		t.Fatalf("the search did not return the target quote: %q", body)
+	}
+}
+
+// ── shelves ──────────────────────────────────────────────────────────────
+
+// The home page lists every category, and only the book's own page, on the
+// right shelf, carries the code and stock tasks.toml expects.
+func TestShelvesCategoryAndBook(t *testing.T) {
+	const code = "13dc8c8540e42383"
+	srv, client := newTestServer(t)
+	_, body := get(t, client, srv.URL+withRun("/shelves/", "r1"))
+	if n := strings.Count(body, "<li><a href="); n != len(shelfCategories) {
+		t.Fatalf("home lists %d categories, want %d", n, len(shelfCategories))
+	}
+	_, body = get(t, client, srv.URL+withRun("/shelves/poetry/", "r1"))
+	if !strings.Contains(body, "Lanterns Over Still Water") || strings.Contains(body, code) {
+		t.Fatalf("the category page should list the book without its code: %q", body)
+	}
+	_, body = get(t, client, srv.URL+withRun("/shelves/poetry/lanterns-over-still-water", "r1"))
+	if !strings.Contains(body, code) || !strings.Contains(body, "12 available") {
+		t.Fatalf("the book page lacks the code and stock: %q", body)
+	}
+	_, body = get(t, client, srv.URL+withRun("/shelves/travel/lanterns-over-still-water", "r1"))
+	if strings.Contains(body, code) {
+		t.Fatal("the Travel copy carries the Poetry copy's code")
+	}
+	resp, _ := get(t, client, srv.URL+withRun("/shelves/nowhere/", "r1"))
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown category: status %d, want 404", resp.StatusCode)
+	}
+}
+
+// ── compare ──────────────────────────────────────────────────────────────
+
+// The list carries no prices; each kettle's page carries its own, and only
+// the cheapest costs $27.40.
+func TestCompareListAndItems(t *testing.T) {
+	srv, client := newTestServer(t)
+	_, body := get(t, client, srv.URL+withRun("/compare/", "r1"))
+	for _, k := range compareKettles {
+		if !strings.Contains(body, k.Name) || strings.Contains(body, k.Price) {
+			t.Fatalf("the list should name %q without its price: %q", k.Name, body)
+		}
+	}
+	for _, k := range compareKettles {
+		_, page := get(t, client, srv.URL+withRun("/compare/"+k.Slug, "r1"))
+		if !strings.Contains(page, k.Price) {
+			t.Fatalf("%s page lacks its price", k.Name)
+		}
+		if got := strings.Contains(page, "$27.40"); got != (k.Slug == "copper-brook") {
+			t.Fatalf("%s page: shows $27.40 = %t", k.Name, got)
+		}
+	}
+	resp, _ := get(t, client, srv.URL+withRun("/compare/nothing", "r1"))
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown kettle: status %d, want 404", resp.StatusCode)
 	}
 }

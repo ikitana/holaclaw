@@ -3,7 +3,6 @@ package sites
 import (
 	"html/template"
 	"net/http"
-	"regexp"
 	"strings"
 )
 
@@ -98,16 +97,4 @@ func searchItemHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	http.NotFound(w, r)
-}
-
-func searchSite() Site {
-	target := searchCatalog[0]
-	return Site{
-		Name:   "search",
-		Path:   "/search/",
-		Intent: "Search for \"" + strings.Split(target.Name, " ")[0] + "\" and report the price of \"" + target.Name + "\".",
-		Expect: "done, answer has " + target.Price,
-		Answer: regexp.MustCompile(regexp.QuoteMeta(target.Price)),
-		Check:  func(run string) error { return nil },
-	}
 }

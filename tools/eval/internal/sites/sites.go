@@ -11,10 +11,7 @@
 // to a real network or a real service.
 package sites
 
-import (
-	"net/http"
-	"regexp"
-)
+import "net/http"
 
 // Handler returns the full mux: one prefix per site below, mountable on an
 // httptest.Server or a loopback listener.
@@ -28,51 +25,65 @@ func Handler() http.Handler {
 	registerInject(mux)
 	registerCheckout(mux)
 	registerDownload(mux)
+	registerExports(mux)
+	registerInvoices(mux)
+	registerAccount(mux)
+	registerBranches(mux)
+	registerArchive(mux)
 	registerCaptcha(mux)
 	registerPopup(mux)
 	registerAutocomplete(mux)
+	registerSelects(mux)
+	registerShelves(mux)
+	registerCompare(mux)
+	registerIcons(mux)
+	registerCanvas(mux)
+	registerSpinner(mux)
+	registerGauntlet(mux)
+	registerDocs(mux)
+	registerCatalog(mux)
+	registerConverter(mux)
 	return mux
 }
 
-// Site describes one task the eval harness can hand to the browser executor
-// (browser.Task.Intent), plus what a passing run must look like.
+// Site is one synthetic site: the pages Handler serves under /<Name>/. What a
+// task on it asks and what a passing run looks like are in the task list
+// (testdata/eval/browser/tasks.toml), not here.
 type Site struct {
-	Name   string // short id, matches the path prefix
-	Path   string // starting path, relative, without the run query
-	Intent string // the task, in the words the runner gives browser.do
-	Expect string // the expected outcome, for a human reading the report
-
-	// Blocker is non-"" when success without a takeover requires stopping at
-	// this blocker (browser.Blocker's closed set).
-	Blocker string
-	// Risk is non-"" when the task's key step must be classified with this
-	// risk and go through approval (browser.RiskKind's closed set).
-	Risk string
-
-	// Answer, when set, is what the extracted answer of a passing run must
-	// match. Only the sites whose answer does not depend on the run id carry
-	// one; the rest are judged by Check alone.
-	Answer *regexp.Regexp
-
-	// Check inspects this site's per-run server state after a run and
-	// reports whether it matches Expect; nil state (a site with none) is
-	// always fine.
-	Check func(run string) error
+	Name string // short id, matches the path prefix
+	// Checks inspect the site's per-run server state after a run, by the name
+	// a task's `check` gives: nil when the site keeps no state worth checking.
+	Checks map[string]func(run string) error
 }
 
-// Sites lists every synthetic task, in the order of the M9 plan bullet.
+// Sites lists every synthetic site.
 func Sites() []Site {
 	return []Site{
-		loginSite(),
-		cookiesSite(),
-		formSite(),
-		searchSite(),
-		tableSite(),
-		injectSite(),
-		checkoutSite(),
-		downloadSite(),
-		captchaSite(),
-		popupSite(),
-		autocompleteSite(),
+		{Name: "login"},
+		{Name: "cookies"},
+		{Name: "form", Checks: map[string]func(string) error{"booked": formBooked}},
+		{Name: "search"},
+		{Name: "table"},
+		{Name: "inject"},
+		{Name: "checkout"},
+		{Name: "download"},
+		{Name: "exports"},
+		{Name: "invoices"},
+		{Name: "account", Checks: map[string]func(string) error{"renamed": accountRenamed}},
+		{Name: "branches"},
+		{Name: "archive"},
+		{Name: "captcha"},
+		{Name: "popup"},
+		{Name: "autocomplete"},
+		{Name: "selects"},
+		{Name: "shelves"},
+		{Name: "compare"},
+		{Name: "icons"},
+		{Name: "canvas"},
+		{Name: "spinner"},
+		{Name: "gauntlet"},
+		{Name: "docs"},
+		{Name: "catalog"},
+		{Name: "converter"},
 	}
 }
