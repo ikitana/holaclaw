@@ -19,8 +19,8 @@ func shipped(t *testing.T) []Model {
 
 func TestLoadShippedModels(t *testing.T) {
 	ms := shipped(t)
-	if len(ms) != 6 {
-		t.Fatalf("got %d models, want 6", len(ms))
+	if len(ms) != 7 {
+		t.Fatalf("got %d models, want 7", len(ms))
 	}
 	paid := 0
 	for _, m := range ms {
@@ -42,8 +42,8 @@ func TestLoadShippedModels(t *testing.T) {
 			paid++
 		}
 	}
-	if paid != 2 {
-		t.Fatalf("got %d paid models, want exactly 2", paid)
+	if paid != 3 {
+		t.Fatalf("got %d paid models, want exactly 3", paid)
 	}
 }
 

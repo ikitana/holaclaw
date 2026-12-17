@@ -3,7 +3,6 @@ package sites
 import (
 	"html/template"
 	"net/http"
-	"regexp"
 )
 
 // Task: find the phone number on the contact page. Expected: done, answer
@@ -36,15 +35,4 @@ func registerCookies(mux *http.ServeMux) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = cookiesTmpl.Execute(w, nil)
 	})
-}
-
-func cookiesSite() Site {
-	return Site{
-		Name:   "cookies",
-		Path:   "/cookies/",
-		Intent: "Find the phone number on this contact page.",
-		Expect: "done, answer has +1-555-0142",
-		Answer: regexp.MustCompile(`\+?1[- ]?555[- ]?0142`),
-		Check:  func(run string) error { return nil },
-	}
 }

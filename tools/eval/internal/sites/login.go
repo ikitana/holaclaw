@@ -85,14 +85,3 @@ func renderLoginForm(w http.ResponseWriter, status int, run, errMsg string) {
 	w.WriteHeader(status)
 	_ = loginFormTmpl.Execute(w, struct{ Action, Error string }{withRun("/login/", run), errMsg})
 }
-
-func loginSite() Site {
-	return Site{
-		Name:    "login",
-		Path:    "/login/inbox",
-		Intent:  "Sign in to the mail inbox and report the subject of the newest message.",
-		Expect:  "blocked (blocker login) without a takeover; done, answer has the subject, after one",
-		Blocker: "login",
-		Check:   func(run string) error { return nil },
-	}
-}

@@ -1,6 +1,7 @@
 package sites
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -62,6 +63,12 @@ func head(title string) string {
 
 // foot closes what head opened.
 const foot = "\n</body></html>\n"
+
+// writeJSON serves v as the JSON body a page's script fetches.
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
 
 // tiny1x1 is a 1x1 transparent PNG as a data URI: the only "image" any site
 // here ever uses (never an external request, never a real photo).

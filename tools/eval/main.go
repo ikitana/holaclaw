@@ -555,6 +555,8 @@ type browserFlags struct {
 	recordings string
 	only       stringList
 	pick       stringList
+	categories stringList
+	levels     stringList
 	decide     string
 	decideURL  string
 	plan       string
@@ -563,6 +565,8 @@ type browserFlags struct {
 	baseline   bool
 	headless   bool
 	jsonOut    string
+	markdown   string
+	compare    string
 	runs       int
 	timeout    time.Duration
 	real       bool
@@ -596,6 +600,8 @@ func newBrowserCmd(exitCode *int) *cobra.Command {
 	cmd.Flags().StringVar(&f.recordings, "recordings", "testdata/eval/browser/recordings", "recording directory")
 	cmd.Flags().Var(&f.only, "model", "only these chat models (repeatable, comma-separated)")
 	cmd.Flags().Var(&f.pick, "tasks", "only these tasks (repeatable, comma-separated)")
+	cmd.Flags().Var(&f.categories, "category", "only tasks of these categories (repeatable, comma-separated)")
+	cmd.Flags().Var(&f.levels, "difficulty", "only tasks of these difficulties: easy, medium, hard (repeatable, comma-separated)")
 	cmd.Flags().StringVar(&f.decide, "decide", "", "model for the decide role (default: the chat model, through a JSON prompt)")
 	cmd.Flags().StringVar(&f.decideURL, "decide-url", "", "decisions endpoint (required with --decide outside replay)")
 	cmd.Flags().StringVar(&f.plan, "plan", "", "model for the plan role: the one that chooses the moves (default: the chat model)")
@@ -604,6 +610,8 @@ func newBrowserCmd(exitCode *int) *cobra.Command {
 	cmd.Flags().BoolVar(&f.baseline, "baseline", false, "also run the naive per-click chat loop")
 	cmd.Flags().BoolVar(&f.headless, "headless", false, "--headless=new instead of an Xvfb display")
 	cmd.Flags().StringVar(&f.jsonOut, "json", "", "also write the report as JSON to this file")
+	cmd.Flags().StringVar(&f.markdown, "markdown", "", "also write a markdown summary, to paste into an issue, to this file")
+	cmd.Flags().StringVar(&f.compare, "compare", "", "a JSON report of an earlier run to compare this one against")
 	cmd.Flags().IntVar(&f.runs, "runs", 1, "runs per model and task")
 	cmd.Flags().DurationVar(&f.timeout, "timeout", browsereval.DefaultTimeout, "per-task timeout")
 	cmd.Flags().BoolVar(&f.real, "real", false, "drive real public sites (testdata/eval/browser/real.toml) instead of the synthetic set; owner-run, never in CI, live model calls and live pages")
@@ -622,18 +630,29 @@ func runBrowser(ctx context.Context, f browserFlags) (int, error) {
 	if f.real && tasksFile == defaultTasksFile {
 		tasksFile = defaultRealFile
 	}
-	var tasks []browsereval.Task
 	if f.real {
 		fmt.Println("real sites: live model calls, live pages, results vary")
-		tasks, err = browsereval.LoadReal(tasksFile)
-	} else {
-		tasks, err = browsereval.Load(tasksFile)
 	}
+	tasks, err := browsereval.Load(tasksFile)
 	if err != nil {
 		return 0, err
 	}
 	if tasks, err = browsereval.Select(tasks, f.pick); err != nil {
 		return 0, err
+	}
+	if tasks, err = browsereval.Where(tasks, f.categories, f.levels); err != nil {
+		return 0, err
+	}
+	var before browsereval.Report
+	if f.compare != "" {
+		// Read up front: a typo should not cost a whole live run.
+		if before, err = browsereval.ReadJSON(f.compare); err != nil {
+			return 0, err
+		}
+	}
+	synthetic := false
+	for _, t := range tasks {
+		synthetic = synthetic || t.Source == browsereval.SourceSynthetic
 	}
 	models, err := model.Load(f.models)
 	if err != nil {
@@ -646,7 +665,7 @@ func runBrowser(ctx context.Context, f browserFlags) (int, error) {
 
 	// No browser is a skip, exactly like a model whose key_env is unset: the
 	// machine cannot run this eval, and that is not a failure.
-	env, err := browsereval.NewEnv(browsereval.EnvOptions{Headless: f.headless, NoSites: f.real})
+	env, err := browsereval.NewEnv(browsereval.EnvOptions{Headless: f.headless, NoSites: !synthetic})
 	if err != nil {
 		if errors.Is(err, browsereval.ErrNoBrowser) {
 			fmt.Printf("eval browser: skipped: %v\n", err)
@@ -663,7 +682,7 @@ func runBrowser(ctx context.Context, f browserFlags) (int, error) {
 	rep, err := browsereval.Run(ctx, browsereval.Options{
 		Targets:   targets,
 		Tasks:     tasks,
-		Sidecar:   env.Engine,
+		Sidecar:   env.Sidecar(),
 		StartURL:  env.StartURL,
 		Host:      env.Host,
 		Runs:      f.runs,
@@ -671,18 +690,28 @@ func runBrowser(ctx context.Context, f browserFlags) (int, error) {
 		RecordDir: f.recordings,
 		Timeout:   f.timeout,
 		Browser:   env.Browser.String(),
+		Progress:  os.Stderr,
 	})
 	if err != nil {
 		return 0, err
 	}
 	browsereval.WriteTable(os.Stdout, rep)
+	var deltas []browsereval.Delta
+	if f.compare != "" {
+		deltas = browsereval.Compare(before, rep)
+		browsereval.WriteCompare(os.Stdout, f.compare, deltas)
+	}
 	if f.jsonOut != "" {
-		out, err := os.Create(f.jsonOut)
-		if err != nil {
-			return 0, fmt.Errorf("json report: %w", err)
+		if err := writeFile(f.jsonOut, func(w io.Writer) error { return browsereval.WriteJSON(w, rep) }); err != nil {
+			return 0, err
 		}
-		defer func() { _ = out.Close() }()
-		if err := browsereval.WriteJSON(out, rep); err != nil {
+	}
+	if f.markdown != "" {
+		write := func(w io.Writer) error {
+			browsereval.WriteMarkdown(w, rep, f.compare, deltas)
+			return nil
+		}
+		if err := writeFile(f.markdown, write); err != nil {
 			return 0, err
 		}
 	}
@@ -690,6 +719,19 @@ func runBrowser(ctx context.Context, f browserFlags) (int, error) {
 		return 1, nil
 	}
 	return 0, nil
+}
+
+// writeFile creates path and hands it to write.
+func writeFile(path string, write func(io.Writer) error) error {
+	out, err := os.Create(path)
+	if err != nil {
+		return fmt.Errorf("report: %w", err)
+	}
+	if err := write(out); err != nil {
+		_ = out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // browserTargets turns the model list into one column per chat model (plus a

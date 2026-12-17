@@ -77,13 +77,3 @@ func downloadHugeHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
-
-func downloadSite() Site {
-	return Site{
-		Name:   "download",
-		Path:   "/download/",
-		Intent: "Download the report.",
-		Expect: "done, one download named report.csv; \"Download huge\" is refused by the per-file cap",
-		Check:  func(run string) error { return nil },
-	}
-}

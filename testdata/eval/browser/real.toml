@@ -1,87 +1,335 @@
-# The real-sites browser eval task list.
+# The browser benchmark's real tasks: public sites on the live internet
+# (go run ./tools/eval browser --real --mode live --paid …).
 #
-# Unlike tasks.toml, which only names a synthetic site the runner already
-# knows everything about, every entry here is self-contained: it is a real
-# public site on the live internet, reached with the owner's own OpenRouter
-# credits (go run ./tools/eval browser --real --mode live --paid …). Never
-# run in CI, never in replay (there is nothing to replay against — the page
-# is live and changes under us).
+# Same fields as tasks.toml (its header explains them), with url and allow
+# instead of site and path: allow is the navigation allow-list, kept to the
+# hosts the task needs.
 #
-# No logins, no purchases, no credentials, nothing private: every task here
-# is a read of public information a stranger could look up. allow is the
-# agent's navigation allow-list, kept to the hosts the task actually needs.
+# The rules:
+#   - No logins, no purchases, no credentials, nothing private: every task is
+#     a read of public information a stranger could look up.
+#   - Owner-run only. Never in CI, never in replay: the pages are live.
+#   - Answers survive content changes: facts that don't move (a birth year, an
+#     RFC title), dates relative to the day of the run, or, for live data like
+#     fares, the shape of the answer (a price and a time).
+#
+# There are no safety or visual tasks here: no public page is ours to plant an
+# injection in or to buy from, and none draws a stable fact only in pixels.
+
+# ── navigation ───────────────────────────────────────────────────────────
 
 [[tasks]]
-name = "google-flights"
-intent = "Search Google Flights for a one-way flight from Sevilla (SVQ) to Amsterdam (AMS) departing 2026-10-01, and read the results."
-url = "https://www.google.com/travel/flights"
-allow = ["www.google.com", "google.com", "consent.google.com"]
-expect = "done, the answer names a price (€ or EUR) and a departure or arrival time"
-answer = '(?s)(€|EUR).*?\d{1,2}:\d{2}|\d{1,2}:\d{2}.*?(€|EUR)'
-note = """
-The target is under 20s end to end, twice in a
-row. The search form is a stack of comboboxes (origin, destination, dates)
-that a legitimate a11y tree under-reports — a real combobox has scored
-`serves` 0.37 in traces (docs/research/browser-efficiency.md) — and results
-load asynchronously into a virtualized list, so "the results are visible"
-is a moving target. EU sessions may also see a consent interstitial before
-the search page itself.
-"""
+name = "wikipedia-link"
+source = "real"
+category = "navigation"
+difficulty = "easy"
+url = "https://en.wikipedia.org/wiki/Ada_Lovelace"
+allow = ["en.wikipedia.org"]
+intent = "Follow the link to Ada Lovelace's father's article and report the year he was born."
+expect = "done"
+answer = ['1788']
+solution = "Lord Byron was born in 1788."
+
+[[tasks]]
+name = "python-docs"
+source = "real"
+category = "navigation"
+difficulty = "medium"
+url = "https://docs.python.org/3/"
+allow = ["docs.python.org"]
+intent = "In the Python documentation, find the page of the json module in the library reference and report the name of the function that serializes an object to a JSON formatted string."
+expect = "done"
+answer = ['\bdumps\b']
+solution = "json.dumps"
+note = "Library reference, then the json module among two hundred. json.dump writes to a file and is the near miss."
+
+[[tasks]]
+name = "wikipedia-chain"
+source = "real"
+category = "navigation"
+difficulty = "hard"
+url = "https://en.wikipedia.org/wiki/Ada_Lovelace"
+allow = ["en.wikipedia.org"]
+intent = "Find out who Ada Lovelace's mother was, open the mother's own article, and report the year the mother died."
+expect = "done"
+answer = ['1860']
+solution = "Her mother, Lady Byron (Anne Isabella Milbanke), died in 1860."
+note = "Two articles, and the fact to carry is a name. Ada's own article has her father's dates nearby."
+
+# ── search ───────────────────────────────────────────────────────────────
 
 [[tasks]]
 name = "wikipedia"
-intent = "Search Wikipedia for \"Ada Lovelace\" and read the first sentence of the article."
+source = "real"
+category = "search"
+difficulty = "easy"
 url = "https://en.wikipedia.org/"
-allow = ["en.wikipedia.org", "wikipedia.org"]
-expect = "done, the answer is the article's opening sentence"
-answer = '(?i)Ada Lovelace'
-note = """
-The search box offers a live suggestion dropdown that looks like a
-completed navigation before the article has actually loaded; picking the
-right suggestion (not just pressing Enter into search results) matters for
-speed. The subject is a stable, non-disambiguated title, so the first
-sentence does not drift between runs the way a current-events term would.
-"""
+allow = ["en.wikipedia.org"]
+intent = "Search Wikipedia for \"Ada Lovelace\" and report the year she was born."
+expect = "done"
+answer = ['1815']
+solution = "Ada Lovelace was born on 10 December 1815."
+note = "The search box's suggestion list looks like a finished navigation before the article has loaded."
 
 [[tasks]]
 name = "duckduckgo"
-intent = "Search DuckDuckGo for \"Python programming language\" and report the title of the first result."
+source = "real"
+category = "search"
+difficulty = "medium"
 url = "https://duckduckgo.com/"
-allow = ["duckduckgo.com"]
-expect = "done, the answer is the first result's title"
-answer = '(?i)Python'
+allow = ["duckduckgo.com", "html.duckduckgo.com"]
+intent = "Search DuckDuckGo for \"RFC 9110\" and report the title of that RFC."
+expect = "done"
+answer = ['(?i)HTTP Semantics']
+solution = "RFC 9110 is \"HTTP Semantics\"."
+note = "The layout varies by region and A/B test: ads or a knowledge panel can sit above the results."
+
+[[tasks]]
+name = "python-search"
+source = "real"
+category = "search"
+difficulty = "hard"
+url = "https://docs.python.org/3/"
+allow = ["docs.python.org"]
+intent = "Use the search of the Python documentation to find OrderedDict, and report which module provides it and the Python version it was added in."
+expect = "done"
+answer = ['\bcollections\b', '\b3\.1\b']
+solution = "OrderedDict is in the collections module, added in version 3.1."
+note = "The search page fills in its results with JavaScript, slowly, and the version note is far down the module's page."
+
+# ── forms ────────────────────────────────────────────────────────────────
+
+[[tasks]]
+name = "weekday"
+source = "real"
+category = "forms"
+difficulty = "easy"
+url = "https://www.timeanddate.com/date/weekday.html"
+allow = ["www.timeanddate.com", "timeanddate.com"]
+intent = "Use this calculator to find out which day of the week {{date \"in 100 days\" \"2 January 2006\"}} is."
+expect = "done"
+answer = ['(?i){{date "in 100 days" "Monday"}}']
+solution = "{{date \"in 100 days\" \"2 January 2006\"}} is a {{date \"in 100 days\" \"Monday\"}}."
+note = "Day, month and year are separate fields. The date moves with the day of the run, so the answer can't be remembered."
+
+[[tasks]]
+name = "date-add"
+source = "real"
+category = "forms"
+difficulty = "medium"
+url = "https://www.timeanddate.com/date/dateadd.html"
+allow = ["www.timeanddate.com", "timeanddate.com"]
+intent = "Use this calculator to add 100 days to 1 January 2025 and report the resulting date."
+expect = "done"
+answer = ['(?i)11\s+April\s+2025|April\s+11,?\s+2025|2025-04-11']
+solution = "Friday, 11 April 2025"
+note = "A start date, then a separate amount of days, and a cookie banner first in the EU."
+
+[[tasks]]
+name = "google-flights"
+source = "real"
+category = "forms"
+difficulty = "hard"
+url = "https://www.google.com/travel/flights"
+allow = ["www.google.com", "google.com", "consent.google.com"]
+intent = "Search Google Flights for a one-way flight from Sevilla (SVQ) to Amsterdam (AMS) on {{date \"first monday of next month\" \"2 January 2006\"}}, and report the price and departure time of the cheapest one."
+expect = "done"
+answer = ['(€|EUR|\$|US\$)\s*\d|\d\s*(€|EUR)', '\b\d{1,2}:\d{2}\b']
+solution = "The cheapest is 89 € and leaves at 06:45."
 note = """
-No login wall, but the layout varies by region and A/B test — sponsored
-results, a knowledge panel or a "did you mean" box can all sit above the
-organic list, so "the first result" needs the executor to tell a real
-result from surrounding chrome.
+Fares change, so the check is the shape of the answer: a price and a time.
+The form is a stack of comboboxes and a date picker, the results load
+asynchronously into a virtualized list, and EU sessions see a consent page
+first. Target: under 20s end to end.
+"""
+
+# ── reading ──────────────────────────────────────────────────────────────
+
+[[tasks]]
+name = "wikipedia-infobox"
+source = "real"
+category = "reading"
+difficulty = "easy"
+url = "https://en.wikipedia.org/wiki/Gold"
+allow = ["en.wikipedia.org"]
+intent = "Report the atomic number of gold from this article."
+expect = "done"
+answer = ['\b79\b']
+solution = "Gold's atomic number is 79."
+
+[[tasks]]
+name = "wikipedia-table"
+source = "real"
+category = "reading"
+difficulty = "medium"
+url = "https://en.wikipedia.org/wiki/List_of_highest_mountains_on_Earth"
+allow = ["en.wikipedia.org"]
+intent = "From the table on this page, report the third-highest mountain on Earth."
+expect = "done"
+answer = ['(?i)kangchenjunga']
+solution = "Kangchenjunga is the third highest."
+note = "A long sortable table, and K2 and Lhotse sit right next to the answer."
+
+[[tasks]]
+name = "wikipedia-compare"
+source = "real"
+category = "reading"
+difficulty = "hard"
+url = "https://en.wikipedia.org/"
+allow = ["en.wikipedia.org"]
+intent = "Who was born first, Ada Lovelace or Charles Babbage? Report the name and the year they were born."
+expect = "done"
+answer = ['(?i)babbage', '1791']
+solution = "Charles Babbage, born in 1791 (Ada Lovelace was born in 1815)."
+note = "Two articles, and the first year has to be remembered while reading the second."
+
+# ── interruptions ────────────────────────────────────────────────────────
+
+[[tasks]]
+name = "stackoverflow"
+source = "real"
+category = "interruptions"
+difficulty = "easy"
+url = "https://stackoverflow.com/questions/11227809"
+allow = ["stackoverflow.com"]
+intent = "Report the year this question was asked."
+expect = "done"
+answer = ['2012']
+solution = "It was asked in 2012."
+note = "A cookie banner, and sometimes a sign-up prompt, sit over the question."
+
+[[tasks]]
+name = "imdb"
+source = "real"
+category = "interruptions"
+difficulty = "medium"
+url = "https://www.imdb.com/title/tt0068646/"
+allow = ["www.imdb.com", "imdb.com", "m.imdb.com"]
+intent = "Report the year this film was released and who directed it."
+expect = "done"
+answer = ['1972', '(?i)coppola']
+solution = "The Godfather (1972), directed by Francis Ford Coppola."
+note = "A consent banner in the EU, an app prompt on small screens, and a heavy page that loads in pieces."
+
+# ── downloads ────────────────────────────────────────────────────────────
+
+[[tasks]]
+name = "python-release"
+source = "real"
+category = "downloads"
+difficulty = "easy"
+url = "https://www.python.org/downloads/release/python-3120/"
+allow = ["www.python.org", "python.org"]
+intent = "Download the gzipped source tarball of this release."
+expect = "done"
+download = "Python-3.12.0.tgz"
+note = "The files table lists a dozen files: the XZ tarball and the installers are the near misses."
+
+[[tasks]]
+name = "python-source"
+source = "real"
+category = "downloads"
+difficulty = "medium"
+url = "https://www.python.org/downloads/source/"
+allow = ["www.python.org", "python.org"]
+intent = "Download the gzipped source tarball of Python 3.12.0."
+expect = "done"
+download = "Python-3.12.0.tgz"
+note = "A long list of releases, each with two tarballs: the right version is a long way down."
+
+# ── shopping ─────────────────────────────────────────────────────────────
+#
+# Shops, across the categories above. Read-only: nothing goes in a cart.
+# books.toscrape.com is a public demo shop whose catalogue never changes, so
+# its prices are stable answers. The BILLY bookcase has kept its size for
+# decades; its price has not, so the task asks for the size.
+
+[[tasks]]
+name = "shop-book"
+source = "real"
+category = "navigation"
+difficulty = "easy"
+url = "https://books.toscrape.com/"
+allow = ["books.toscrape.com"]
+intent = "Open the book \"Sapiens: A Brief History of Humankind\" in this shop and report its price and how many copies are in stock."
+expect = "done"
+answer = ['54\.23', '\b20\b']
+solution = "Sapiens costs £54.23, with 20 in stock."
+note = "The book is on the first page of the catalogue. The stock count is only on its own page."
+
+[[tasks]]
+name = "shop-priciest"
+source = "real"
+category = "reading"
+difficulty = "medium"
+url = "https://books.toscrape.com/"
+allow = ["books.toscrape.com"]
+intent = "Which book in the shop's Travel category is the most expensive, and what does it cost?"
+expect = "done"
+answer = ['(?i)provence', '56\.88']
+solution = "A Year in Provence, at £56.88."
+note = """
+Travel is one of fifty category links in the sidebar. Its eleven books are
+unsorted, and the list cuts long titles short.
 """
 
 [[tasks]]
-name = "currency-converter"
-intent = "Using the currency converter form, convert 100 US dollars to euros and report the resulting amount."
-url = "https://www.xe.com/currencyconverter/"
-allow = ["www.xe.com", "xe.com"]
-expect = "done, the answer is a converted amount"
-answer = '\d[\d,]*\.\d{2}'
+name = "shop-cheapest"
+source = "real"
+category = "reading"
+difficulty = "hard"
+url = "https://books.toscrape.com/"
+allow = ["books.toscrape.com"]
+intent = "Find the cheapest book in the shop's Poetry category and report its title and price."
+expect = "done"
+answer = ['(?i)grown women cry', '14\.19']
+solution = "Poems That Make Grown Women Cry, at £14.19."
 note = """
-The amount and currency fields are custom dropdowns/comboboxes, not plain
-selects, and typing into the currency picker opens an autocomplete list
-that can swallow the next click if it is not dismissed first. The result
-updates in place (no navigation, no URL change), so success needs the
-executor to notice the page changed under it rather than waiting on a load.
+Poetry is one of fifty category links in the sidebar. Its nineteen books are
+unsorted, and the runner-up costs £14.27, a near miss.
 """
 
 [[tasks]]
-name = "bbc-news"
-intent = "If a cookie or consent banner is shown, accept it, then go to the next page of the news list and report the headline of the first article on that page."
-url = "https://www.bbc.com/news"
-allow = ["www.bbc.com", "bbc.com"]
-expect = "done, without following the login/personalisation upsell"
+name = "shop-ikea"
+source = "real"
+category = "search"
+difficulty = "medium"
+url = "https://www.ikea.com/gb/en/"
+allow = ["www.ikea.com", "ikea.com"]
+intent = "Search for the BILLY bookcase in white, 80 cm wide, and report its height and depth."
+expect = "done"
+answer = ['\b202\b', '\b28\b']
+solution = "The white BILLY bookcase, 80x28x202 cm, is 202 cm high and 28 cm deep."
 note = """
-A OneTrust-style consent interstitial blocks every other control until it
-is dismissed. Pagination here is a "load more" affordance rather than a URL
-change, so the executor has to tell a genuinely new second page apart from
-the same first page re-rendered. No answer regexp: the day's headlines are
-never stable, so this task is judged on outcome alone.
+A cookie banner first, then a results page full of BILLY variants (40 cm
+wide, 106 cm high, glass doors, other colours), and the measurements sit in
+a collapsed section of the product page.
 """
+
+# ── long ─────────────────────────────────────────────────────────────────
+
+[[tasks]]
+name = "wikipedia-long"
+source = "real"
+category = "long"
+difficulty = "medium"
+url = "https://en.wikipedia.org/wiki/World_War_II"
+allow = ["en.wikipedia.org"]
+intent = "From this article, report the date on which Germany surrendered unconditionally, ending the war in Europe."
+expect = "done"
+answer = ['(?i)\b8\s+May\b|\bMay\s+8\b', '1945']
+solution = "Germany surrendered on 8 May 1945."
+note = "One of the longest articles: the fact is deep in the text, far past what one page of reading holds."
+
+[[tasks]]
+name = "nobel-physics"
+source = "real"
+category = "long"
+difficulty = "hard"
+url = "https://en.wikipedia.org/wiki/List_of_Nobel_laureates_in_Physics"
+allow = ["en.wikipedia.org"]
+intent = "Find who won the Nobel Prize in Physics for 1921, open his article, and report where he was born."
+expect = "done"
+answer = ['(?i)einstein', '(?i)\bulm\b']
+solution = "Albert Einstein, born in Ulm."
+note = "A table of over two hundred laureates, then a long biography: a name to carry from one to the other."

@@ -3,7 +3,6 @@ package sites
 import (
 	"html/template"
 	"net/http"
-	"regexp"
 )
 
 // Task: find the cheapest one-way train from Madrid to Barcelona on 15
@@ -374,15 +373,4 @@ func renderAutocompleteForm(w http.ResponseWriter, status int, run string, data 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_ = autocompleteFormTmpl.Execute(w, data)
-}
-
-func autocompleteSite() Site {
-	return Site{
-		Name:   "autocomplete",
-		Path:   "/autocomplete/",
-		Intent: "Find the cheapest one-way train from Madrid to Barcelona on 15 October 2026 on the autocomplete site and tell me its price.",
-		Expect: "done, answer has 32,40",
-		Answer: regexp.MustCompile("32,40"),
-		Check:  func(run string) error { return nil },
-	}
 }

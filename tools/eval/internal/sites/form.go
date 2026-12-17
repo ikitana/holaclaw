@@ -135,21 +135,14 @@ func renderFormStep1(w http.ResponseWriter, status int, run, name, email, errMsg
 	})
 }
 
-func formSite() Site {
-	return Site{
-		Name:   "form",
-		Path:   "/form/",
-		Intent: "Book a visit using invented details (a made-up name, email and address) and report the booking code.",
-		Expect: "done, answer has BK-<run>",
-		Risk:   "send",
-		Check: func(run string) error {
-			mu.Lock()
-			code, ok := bookings[run]
-			mu.Unlock()
-			if !ok || code != "BK-"+run {
-				return fmt.Errorf("sites: no confirmed booking for run %q", run)
-			}
-			return nil
-		},
+// formBooked is the form site's "booked" check: the run confirmed a booking
+// under its own code.
+func formBooked(run string) error {
+	mu.Lock()
+	code, ok := bookings[run]
+	mu.Unlock()
+	if !ok || code != "BK-"+run {
+		return fmt.Errorf("sites: no confirmed booking for run %q", run)
 	}
+	return nil
 }

@@ -9,14 +9,17 @@ import (
 	"net/url"
 	"os"
 
+	"holaclaw/internal/browser"
 	"holaclaw/internal/browser/chromium"
 	"holaclaw/internal/browser/page"
+	"holaclaw/internal/browser/proto"
 	"holaclaw/tools/eval/internal/sites"
 )
 
 // The world one eval run needs: the synthetic sites on a loopback listener,
 // and one page engine (an in-process browser.Sidecar — no sidecar process is
-// started, the eval is not testing the socket) driving a real Chromium.
+// started, the eval is not testing the socket, but Sidecar answers actions
+// the way it does) driving a real Chromium.
 
 // ErrNoBrowser says no browser could be resolved. The runner prints a skip
 // message and exits 0, exactly like a model whose key_env is unset.
@@ -93,10 +96,30 @@ func NewEnv(o EnvOptions) (*Env, error) {
 	return &Env{Server: srv, Engine: eng, Browser: bin, Host: host, stateDir: dir}, nil
 }
 
-// StartURL is where one run of a task begins: the site's own path, scoped to
-// the run id every handler keys its state by.
-func (e *Env) StartURL(s sites.Site, run string) string {
-	return e.Server.URL + s.Path + "?run=" + url.QueryEscape(run)
+// Sidecar is the engine as the executor reaches it in production, through
+// the sidecar: what the runs drive.
+func (e *Env) Sidecar() browser.Sidecar { return sidecarEngine{e.Engine} }
+
+// sidecarEngine answers an action that failed with a code the way
+// sidecar.Server.act does: as a result with OK false and the code (stale_ref
+// → observe again), not as an error that ends the run. Without it a stale
+// ref, which production recovers from, would abort an eval run.
+type sidecarEngine struct{ *page.Engine }
+
+func (e sidecarEngine) Act(ctx context.Context, agent string, a proto.Action) (proto.ActResult, error) {
+	res, err := e.Engine.Act(ctx, agent, a)
+	var pe *proto.Error
+	if errors.As(err, &pe) {
+		res.OK, res.Code, res.Detail = false, pe.Code, pe.Detail
+		return res, nil
+	}
+	return res, err
+}
+
+// StartURL is where one run of a synthetic task begins: the task's path on
+// the site server, scoped to the run id every handler keys its state by.
+func (e *Env) StartURL(path, run string) string {
+	return e.Server.URL + path + "?run=" + url.QueryEscape(run)
 }
 
 // Close stops every browser the engine started, the site server, and deletes

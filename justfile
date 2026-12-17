@@ -86,6 +86,12 @@ eval-guard:
 eval-taint:
     go run ./tools/eval taint --model jev-guard --paid
 
+# The browser benchmark (tools/eval/README.md). With no arguments it replays
+# the recordings offline; any flag is passed through, e.g.
+# `just eval-browser --mode live --paid --model qwen4-35b-a3b --difficulty hard`.
+eval-browser *args:
+    go run ./tools/eval browser {{args}}
+
 # Dev-only live view of the browser sidecar's screencast, straight off its
 # unix socket (no daemon, no auth). addr="0.0.0.0:8090" to reach it from
 # another machine on your network.
