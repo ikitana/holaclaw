@@ -93,8 +93,14 @@ type conv struct {
 	// known is every element the model has been shown, by ref: a ref from an
 	// older page is found again on the page as it is by role and name.
 	known map[string]proto.Candidate
+	// ambiguous is the refs whose role and name were not unique on the page
+	// they were shown on: one of three "Delete" buttons is not found again by
+	// its name, whatever the page holds now.
+	ambiguous map[string]bool
 	// refs is the refs of the page last shown, in order.
 	refs string
+	// budget is the conversation's token budget before it folds.
+	budget int
 }
 
 // refsOf is a page's refs in order, compared with the ones last shown.
@@ -106,16 +112,41 @@ func refsOf(o proto.Observation) string {
 	return b.String()
 }
 
-func newConv(intent string) *conv {
-	return &conv{request: "request: " + oneLine(intent, 4000), known: map[string]proto.Candidate{}}
+func newConv(intent string, budget int) *conv {
+	return &conv{
+		request: "request: " + oneLine(intent, 4000), known: map[string]proto.Candidate{},
+		ambiguous: map[string]bool{}, budget: budget,
+	}
+}
+
+// historyBudget is how many tokens the conversation may grow to before it
+// folds: historyTokens, or less for a model whose context window is smaller
+// than that plus the reply, the brief and the tools. Never under a quarter of
+// historyTokens: a run has to hold at least a page.
+func historyBudget(m provider.Model) int {
+	if m.Context <= 0 {
+		return historyTokens
+	}
+	fixed := moveReserve + tokens.Estimate(moveSystem)
+	for _, t := range moveTools {
+		fixed += tokens.Estimate(t.Name + t.Description + string(t.Parameters))
+	}
+	return max(min(historyTokens, m.Context-fixed), historyTokens/4)
 }
 
 // show books a page as the one the model is shown now, and returns it and its
 // stub as the model reads them. screen is what a screen read of it found, ""
 // for none.
 func (c *conv) show(r *run, o proto.Observation, screen string) (page, stub string) {
+	seen := map[string]int{}
+	for _, cand := range o.Candidates {
+		seen[elementKey(cand)]++
+	}
 	for _, cand := range o.Candidates {
 		c.known[cand.Ref] = cand
+		if seen[elementKey(cand)] > 1 {
+			c.ambiguous[cand.Ref] = true
+		}
 	}
 	c.refs = refsOf(o)
 	block := renderObservation(o)
@@ -180,7 +211,7 @@ func (c *conv) messages() []provider.Message {
 // carries the page as it is now is never folded: it is the page the model
 // acts on.
 func (c *conv) fold() {
-	for len(c.turns) > keepTurns && c.size() > historyTokens {
+	for len(c.turns) > keepTurns && c.size() > c.budget {
 		if c.holdsPage(c.turns[0]) {
 			return
 		}
@@ -233,7 +264,8 @@ func (e *Executor) loop(ctx context.Context, r *run) (Result, error) {
 	}
 	r.emptyCheckURL = ""
 
-	c := newConv(r.task.Intent)
+	model, _ := e.movePair()
+	c := newConv(r.task.Intent, historyBudget(model))
 	c.first.page, c.first.stub = c.show(r, cur, e.screenRead(ctx, r, cur))
 	takeovers, noTool := 0, 0
 	for {
@@ -262,7 +294,10 @@ func (e *Executor) loop(ctx context.Context, r *run) (Result, error) {
 		if resp != nil {
 			ev.UsageAttrs = event.Call(resp.Usage).Attrs()
 		}
-		if resp == nil || len(resp.ToolCalls) == 0 {
+		// A turn cut off at the reply limit is not carried out: its last call
+		// may be half an answer or half a message, repaired into valid JSON.
+		cut := resp != nil && resp.Finish == provider.FinishLength
+		if resp == nil || len(resp.ToolCalls) == 0 || cut {
 			// A turn without a tool call is answered once with a nudge; a
 			// second in a row is a model that will not drive the browser, or
 			// one that does not answer in time.
@@ -275,10 +310,13 @@ func (e *Executor) loop(ctx context.Context, r *run) (Result, error) {
 				return r.result(OutcomeFailed, notesNoTool), nil
 			}
 			var t turn
-			if resp != nil && strings.TrimSpace(resp.Text) != "" {
+			nudge := noToolNudge
+			if cut {
+				nudge = cutNudge
+			} else if resp != nil && strings.TrimSpace(resp.Text) != "" {
 				t.entries = append(t.entries, entry{msg: provider.TextMessage(provider.RoleAssistant, resp.Text)})
 			}
-			t.entries = append(t.entries, entry{msg: provider.TextMessage(provider.RoleUser, noToolNudge)})
+			t.entries = append(t.entries, entry{msg: provider.TextMessage(provider.RoleUser, nudge)})
 			t.summary = []string{"called no tool"}
 			c.turns = append(c.turns, t)
 			continue
@@ -512,11 +550,12 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	// guess: the pick comes first.
 	action := actionFor(m, ref)
 	opened := opensRatherThanTakes(m, ref, before)
+	held := false // Enter was asked for and held back
 	if opened {
 		action = proto.Action{Kind: proto.ActClick, Ref: ref}
 		e.log(r).Info("browser: a box that only opens a list is clicked, not typed into")
 	} else if action.Submit && answersWithAList(m, ref, before) {
-		action.Submit, m.Submit = false, false
+		action.Submit, m.Submit, held = false, false, true
 		e.log(r).Info("browser: Enter is not pressed in a box that opens a list; the pick comes first")
 	}
 	// The risk is judged on what the browser will do: a type carried out as
@@ -543,6 +582,19 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	}
 	if !res.OK {
 		out.text, out.stop = describeMove(m)+": failed: "+actFailed(res.Code)+failedAgain(r, before, ref), stopFailed
+		// The page is read again all the same: a stale ref is replaced by the
+		// page's own, and a click that timed out may well have gone through.
+		next, err := e.reobserve(ctx, r, "", 0)
+		if ended(err) {
+			res := r.result(OutcomeFailed, notesTime)
+			out.end = &res
+			return out, nil
+		}
+		if err != nil {
+			return out, err
+		}
+		*cur = next
+		out.changed = !diffOf(before, next).Nothing
 		return out, nil
 	}
 
@@ -560,8 +612,10 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	// A box that took none of what was typed: a readonly input driven by
 	// something else. It is clicked once, and whatever that puts on the screen
 	// is what the model decides on next.
+	// Not after Enter: a chat box is as empty after a message was sent as it
+	// was before anything was typed.
 	clicked := false
-	if !fx.busy() && !opened {
+	if !fx.busy() && !opened && !action.Submit {
 		if box, retry := retypeAsClick(m, ref, before, after, res); retry {
 			e.log(r).Info("browser: the box did not take what was typed; clicking it instead")
 			click := Move{Action: MoveClick, Ref: box.Ref}
@@ -628,15 +682,16 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 		// file saved is what a download was for: both are progress.
 		r.progress()
 	}
-	// A step that changed nothing failed, except a wait or a scroll, which
-	// need not change anything, a click that saved a file, and characters
-	// typed into a secret field, whose value is never read back.
+	// A step that changed nothing failed, except a wait, a scroll or a key,
+	// which may only move the view or the focus, a click that saved a file,
+	// and characters typed into a secret field, whose value is never read
+	// back.
 	secret := false
 	if c, ok := candidateByRef(before.Candidates, ref); ok && m.Action == MoveType {
 		secret = c.Secret
 	}
-	failed := clicked && d.Nothing ||
-		d.Nothing && len(res.Downloads) == 0 && m.Action != MoveWait && m.Action != MoveScroll && !secret
+	quiet := m.Action == MoveWait || m.Action == MoveScroll || m.Action == MoveKey
+	failed := clicked && d.Nothing || d.Nothing && len(res.Downloads) == 0 && !quiet && !secret
 	again := ""
 	if failed {
 		again = failedAgain(r, before, ref)
@@ -646,6 +701,10 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	switch {
 	case pk.worked:
 		effect = "the box offered suggestions and the browser picked the one the request means"
+	case pk.ref != "":
+		// A tag box empties itself when a suggestion becomes a chip: the
+		// click is said, not asked for again.
+		effect = "the box offered suggestions and the browser clicked the one the request means; the box shows no value, so check the page before you pick again"
 	case fx.picking:
 		effect = "the box offers suggestions: click the one the request means"
 		extra = "\nthe suggestions:\n" + fencePage(renderSuggestions(pk.opts))
@@ -683,6 +742,9 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	}
 	if !d.Nothing {
 		extra += "\nwhat changed:\n" + fencePage(d.render())
+	}
+	if held && !pk.worked && pk.ref == "" && !fx.picking {
+		effect += "; Enter was not pressed, since the box offers a list: press it now if the request needs it"
 	}
 	out.text = describeMove(m) + ": " + effect + again + extra
 	out.changed = !d.Nothing
@@ -762,6 +824,9 @@ func (e *Executor) resolve(ctx context.Context, r *run, c *conv, cur *proto.Obse
 	want, ok := c.known[ref]
 	if !ok {
 		return "", "there is no element " + oneLine(ref, 40) + " on any page you were shown: use a ref from the latest page", nil
+	}
+	if c.ambiguous[ref] {
+		return "", oneLine(ref, 40) + " is not on the page any more, and it was one of several elements of the same name: use a ref from the latest page", nil
 	}
 	if hit, ok := sameElement(cur.Candidates, want); ok {
 		return hit.Ref, "", nil

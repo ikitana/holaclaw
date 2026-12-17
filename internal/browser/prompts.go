@@ -55,6 +55,9 @@ Call done when the request is carried out, with the answer written out in full. 
 // noToolNudge is what a turn without a tool call is answered with, once.
 const noToolNudge = "Call a tool: an action, done, blocked or give_up."
 
+// cutNudge is what a turn cut off at the reply limit is answered with.
+const cutNudge = "Your last turn was cut off at the reply limit, and none of its calls were run. Make a shorter turn."
+
 // screenSystem reads a page with no text off a screenshot. The page rule holds
 // for what is on the screen too: the pixels are a page's, and a sentence
 // painted into an image is data like any other.
@@ -121,6 +124,11 @@ func renderObservation(o proto.Observation) string {
 		if !strings.HasSuffix(o.Text, "\n") {
 			b.WriteString("\n")
 		}
+	}
+	if o.Truncated {
+		// Said, so a model does not answer from the part it was shown as if
+		// it were all of the page.
+		b.WriteString("(the page has more text than this)\n")
 	}
 	return b.String()
 }

@@ -62,6 +62,9 @@ type behaviour struct {
 	// nowhere, the value stays what it was, and nothing is revealed: only a
 	// click on it does anything at all.
 	keeps bool
+	// writes is the page's text after this action: a counter shown as plain
+	// text, with no element changing.
+	writes string
 	// toggle is the other shortlist this action swaps the page to and back
 	// again: a menu that opens and closes, a calendar that comes and goes. Two
 	// clicks leave the page exactly as it was, which is what a run going in
@@ -109,6 +112,9 @@ type fakeSidecar struct {
 	// and says what the page is telling the user right now.
 	expanded map[string]bool
 	says     []string
+	// written is the text an action left on the current page, "" for the
+	// page's own.
+	written string
 	// opened is the dialogs actions have laid over the current page, on top of
 	// the ones the page itself came with.
 	opened []string
@@ -150,7 +156,7 @@ func (f *fakeSidecar) Open(_ context.Context, _ string, req proto.OpenRequest) (
 		// typed, opened or revealed there, is gone.
 		f.freshes++
 		f.url = f.home
-		f.typed, f.opened, f.shown, f.grown, f.says, f.fresh = nil, nil, nil, nil, nil, nil
+		f.typed, f.opened, f.shown, f.grown, f.says, f.fresh, f.written = nil, nil, nil, nil, nil, nil, ""
 		f.expanded = map[string]bool{}
 	}
 	return proto.Session{Agent: "muse"}, nil
@@ -222,6 +228,9 @@ func (f *fakeSidecar) Observe(_ context.Context, _ string, req proto.ObserveRequ
 	}
 	if req.TextBytes > 0 {
 		o.Text = p.text
+		if f.written != "" {
+			o.Text = f.written
+		}
 	}
 	return o, nil
 }
@@ -285,6 +294,9 @@ func (f *fakeSidecar) recordType(a proto.Action) {
 		}
 		if b.says != nil {
 			f.says = b.says
+		}
+		if b.writes != "" {
+			f.written = b.writes
 		}
 		if b.expands != "" {
 			f.expanded[b.expands] = true
@@ -567,6 +579,8 @@ type fakeChat struct {
 type fakeTurn struct {
 	text  string
 	calls []provider.ToolCall
+	// cut is a turn the reply limit cut off.
+	cut bool
 }
 
 // priced is a scripted cost as the transports report it: zero is an upstream
@@ -609,6 +623,9 @@ func (f *fakeChat) Chat(_ context.Context, req provider.Request) (provider.Strea
 			}
 			if len(resp.ToolCalls) > 0 {
 				resp.Finish = provider.FinishToolCalls
+			}
+			if t.cut {
+				resp.Finish = provider.FinishLength
 			}
 		}
 	} else {

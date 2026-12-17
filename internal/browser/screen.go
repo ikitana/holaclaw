@@ -55,8 +55,9 @@ const screenNotFound = "the screen shows nothing the request asks for"
 
 // screenRead reads a thin page off a screenshot and returns what to add to the
 // page as the model is shown it, "" when nothing was read: a page with text,
-// no reader, a page already read, a screenshot or a call that failed. The
-// result is page-derived: the caller fences it.
+// no reader, a screenshot or a call that failed. A page already read gets what
+// was read of it before, with no second screenshot. The result is
+// page-derived: the caller fences it.
 func (e *Executor) screenRead(ctx context.Context, r *run, obs proto.Observation) string {
 	model, prov, ok := e.reader()
 	if !ok || !isHTTPURL(obs.URL) || !thinPage(obs) {
@@ -64,9 +65,9 @@ func (e *Executor) screenRead(ctx context.Context, r *run, obs proto.Observation
 	}
 	fp := fingerprintOf(obs)
 	if r.screenedAt == fp {
-		return ""
+		return r.screened
 	}
-	r.screenedAt = fp
+	r.screenedAt, r.screened = fp, ""
 	shot := e.shoot(ctx, r, ShotThin, obs)
 	if shot == nil {
 		e.log(r).Info("browser: the page could not be read off the screen")
@@ -90,10 +91,11 @@ func (e *Executor) screenRead(ctx context.Context, r *run, obs proto.Observation
 	r.stats.ScreenReads++
 	r.count(resp.Usage)
 	text := strings.TrimSpace(resp.Text)
-	if text == "" || notFound(text) {
-		return screenNotFound
+	r.screened = screenNotFound
+	if text != "" && !notFound(text) {
+		r.screened = capAnswer(text, e.o.MaxAnswerBytes)
 	}
-	return capAnswer(text, e.o.MaxAnswerBytes)
+	return r.screened
 }
 
 // notFoundAnswers are the ways the screen read says "the page does not show

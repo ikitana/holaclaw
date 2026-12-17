@@ -201,8 +201,9 @@ writes the whole request in the intent ("find the price of X on Y and read
 it"), up to 2000 bytes; a longer one is refused, not cut. `url` is an optional
 start, `http` or `https`: an entry page or a direct image URL. The schema fits
 the 150-token cap every tool schema has, and its description says the browser
-reads what a page shows, images and charts included, so the chat model
-doesn't treat a picture as a dead end.
+reads a page that is only images or a chart off the screen, so the chat model
+doesn't treat a picture as a dead end. A chart inside a page with text is not
+looked at.
 
 What comes back is compact and never a snapshot, at most 8000 bytes. Empty
 lines are left out; the `screenshot` line is always there.
@@ -293,8 +294,9 @@ observe ─► the model's turn: up to 5 tool calls ─► for each call:
 The sidecar's observation is small by construction: URL, title, open dialogs
 and alerts, a shortlist of candidate elements with opaque refs, and 4 KB of
 page text read around the element the last action touched rather than from
-the top. A page that reports itself loading gets up to three 10-second waits
-before the model is shown it.
+the top. When the page has more text than that, the model is told so. A page
+that reports itself loading gets up to three 10-second waits before the model
+is shown it.
 
 - **Refs.** `g3r7` is observation 3, element 7 in document order among every
   candidate on the page. A stale ref can never resolve to whatever is seventh
@@ -321,8 +323,9 @@ before the model is shown it.
 A page with almost no text, such as a direct image URL or a chart, is read
 off a screenshot when the agent has a model that can see: the `vision` role,
 or a `chat` model with `vision = true`. What it read is shown with the page,
-inside the fence, once per page. Without such a model the page is shown as it
-is.
+inside the fence. The screenshot is taken once per page, and the same reading
+comes back each time the page is shown again. Without such a model the page is
+shown as it is.
 
 ### The tools
 
@@ -366,22 +369,29 @@ it.
 
 A ref is good while its element is on the page. A ref from a page the model
 saw earlier is matched by role and name on the page as it is now. When no
-element matches, or more than one does, the call fails and says so. The page
-is then shown again with the refs it has now.
+element matches, or more than one does, the call fails and says so. A ref is
+never matched by name when its page had several elements of that role and
+name, such as three "Delete" buttons. After a failed call, the page is read
+again, and shown again with the refs it has now.
 
 Each turn has 30 seconds. A turn without a tool call, or one that timed out,
-gets one reminder to call a tool. A second one in a row ends the run
-`failed`.
+gets one reminder to call a tool. A turn cut off at the reply limit runs none
+of its calls, and the model is asked for a shorter one. A second such turn in
+a row ends the run `failed`.
 
 **What a call reports.** Each result says in fixed words what the action did,
 with the page's own words inside the fence:
 
 - what changed: a new address or title, a dialog that opened or closed, what
   the page now says or no longer says, a field marked invalid or no longer
-  invalid, and the elements that appeared, went away or hold something else;
+  invalid, the elements that appeared, went away or hold something else, or
+  only the page's text;
 - the suggestion the browser picked for a box, or the suggestions to click;
+- that Enter was held back in a box that offers a list;
 - the files it saved, by name;
-- that nothing on the page changed at all.
+- that nothing on the page changed at all. A `wait`, a `scroll` or a `key`
+  that changes nothing is not a failure, since it may only move the view or
+  the focus.
 
 A call that fails on an element for the second time says so. When the run
 keeps coming back to the same pages, the page it is shown says so too.
@@ -393,8 +403,8 @@ to write down what it needs from a page before it leaves, and its own text
 stays in the conversation.
 
 Past 12K tokens, the oldest turns fold into one line per call, plus the first
-300 bytes of what the model wrote in that turn. The last 3 turns always stay
-whole. Until then the conversation only grows at its end, so a provider that
+300 bytes of what the model wrote in that turn. A model whose `context` is too
+small for that folds sooner. The last 3 turns always stay whole. Until then the conversation only grows at its end, so a provider that
 caches prompts reuses most of it from one turn to the next.
 
 **Wait.** Never a sleep the executor guesses at. One `ActWait`, answered by
@@ -481,11 +491,12 @@ the browser, and watching it.
 ### Risky steps
 
 Before a step that commits something (a click, a type that submits, the
-Enter key, or Space on an element), the decision model classifies it by what
-it acts on: `none`, `purchase`, `send`
-(posts, messages, emails, forms to people), `delete` (deletes or cancels
-something) or `account` (credentials or account settings). An answer it can't
-read fails the call, and nothing is done. Anything but `none` is a step approval of the
+Enter or Space key), the decision model classifies it. It is shown the
+element the step acts on, or the focused element for a key, and the dialogs
+and alerts on the page. It answers `none`, `purchase`, `send` (posts,
+messages, emails, forms to people), `delete` (deletes or cancels something)
+or `account` (credentials or account settings). An answer it can't read fails
+the call, and nothing is done. Anything but `none` is a step approval of the
 `browser.do` call ([security.md](security.md#step-approvals)), so every
 channel and app shows it. The approval reads in fixed words, the class, the
 action and the ref, never an element's name or a typed value:

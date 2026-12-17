@@ -130,8 +130,8 @@ func (*browserDo) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name: "browser.do",
 		Description: "Do one thing in a real browser: say the whole intention " +
-			"(find X on Y and read the price). Returns what it read, images and charts included, " +
-			"not the page.",
+			"(find X on Y and read the price). Returns what it read, " +
+			"pages that are only images included, not the page.",
 		Parameters: object{
 			Properties: map[string]prop{
 				"intent": {Type: tString},

@@ -132,8 +132,11 @@ type diff struct {
 	// New is how many controls the page put on the screen with this action,
 	// as the sidecar marks them. The names are in Added already.
 	New int
-	// Nothing is true when url, title and shortlist are all identical: the page
-	// did not move, whatever the action's own result said.
+	// Text says the page's text is not what it was: a counter a stepper shows
+	// as plain text, a message that only appears as text.
+	Text bool
+	// Nothing is true when url, title, shortlist and text are all identical:
+	// the page did not move, whatever the action's own result said.
 	Nothing bool
 }
 
@@ -174,7 +177,8 @@ func diffOf(before, after proto.Observation) diff {
 		}
 	}
 	d.New = countNew(after.Candidates)
-	d.Nothing = fingerprintOf(before) == fingerprintOf(after)
+	d.Text = before.Text != after.Text
+	d.Nothing = fingerprintOf(before) == fingerprintOf(after) && !d.Text
 	return d
 }
 
@@ -269,6 +273,9 @@ func (d diff) render() string {
 	writeList(&b, "appeared", d.Added)
 	writeList(&b, "went away", d.Removed)
 	writeList(&b, "hold something else now", d.Changed)
+	if b.Len() == 0 && d.Text {
+		b.WriteString("  only the page's text changed\n")
+	}
 	if b.Len() == 0 {
 		return "  nothing: the address, the title and every element are as they were.\n"
 	}

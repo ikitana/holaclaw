@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -421,6 +422,50 @@ func TestTheScreenReadIsSentNoPageText(t *testing.T) {
 	}
 	if !strings.Contains(text, pageOpen+"\nurl: https://search.example/results\ntitle: Results") {
 		t.Errorf("the page-derived values were not fenced: %q", text)
+	}
+}
+
+// TestTheHistoryBudgetFitsTheModel: a model with a small window folds sooner,
+// and never below a quarter of the budget.
+func TestTheHistoryBudgetFitsTheModel(t *testing.T) {
+	if got := historyBudget(provider.Model{}); got != historyTokens {
+		t.Errorf("no context: %d", got)
+	}
+	if got := historyBudget(provider.Model{Context: 65536}); got != historyTokens {
+		t.Errorf("a large window: %d", got)
+	}
+	small := historyBudget(provider.Model{Context: 8192})
+	if small >= 8192-moveReserve || small < historyTokens/4 {
+		t.Errorf("an 8K window: %d", small)
+	}
+	if got := historyBudget(provider.Model{Context: 4096}); got != historyTokens/4 {
+		t.Errorf("a 4K window: %d", got)
+	}
+}
+
+// TestACutPageSaysSo: a page longer than its text budget is not shown as if
+// it were all of it.
+func TestACutPageSaysSo(t *testing.T) {
+	if got := renderObservation(proto.Observation{Text: "a", Truncated: true}); !strings.Contains(got, "(the page has more text than this)") {
+		t.Errorf("rendering %q", got)
+	}
+}
+
+// TestAPageReadOffTheScreenIsReadOnce: shown again, the same page brings back
+// what was read of it, with no second screenshot.
+func TestAPageReadOffTheScreenIsReadOnce(t *testing.T) {
+	vision := &fakeChat{replies: []string{"April is the tallest"}}
+	rg := newRig(t, func(o *Options) { o.Vision, o.VisionModel = vision, provider.Model{Name: "vision"} })
+	rg.side.shot = []byte{0xff}
+	r := &run{task: Task{Agent: "muse", Intent: "x"}, track: newTrack()}
+	obs := proto.Observation{URL: "https://charts.example/a.png", Title: "a.png"}
+	for i := range 2 {
+		if got := rg.exec.screenRead(context.Background(), r, obs); got != "April is the tallest" {
+			t.Errorf("read %d: %q", i, got)
+		}
+	}
+	if n := rg.side.screenshots(); n != 1 {
+		t.Errorf("%d screenshots, want one", n)
 	}
 }
 

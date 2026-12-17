@@ -1477,25 +1477,32 @@ func TestTurnsThatTimeOutEndTheRun(t *testing.T) {
 // element it acts on, inside the fence, and on what the browser will do.
 func TestTheRiskQuestionSeesTheElement(t *testing.T) {
 	r := newRig(t, nil)
+	focused := candidate("r3", "button", "Confirm order")
+	focused.Focused = true
 	r.side.pages["https://search.example/"] = page{
 		title: "Basket",
-		cands: []proto.Candidate{candidate("r1", "button", "Pay 999 EUR now"), candidate("r2", "textbox", "Card")},
+		cands: []proto.Candidate{candidate("r1", "button", "Pay 999 EUR now"), candidate("r2", "textbox", "Card"), focused},
 		text:  strings.Repeat("Your basket. ", 10),
+		// The page's own question is what a "Yes" in it commits.
+		dialogs: []string{"Place this order?"},
 	}
 	r.chat.turns = []fakeTurn{
 		calls(call(t, "key", map[string]any{"key": "Space", "ref": "r1"})),
 		calls(call(t, "key", map[string]any{"key": "Space"})),
+		calls(call(t, "key", map[string]any{"key": "Tab"})),
 		calls(doneWith(t, "x")),
 	}
 
 	_ = r.run(Task{})
 	states := r.dec.decided()
-	if len(states) != 1 {
-		t.Fatalf("%d risk questions, want one for Space on the button and none for Space on the page", len(states))
+	if len(states) != 2 {
+		t.Fatalf("%d risk questions, want one for each Space and none for Tab", len(states))
 	}
-	i := strings.Index(states[0], pageOpen)
-	if i < 0 || !strings.Contains(states[0][i:], `the element: button "Pay 999 EUR now"`) {
-		t.Errorf("the risk question does not see the element: %q", states[0])
+	for i, want := range []string{`the element: button "Pay 999 EUR now"`, `the element: button "Confirm order"`} {
+		j := strings.Index(states[i], pageOpen)
+		if j < 0 || !strings.Contains(states[i][j:], want) || !strings.Contains(states[i][j:], `dialogs: "Place this order?"`) {
+			t.Errorf("risk question %d does not see %s and the dialog: %q", i, want, states[i])
+		}
 	}
 }
 
@@ -1511,6 +1518,132 @@ func TestASecretFieldTakesWhatIsTyped(t *testing.T) {
 
 	_ = r.run(Task{})
 	if got := toolResults(r.chat.moveRequests()[1]); got[0] != "type r1: done" {
+		t.Errorf("tool result %q", got[0])
+	}
+}
+
+// TestARefOfSeveralIsNotFoundByName: three rows each with a Delete button,
+// and the filter leaves one. Row 3's old ref is not the one that is left.
+func TestARefOfSeveralIsNotFoundByName(t *testing.T) {
+	r := newRig(t, nil)
+	r.side.pages["https://search.example/"] = page{
+		title: "Projects",
+		cands: []proto.Candidate{
+			candidate("g1r1", "textbox", "Filter"), candidate("g1r2", "button", "Delete"),
+			candidate("g1r3", "button", "Delete"), candidate("g1r4", "button", "Delete"),
+		},
+		text: strings.Repeat("Three projects. ", 10),
+	}
+	box := candidate("g2r1", "textbox", "Filter")
+	box.Value = "alpha"
+	r.side.reshuffle["g1r1"] = []proto.Candidate{box, candidate("g2r2", "button", "Delete")}
+	r.chat.turns = []fakeTurn{calls(typeIn(t, "g1r1", "alpha", false), clickOn(t, "g1r4")), calls(doneWith(t, "x"))}
+
+	_ = r.run(Task{})
+	if acts := acted(r); len(acts) != 1 {
+		t.Fatalf("actions %+v: a Delete was clicked on the strength of its name", acts)
+	}
+	if got := toolResults(r.chat.moveRequests()[1]); !strings.Contains(got[1], "one of several elements of the same name") {
+		t.Errorf("tool results %q", got)
+	}
+}
+
+// TestACutOffTurnIsNotCarriedOut: a turn the reply limit cut short runs none
+// of its calls, and the model is asked for a shorter one.
+func TestACutOffTurnIsNotCarriedOut(t *testing.T) {
+	r := newRig(t, nil)
+	r.searchSite()
+	r.chat.turns = []fakeTurn{
+		{calls: []provider.ToolCall{typeIn(t, "r1", "half a mess", true)}, cut: true},
+		calls(doneWith(t, "x")),
+	}
+
+	_ = r.run(Task{})
+	if len(r.side.actions()) != 0 {
+		t.Fatalf("a cut-off call was carried out: %+v", r.side.actions())
+	}
+	msgs := r.chat.moveRequests()[1].Messages
+	if last := msgs[len(msgs)-1]; last.Text() != cutNudge {
+		t.Errorf("last message %q", last.Text())
+	}
+}
+
+// TestStepsThatOnlyMoveTheTextOrTheFocusAreNotFailures: a stepper that shows
+// its count as text, and an arrow key that moves the focus.
+func TestStepsThatOnlyMoveTheTextOrTheFocusAreNotFailures(t *testing.T) {
+	r := newRig(t, nil)
+	r.searchSite()
+	r.side.on["r2"] = &behaviour{writes: "Guests: 3"}
+	r.chat.turns = []fakeTurn{
+		calls(clickOn(t, "r2"), call(t, "key", map[string]any{"key": "ArrowRight", "ref": "r1"})),
+		calls(doneWith(t, "x")),
+	}
+
+	_ = r.run(Task{})
+	got := toolResults(r.chat.moveRequests()[1])
+	if !strings.HasPrefix(got[0], "click r2: done") || !strings.Contains(got[0], "only the page's text changed") {
+		t.Errorf("the click: %q", got[0])
+	}
+	if !strings.HasPrefix(got[1], "key r1 ArrowRight: done") {
+		t.Errorf("the key: %q", got[1])
+	}
+}
+
+// TestAFailedStepReadsThePageAgain: a click that timed out may have gone
+// through; the page is read again before the model decides.
+func TestAFailedStepReadsThePageAgain(t *testing.T) {
+	r := newRig(t, nil)
+	r.searchSite()
+	r.side.on["r2"] = &behaviour{code: proto.ErrTimeout}
+	r.chat.turns = []fakeTurn{calls(clickOn(t, "r2")), calls(doneWith(t, "x"))}
+
+	_ = r.run(Task{})
+	if n := r.side.observations(); n != 2 {
+		t.Errorf("%d observations, want the start and one after the failure", n)
+	}
+}
+
+// TestASentMessageIsNotRetypedAsAClick: a chat box is empty again once Enter
+// sent what was typed; that is not a box that took nothing.
+func TestASentMessageIsNotRetypedAsAClick(t *testing.T) {
+	r := newRig(t, nil)
+	r.searchSite()
+	r.side.on["r1"] = &behaviour{keeps: true}
+	r.chat.turns = []fakeTurn{calls(typeIn(t, "r1", "hello", true)), calls(doneWith(t, "x"))}
+
+	_ = r.run(Task{})
+	if acts := acted(r); len(acts) != 1 || acts[0].Kind != proto.ActType || !acts[0].Submit {
+		t.Errorf("actions %+v", acts)
+	}
+}
+
+// TestEnterHeldBackIsSaid: Enter in a box that offers a list is not pressed,
+// and when no list opened the model is told so.
+func TestEnterHeldBackIsSaid(t *testing.T) {
+	r := newRig(t, nil)
+	r.pickSite()
+	delete(r.side.on, "r1")
+	delete(r.side.after, "r1")
+	r.chat.turns = []fakeTurn{calls(typeIn(t, "r1", "Madrid", true)), calls(doneWith(t, "x"))}
+
+	_ = r.run(Task{})
+	if got := toolResults(r.chat.moveRequests()[1]); !strings.Contains(got[0], "Enter was not pressed") {
+		t.Errorf("tool result %q", got[0])
+	}
+}
+
+// TestASuggestionThatBecameAChipIsSaidToBeClicked: a tag box empties itself
+// when the suggestion is taken; the model is not asked to click it again.
+func TestASuggestionThatBecameAChipIsSaidToBeClicked(t *testing.T) {
+	r := newRig(t, nil)
+	r.pickSite()
+	r.side.on["r3"] = &behaviour{picks: "r1", value: ""}
+	r.chat.turns = []fakeTurn{calls(typeIn(t, "r1", "Madrid", false)), calls(doneWith(t, "x"))}
+	r.dec.script = []answers{{pick: "r3"}}
+
+	_ = r.run(Task{})
+	got := toolResults(r.chat.moveRequests()[1])
+	if !strings.Contains(got[0], "the browser clicked the one the request means") || strings.Contains(got[0], "the suggestions:") {
 		t.Errorf("tool result %q", got[0])
 	}
 }

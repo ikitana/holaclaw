@@ -244,6 +244,8 @@ type run struct {
 	// a click that comes back to the same picture does not pay for a second
 	// screenshot.
 	screenedAt fingerprint
+	// screened is what that read found, shown again with the same page.
+	screened string
 }
 
 // progress books the run getting somewhere, which is the only thing that buys

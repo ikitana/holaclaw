@@ -64,8 +64,11 @@ func (e *Executor) bind(ctx context.Context, r *run, m Move, obs proto.Observati
 	}
 	var page strings.Builder
 	page.WriteString(renderRefs(obs))
+	// What a modal asks is what its "Yes" commits.
+	page.WriteString(renderDialogs(obs, ""))
+	page.WriteString(renderAlerts(obs, ""))
 	page.WriteString("the move: " + describeMove(m) + "\n")
-	if c, ok := candidateByRef(obs.Candidates, m.Ref); ok {
+	if c, ok := target(m, obs); ok {
 		// What the step acts on is what it commits: a "Pay" button on a page
 		// whose address and title say nothing is told apart by its name.
 		page.WriteString("the element: " + candidateCriteria(c, obs.Candidates) + "\n")
@@ -99,11 +102,29 @@ func commits(m Move) bool {
 	case MoveType:
 		return m.Submit
 	case MoveKey:
-		// Enter is a submit by another name, and Space on an element presses
-		// it like a click: the two keys a step can commit anything with.
-		return m.Value == "Enter" || m.Value == "Space" && m.Ref != ""
+		// Enter is a submit by another name, and Space presses a button like
+		// a click: the two keys a step can commit anything with. Without a
+		// ref they go to whatever has the focus, which may be the "Pay"
+		// button a few Tabs got to.
+		return m.Value == "Enter" || m.Value == "Space"
 	}
 	return false
+}
+
+// target is the element a step acts on: the one its ref names, or for a key
+// pressed on the page, the one that has the focus.
+func target(m Move, obs proto.Observation) (proto.Candidate, bool) {
+	if m.Ref != "" {
+		return candidateByRef(obs.Candidates, m.Ref)
+	}
+	if m.Action == MoveKey {
+		for _, c := range obs.Candidates {
+			if c.Focused {
+				return c, true
+			}
+		}
+	}
+	return proto.Candidate{}, false
 }
 
 // pickQuestion offers the suggestions a box opened under itself, in the order
