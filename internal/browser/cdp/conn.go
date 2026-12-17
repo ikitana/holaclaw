@@ -58,6 +58,13 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("cdp: %s (%d)", e.Message, e.Code)
 }
 
+// Is matches a protocol error by code and message, so errors.Is tells a known
+// answer such as ErrNoDialog from the rest.
+func (e *Error) Is(target error) bool {
+	t, ok := target.(*Error)
+	return ok && e.Code == t.Code && e.Message == t.Message
+}
+
 // Options tune a Conn. The zero value is fine.
 type Options struct {
 	// Logger receives malformed frames and dropped events; nil discards.

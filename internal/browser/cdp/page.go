@@ -12,6 +12,7 @@ const (
 	EventLifecycleEvent          = "Page.lifecycleEvent"
 	EventLoadEventFired          = "Page.loadEventFired"
 	EventJavaScriptDialogOpening = "Page.javascriptDialogOpening"
+	EventJavaScriptDialogClosed  = "Page.javascriptDialogClosed"
 	EventScreencastFrame         = "Page.screencastFrame"
 )
 
@@ -171,6 +172,7 @@ func (s *Session) ScreencastFrameAck(ctx context.Context, sessionID int) error {
 }
 
 // HandleJavaScriptDialog answers an open alert/confirm/prompt/beforeunload.
+// With no dialog open, Chromium answers ErrNoDialog.
 func (s *Session) HandleJavaScriptDialog(ctx context.Context, accept bool, promptText string) error {
 	params := map[string]any{"accept": accept}
 	if promptText != "" {
@@ -178,6 +180,10 @@ func (s *Session) HandleJavaScriptDialog(ctx context.Context, accept bool, promp
 	}
 	return s.Call(ctx, "Page.handleJavaScriptDialog", params, nil)
 }
+
+// ErrNoDialog is Chromium's answer to HandleJavaScriptDialog when the dialog
+// is already gone: the page has nothing in the way.
+var ErrNoDialog = &Error{Code: -32602, Message: "No dialog is showing"}
 
 // BringToFront raises the page's window.
 func (s *Session) BringToFront(ctx context.Context) error {

@@ -70,9 +70,11 @@ func (e *Engine) act(ctx context.Context, s *session, action proto.Action) (prot
 
 	// An open dialog blocks the renderer, so it is dismissed before anything
 	// else: refused, with no prompt text (docs/browser.md — nothing is typed on a page
-	// unless the executor asked for it).
+	// unless the executor asked for it). A dialog can close on its own before
+	// its Page.javascriptDialogClosed arrives. Chromium then answers
+	// ErrNoDialog, and the page is clear, which is all the dismissal is for.
 	if kind := at.takeDialog(); kind != "" {
-		if err := sess.HandleJavaScriptDialog(ctx, false, ""); err != nil {
+		if err := sess.HandleJavaScriptDialog(ctx, false, ""); err != nil && !errors.Is(err, cdp.ErrNoDialog) {
 			return fail(res, start, browserErr(ctx, err, "dialog"))
 		}
 	}

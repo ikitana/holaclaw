@@ -822,19 +822,18 @@ func clickAndCollect(t *testing.T, e *Engine, agent, ref string) []proto.Downloa
 	return got
 }
 
-// A dialog blocks the renderer: it is reported, then dismissed by the next
-// action, and the page carries on.
-func TestIntegrationDialogDismissal(t *testing.T) {
-	e := open(t, "alpha")
-	goTo(t, e, "alpha", "/dialog")
-	obs := observe(t, e, "alpha", proto.ObserveRequest{})
+// openAlert has the page open an alert and waits until it is observed.
+func openAlert(t *testing.T, e *Engine, agent string) {
+	t.Helper()
+	goTo(t, e, agent, "/dialog")
+	obs := observe(t, e, agent, proto.ObserveRequest{})
 	ref := refOf(t, obs, "button", "Show alert")
-	if _, err := e.Act(ctxT(t), "alpha", proto.Action{Kind: proto.ActClick, Ref: ref}); err != nil {
+	if _, err := e.Act(ctxT(t), agent, proto.Action{Kind: proto.ActClick, Ref: ref}); err != nil {
 		t.Fatalf("click: %v", err)
 	}
 	var seen proto.Observation
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
-		seen = observe(t, e, "alpha", proto.ObserveRequest{})
+		seen = observe(t, e, agent, proto.ObserveRequest{})
 		if seen.Dialog != "" {
 			break
 		}
@@ -843,6 +842,13 @@ func TestIntegrationDialogDismissal(t *testing.T) {
 	if seen.Dialog != "alert" {
 		t.Fatalf("dialog = %q, want alert", seen.Dialog)
 	}
+}
+
+// A dialog blocks the renderer: it is reported, then dismissed by the next
+// action, and the page carries on.
+func TestIntegrationDialogDismissal(t *testing.T) {
+	e := open(t, "alpha")
+	openAlert(t, e, "alpha")
 	// The next action dismisses it; the observation after that is clean.
 	if _, err := e.Act(ctxT(t), "alpha", proto.Action{Kind: proto.ActWait, TimeoutMS: 2000}); err != nil {
 		t.Fatalf("wait: %v", err)
@@ -853,6 +859,46 @@ func TestIntegrationDialogDismissal(t *testing.T) {
 	}
 	if len(after.Candidates) == 0 {
 		t.Fatal("the page is not observable again after the dialog")
+	}
+}
+
+// A dialog closed by someone else is no longer reported, and an action that
+// still believes it open goes ahead rather than failing on the dismissal.
+func TestIntegrationDialogClosedElsewhere(t *testing.T) {
+	e := open(t, "alpha")
+	openAlert(t, e, "alpha")
+	s, err := e.session("alpha")
+	if err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	s.mu.Lock()
+	at := s.at
+	s.mu.Unlock()
+	tb, err := at.activeTab()
+	if err != nil {
+		t.Fatalf("activeTab: %v", err)
+	}
+	if err := at.conn.Session(tb.sessionID).HandleJavaScriptDialog(ctxT(t), true, ""); err != nil {
+		t.Fatalf("close the dialog: %v", err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); at.dialogKind() != ""; {
+		if time.Now().After(deadline) {
+			t.Fatal("the dialog is still reported after it closed")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// The close and the next action can cross: the dialog is gone in
+	// Chromium but not yet here.
+	at.mu.Lock()
+	at.dialog = "alert"
+	at.mu.Unlock()
+	res, err := e.Act(ctxT(t), "alpha", proto.Action{Kind: proto.ActWait, TimeoutMS: 2000})
+	if err != nil || !res.OK {
+		t.Fatalf("wait: %+v %v", res, err)
+	}
+	if after := observe(t, e, "alpha", proto.ObserveRequest{}); after.Dialog != "" || len(after.Candidates) == 0 {
+		t.Fatalf("the page is not clear after the dialog: %+v", after)
 	}
 }
 
