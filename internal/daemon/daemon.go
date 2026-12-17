@@ -578,6 +578,7 @@ func (d *Daemon) prepare(ctx context.Context, sess store.Session, pending []even
 			defer func() { _ = rc.Close() }()
 			return io.ReadAll(io.LimitReader(rc, 8<<20))
 		},
+		ReplyTarget: a.Store.GetMessage,
 	}
 	if runKind == tool.RunTask {
 		in.Call.TaskID = sess.ID

@@ -130,6 +130,8 @@ type TurnInput struct {
 	// Role, UserID, RunKind, Agent, Partition, Workspace, …) are copied in.
 	Call   tool.Call
 	Images func(ctx context.Context, a event.Attachment) ([]byte, error)
+	// ReplyTarget resolves reply targets for the builder (BuildInput.ReplyTarget).
+	ReplyTarget func(ctx context.Context, id event.ID) (event.Message, error)
 	// MaxSteps tightens the agent's step limit for this turn; 0 = agent default.
 	MaxSteps int
 	// Skills is the run's skill index, decided by the daemon for this sender
@@ -360,12 +362,13 @@ func (r *Runner) build(ctx context.Context, st *turnState) (Prompt, error) {
 	def := r.Def
 	def.Skills = r.skills(st.in)
 	p, err := r.Builder.Build(ctx, BuildInput{
-		Def:        def,
-		Model:      st.model,
-		Tools:      specs,
-		History:    st.history,
-		Injections: st.in.Injections,
-		Images:     st.in.Images,
+		Def:         def,
+		Model:       st.model,
+		Tools:       specs,
+		History:     st.history,
+		Injections:  st.in.Injections,
+		Images:      st.in.Images,
+		ReplyTarget: st.in.ReplyTarget,
 	})
 	if err != nil {
 		return Prompt{}, fmt.Errorf("agent: build prompt: %w", err)

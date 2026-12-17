@@ -111,6 +111,9 @@ Attachment { id, blob_id, mime, name, size, sha256,
   `document`, sent as a file on Telegram and previewed in an app. An
   `audio/ogg; codecs=opus` file goes out as a voice note where the platform
   has them.
+- **`reply_to`** is the id of an earlier message in the same session. The
+  model sees a quote of that message before the reply
+  ([context.md §2](context.md#2-building-a-prompt)).
 - **Blobs** are content-addressed. Clients upload with `POST /v1/blobs`, or
   as multipart on send; a blob is kept as long as the messages that use it.
 - **Towards the model**, every attachment yields a one-line stub, then:

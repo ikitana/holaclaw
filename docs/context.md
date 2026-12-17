@@ -75,6 +75,11 @@ Every model call builds its prompt in the same steps:
 - **A task's result reaches the model in the user role**, under a
   `[task result: <name>]` line. The person never sees it: the model's answer
   to it is what they get ([tasks.md §5](tasks.md#5-delivery)).
+- **A reply quotes the message it answers.** A message sent with `reply_to`
+  starts with a line like
+  `[In reply to assistant, 13 Dec 2026 06:35 UTC: "Cheapest is €84…"]`, so
+  the model knows what you are answering. Quotes longer than 1024 characters
+  are cut. If the quoted message no longer exists, the reply goes without it.
 
 ## 3. Fitting history
 

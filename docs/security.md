@@ -403,7 +403,8 @@ Untrusted text reaches the model inside `<untrusted>` … `</untrusted>`, with
 any such tag inside it defused, so content can't close its own delimiter.
 The mark follows it: a compaction summary or a recall row made from it stays
 wrapped ([context.md §4](context.md#4-compaction)). A reply derived from it is
-stored as tainted, but replayed unwrapped. `files.read` results are not
+stored as tainted, but replayed unwrapped. When a user replies to it, its
+quote is wrapped ([context.md §2](context.md#2-building-a-prompt)). `files.read` results are not
 marked: the workspace is the agent's own.
 
 **Tainted** is a judgement about whether that content tries to steer the

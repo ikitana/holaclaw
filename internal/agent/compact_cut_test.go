@@ -239,7 +239,7 @@ func TestRepairCut(t *testing.T) {
 }
 
 func cpItems(msgs []event.Message) []built {
-	c := &Compactor{}
+	c := &Compactor{Store: &cpStore{}}
 	return c.convertAll(context.Background(), CompactInput{}, msgs)
 }
 
@@ -257,5 +257,17 @@ func TestChooseCutUsesPosition(t *testing.T) {
 	}
 	if summaryID <= msgs[1].ID || summaryID >= msgs[2].Pos {
 		t.Fatalf("summary id %s does not sit between %s and %s", summaryID, msgs[1].ID, msgs[2].Pos)
+	}
+}
+
+// The compactor budgets a reply with its quote, as the builder does.
+func TestConvertAllCountsReplyQuote(t *testing.T) {
+	target := event.Message{ID: "A1", SessionID: "S1", Role: event.RoleAssistant, Text: words(50)}
+	reply := event.Message{ID: "M2", SessionID: "S1", Role: event.RoleUser, Text: "less", ReplyTo: "A1"}
+	c := &Compactor{Store: &cpStore{msgs: []event.Message{target}}}
+	got := c.convertAll(context.Background(), CompactInput{}, []event.Message{reply})[0].tokens
+	reply.ReplyTo = ""
+	if plain := cpItems([]event.Message{reply})[0].tokens; got <= plain {
+		t.Fatalf("reply costs %d tokens, plain %d: quote not counted", got, plain)
 	}
 }
