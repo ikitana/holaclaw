@@ -66,6 +66,17 @@ func (s *cpStore) AppendMessage(_ context.Context, m event.Message, _ bool) (boo
 	return true, nil
 }
 
+func (s *cpStore) GetMessage(_ context.Context, id event.ID) (event.Message, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.msgs {
+		if m.ID == id {
+			return m, nil
+		}
+	}
+	return event.Message{}, store.ErrNotFound
+}
+
 func (s *cpStore) GetSession(_ context.Context, id event.ID) (store.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

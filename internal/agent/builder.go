@@ -53,6 +53,9 @@ const (
 	// notice) once it is replayed as a user-role message: no provider gets a
 	// second system message from us.
 	SummaryPrefix = "[summary] "
+	// ReplyQuoteRunes caps the quote of the message a user replies to; a
+	// longer text is cut there and ends with "…".
+	ReplyQuoteRunes = 1024
 )
 
 // BudgetError is returned when a prompt cannot be built within the model's
@@ -482,10 +485,15 @@ func silentAssistant(m event.Message) bool {
 // convert turns one transcript message into a provider message. Transcript
 // system messages (compaction summaries and notices) are replayed as user
 // messages prefixed with "[summary] ", and the reply of a task run under a
-// "[task result: <name>]" line.
+// "[task result: <name>]" line. A user message that replies to another opens
+// with a quote of it (replyQuote).
 func convert(ctx context.Context, in BuildInput, m event.Message) built {
 	var lines []string
 	var images []provider.Part
+
+	if q := replyQuote(ctx, in, m); q != "" {
+		lines = append(lines, q)
+	}
 
 	text := m.Text
 	// The model's own answer is not wrapped even when it drew on untrusted
@@ -547,6 +555,53 @@ func convert(ctx context.Context, in BuildInput, m event.Message) built {
 	b.tokens = msgTokens(b.msg)
 	return b
 }
+
+// replyQuote is the line that tells the model which message a user message
+// replies to, as `[In reply to assistant, 13 Dec 2026 06:35 UTC: "…"]`.
+// Brackets and double quotes in the text are swapped so it cannot forge a
+// line. An untrusted target is wrapped in <untrusted>, even an assistant one.
+// Only user and assistant messages of the same session are quoted.
+func replyQuote(ctx context.Context, in BuildInput, m event.Message) string {
+	if m.ReplyTo == "" || m.Role != event.RoleUser || in.ReplyTarget == nil {
+		return ""
+	}
+	t, err := in.ReplyTarget(ctx, m.ReplyTo)
+	if err != nil || t.SessionID != m.SessionID ||
+		(t.Role != event.RoleUser && t.Role != event.RoleAssistant) {
+		return ""
+	}
+	body := quoteNeutralizer.Replace(t.Text)
+	if body == "" {
+		stubs := make([]string, 0, len(t.Attachments))
+		for _, a := range t.Attachments {
+			stubs = append(stubs, attachmentStub(a))
+		}
+		body = strings.Join(stubs, " ")
+	}
+	body = strings.Join(strings.Fields(body), " ")
+	if body == "" {
+		return ""
+	}
+	if r := []rune(body); len(r) > ReplyQuoteRunes {
+		body = string(r[:ReplyQuoteRunes]) + "…"
+	}
+	who := string(t.Role)
+	switch {
+	case t.Task != nil:
+		who = "task result " + sanitizeLabel(t.Task.Name, string(t.Task.ID))
+	case t.Sender != "":
+		who = SanitizeSender(t.Sender)
+	}
+	if !t.CreatedAt.IsZero() {
+		who += ", " + t.CreatedAt.UTC().Format("2 Jan 2006 15:04 UTC")
+	}
+	if t.Tainted {
+		return "[In reply to " + who + ": " + wrapUntrusted(body) + "]"
+	}
+	return "[In reply to " + who + `: "` + body + `"]`
+}
+
+var quoteNeutralizer = strings.NewReplacer(`"`, "'", "[", "(", "]", ")")
 
 // taskResultHeader is the line that tells the model a user-role message is
 // the reply of a task run, outside any <untrusted> span. TaskResultNote

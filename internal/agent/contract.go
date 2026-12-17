@@ -87,6 +87,9 @@ type BuildInput struct {
 	// Images resolves image attachments to bytes for vision-capable models;
 	// nil means images are represented by their stub/derived text only.
 	Images func(ctx context.Context, a event.Attachment) ([]byte, error)
+	// ReplyTarget resolves the message a user message replies to (ReplyTo),
+	// compacted or not; nil means a reply goes to the model without its quote.
+	ReplyTarget func(ctx context.Context, id event.ID) (event.Message, error)
 }
 
 // Builder assembles a prompt under the model's budget.

@@ -1030,3 +1030,21 @@ func TestSkillSaveFailureKeepsTools(t *testing.T) {
 		t.Fatalf("tools still offered after the fixed save")
 	}
 }
+
+// The turn's reply lookup reaches the builder: the model sees the quote.
+func TestTurnPassesReplyTarget(t *testing.T) {
+	g := newRig(t, textStep("cheaper"))
+	g.r.Builder = NewBuilder()
+	target := event.Message{ID: "A1", SessionID: "S1", Role: event.RoleAssistant, Text: "84 EUR"}
+	_, err := g.r.Turn(context.Background(), TurnInput{
+		SessionID: "S1", TraceID: "T1",
+		History:     []event.Message{{ID: "M1", SessionID: "S1", Role: event.RoleUser, Text: "less", ReplyTo: "A1"}},
+		ReplyTarget: func(context.Context, event.ID) (event.Message, error) { return target, nil },
+	})
+	if err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	if got := g.prov.reqs[0].Messages[0].Text(); !strings.HasPrefix(got, `[In reply to assistant: "84 EUR"]`+"\nless") {
+		t.Fatalf("prompt = %q", got)
+	}
+}

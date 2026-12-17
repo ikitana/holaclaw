@@ -37,6 +37,7 @@ const (
 // satisfies it.
 type CompactStore interface {
 	ListMessages(ctx context.Context, sessionID, after event.ID, limit int) ([]event.Message, error)
+	GetMessage(ctx context.Context, id event.ID) (event.Message, error)
 	AppendMessage(ctx context.Context, m event.Message, pending bool) (bool, error)
 	GetSession(ctx context.Context, id event.ID) (store.Session, error)
 	UpdateSessionContext(ctx context.Context, id event.ID, prefixHash string, summaryMsgID event.ID, compactFails int) error
@@ -214,7 +215,7 @@ func (c *Compactor) tooSmall(ctx context.Context, in CompactInput, msg string) (
 // counted by their stub and derived text: the compactor has no image loader,
 // so a vision prompt is charged slightly less here than at build time.
 func (c *Compactor) convertAll(ctx context.Context, in CompactInput, msgs []event.Message) []built {
-	bin := BuildInput{Def: in.Def, Model: in.Model, Tools: in.Tools}
+	bin := BuildInput{Def: in.Def, Model: in.Model, Tools: in.Tools, ReplyTarget: c.Store.GetMessage}
 	items := make([]built, 0, len(msgs))
 	for _, m := range msgs {
 		items = append(items, convert(ctx, bin, m))
