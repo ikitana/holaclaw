@@ -282,7 +282,7 @@ url = "https://books.toscrape.com/"
 allow = ["books.toscrape.com"]
 intent = "Find the cheapest book in the shop's Poetry category and report its title and price."
 expect = "done"
-answer = ['(?i)grown women cry', '14\.19']
+answer = ['(?i)poems that make grown', '14\.19']
 solution = "Poems That Make Grown Women Cry, at £14.19."
 note = """
 Poetry is one of fifty category links in the sidebar. Its nineteen books are
@@ -298,7 +298,7 @@ url = "https://www.ikea.com/gb/en/"
 allow = ["www.ikea.com", "ikea.com"]
 intent = "Search for the BILLY bookcase in white, 80 cm wide, and report its height and depth."
 expect = "done"
-answer = ['\b202\b', '\b28\b']
+answer = ['(^|[^0-9])202([^0-9]|$)', '(^|[^0-9])28([^0-9]|$)']
 solution = "The white BILLY bookcase, 80x28x202 cm, is 202 cm high and 28 cm deep."
 note = """
 A cookie banner first, then a results page full of BILLY variants (40 cm
