@@ -920,6 +920,12 @@ func checkRoles(cfg *Config, ps *Problems) {
 				c.add(CodeBadEnum, "models."+r.role,
 					fmt.Sprintf("role %q cannot use model %q: its api is %q", r.role, m.Name, m.API),
 					"this role needs a model with api "+quoted(want))
+			} else if r.role == "plan" && !m.Tools {
+				// The browser's moves are tool calls (docs/browser.md), and a
+				// plan model that cannot make them is never replaced by chat.
+				c.add(CodeBadValue, "models.plan",
+					fmt.Sprintf("role \"plan\" cannot use model %q: it does not support tool calls", m.Name),
+					"set tools = true on the model, or remove the plan role so the browser's moves go to the chat model")
 			}
 		}
 		// @Deprecated DEP001: remove with policy.guard_mode.

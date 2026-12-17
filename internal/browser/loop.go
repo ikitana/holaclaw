@@ -1,0 +1,852 @@
+package browser
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"holaclaw/internal/browser/proto"
+	"holaclaw/internal/event"
+	"holaclaw/internal/provider"
+	"holaclaw/internal/tokens"
+)
+
+// The loop (docs/browser.md §4): one conversation per run with the move
+// model. The model is shown the request and the page, and calls tools: up to
+// maxCallsPerTurn a turn, carried out in order. Each call gets a result in
+// fixed words that says what it did, with what changed fenced, and when the
+// page changed the turn ends with the page as it is now. The model ends the run
+// itself, with done, blocked or give_up.
+//
+// The conversation grows at its end, so the provider can cache its prefix
+// until the first fold, and it stays small: only the latest page is kept in
+// full, an older one shrinks to a stub of its title, address and first
+// stubBytes of text, and past historyTokens the oldest turns fold into one
+// line per call and the start of the model's note.
+
+const (
+	// maxCallsPerTurn bounds one turn: a model that calls more is told the
+	// rest did not run.
+	maxCallsPerTurn = 5
+	// historyTokens is the conversation's budget before the oldest turns are
+	// folded into one line each, and keepTurns how many of the latest turns
+	// are never folded.
+	historyTokens = 12000
+	keepTurns     = 3
+	// stubBytes is how much of a page's text stays once the page is left:
+	// where a product page says what it is and what it costs.
+	stubBytes = 300
+	// maxNoToolTurns is how many turns in a row may come back without a tool
+	// call: the first is answered with a nudge, the second ends the run.
+	maxNoToolTurns = 2
+	// maxSuggestions is how many of a box's suggestions a tool result lists.
+	maxSuggestions = 10
+)
+
+// Why the calls after one were not run, in fixed words.
+const (
+	stopFailed  = "a call before it failed"
+	stopNothing = "a call before it changed nothing"
+	stopPage    = "the page changed"
+	stopFront   = "the page put something in front of it"
+	stopPick    = "the box is waiting for a suggestion to be clicked"
+	stopUnseen  = "the page changed in this turn; look at it before you end the run"
+)
+
+// maxFoldedNote is how much of what the model wrote in a turn its folded line
+// keeps.
+const maxFoldedNote = 300
+
+// ends reports whether a tool ends the run.
+func ends(name string) bool {
+	return name == toolDone || name == toolBlocked || name == toolGiveUp
+}
+
+// entry is one message of the conversation as it is kept: the message, and
+// the page it carried with what that page shrinks to once a newer one has
+// arrived.
+type entry struct {
+	msg        provider.Message
+	page, stub string
+	// gen is the page generation the page was shown at.
+	gen int
+}
+
+// turn is one assistant message and its tool results, and the line per call
+// a folded turn becomes.
+type turn struct {
+	entries []entry
+	summary []string
+}
+
+// conv is the conversation of one run.
+type conv struct {
+	// request is the first message without its page, first that page.
+	request string
+	first   entry
+	turns   []turn
+	folded  []string
+	// gen is the generation of the page the model was last shown: bumped
+	// every time the page changed.
+	gen int
+	// known is every element the model has been shown, by ref: a ref from an
+	// older page is found again on the page as it is by role and name.
+	known map[string]proto.Candidate
+	// refs is the refs of the page last shown, in order.
+	refs string
+}
+
+// refsOf is a page's refs in order, compared with the ones last shown.
+func refsOf(o proto.Observation) string {
+	var b strings.Builder
+	for _, c := range o.Candidates {
+		b.WriteString(c.Ref + " ")
+	}
+	return b.String()
+}
+
+func newConv(intent string) *conv {
+	return &conv{request: "request: " + oneLine(intent, 4000), known: map[string]proto.Candidate{}}
+}
+
+// show books a page as the one the model is shown now, and returns it and its
+// stub as the model reads them. screen is what a screen read of it found, ""
+// for none.
+func (c *conv) show(r *run, o proto.Observation, screen string) (page, stub string) {
+	for _, cand := range o.Candidates {
+		c.known[cand.Ref] = cand
+	}
+	c.refs = refsOf(o)
+	block := renderObservation(o)
+	if screen != "" {
+		block += "read off the screen:\n" + screen + "\n"
+	}
+	page = fencePage(block)
+	if r.track.circling() {
+		// What the run knows about where it is going, in fixed words.
+		page += "\n" + saysCircling
+	}
+	stub = fencePage(pageStub(o))
+	return page, stub
+}
+
+// The run's own facts about itself, as the model is told them.
+const (
+	saysCircling    = "the browser says: you keep coming back to the same pages; try something different, or give_up."
+	saysFailedTwice = "the browser says: this element has failed twice; do not try it again."
+)
+
+// pageStub is what a page left behind shrinks to. Page content: the caller
+// fences it.
+func pageStub(o proto.Observation) string {
+	return "url: " + oneLine(o.URL, 300) + "\ntitle: " + oneLine(o.Title, proto.MaxNameBytes) +
+		"\nit began: " + capAnswer(oneLine(o.Text, stubBytes), stubBytes) + "\n"
+}
+
+// messages is the conversation as it is sent: older pages as stubs, folded
+// turns as one line per call in the first message.
+func (c *conv) messages() []provider.Message {
+	first := c.request + "\n\n"
+	if c.first.gen == c.gen {
+		first += "the page:\n" + c.first.page
+	} else {
+		first += "the first page, its first lines kept:\n" + c.first.stub
+	}
+	if len(c.folded) > 0 {
+		first += "\n\nearlier turns, one line per call:\n" + fencePage(strings.Join(c.folded, "\n"))
+	}
+	out := []provider.Message{provider.TextMessage(provider.RoleUser, first)}
+	for _, t := range c.turns {
+		for _, en := range t.entries {
+			m := en.msg
+			if en.page != "" {
+				text := m.Text()
+				if en.gen == c.gen {
+					text += "\n\nthe page now:\n" + en.page
+				} else {
+					text += "\n\na page you have left, its first lines kept:\n" + en.stub
+				}
+				m.Parts = textParts(text)
+			}
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// fold folds the oldest turns into one line per call while the conversation
+// is over its budget, keeping the latest keepTurns whole. The turn that
+// carries the page as it is now is never folded: it is the page the model
+// acts on.
+func (c *conv) fold() {
+	for len(c.turns) > keepTurns && c.size() > historyTokens {
+		if c.holdsPage(c.turns[0]) {
+			return
+		}
+		c.folded = append(c.folded, c.turns[0].summary...)
+		c.turns = c.turns[1:]
+	}
+}
+
+func (c *conv) holdsPage(t turn) bool {
+	for _, en := range t.entries {
+		if en.page != "" && en.gen == c.gen {
+			return true
+		}
+	}
+	return false
+}
+
+// size is the conversation's estimated tokens, tool calls included.
+func (c *conv) size() int {
+	n := 0
+	for _, m := range c.messages() {
+		n += tokens.Estimate(m.Text())
+		for _, tc := range m.ToolCalls {
+			n += tokens.Estimate(tc.Name + tc.Arguments)
+		}
+	}
+	return n
+}
+
+func textParts(s string) []provider.Part {
+	if s == "" {
+		return nil
+	}
+	return []provider.Part{{Text: s}}
+}
+
+// loop is the run, from the first observation to the call that ends it.
+func (e *Executor) loop(ctx context.Context, r *run) (Result, error) {
+	cur, err := e.observe(ctx, r, nil, "", 0)
+	if ended(err) {
+		return r.result(OutcomeFailed, notesTime), nil
+	}
+	if err != nil {
+		return Result{}, fmt.Errorf("browser: observe: %w", err)
+	}
+	// A start URL — one the agent may well have constructed — that rendered
+	// nothing at all is a fail-fast, not a page to spend a budget on.
+	if r.emptyCheckURL != "" && cur.Total == 0 && strings.TrimSpace(cur.Title) == "" {
+		return r.result(OutcomeFailed, fmt.Sprintf(emptyPageFmt, r.emptyCheckURL)), nil
+	}
+	r.emptyCheckURL = ""
+
+	c := newConv(r.task.Intent)
+	c.first.page, c.first.stub = c.show(r, cur, e.screenRead(ctx, r, cur))
+	takeovers, noTool := 0, 0
+	for {
+		if err := ctx.Err(); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return r.result(OutcomeFailed, notesTime), nil
+			}
+			return Result{}, err
+		}
+		if r.stats.Steps >= e.o.MaxSteps {
+			return r.result(OutcomeFailed, notesSteps), nil
+		}
+		if e.spent(r) {
+			return r.result(OutcomeFailed, outOfBudgetNotes(r)), nil
+		}
+
+		start := e.now()
+		resp, err := e.moveCall(ctx, r, c)
+		if err != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return r.result(OutcomeFailed, notesTime), nil
+			}
+			return Result{}, fmt.Errorf("browser: move: %w", err)
+		}
+		ev := moveAttrs{N: r.moveCalls, TookMS: e.now().Sub(start).Milliseconds()}
+		if resp != nil {
+			ev.UsageAttrs = event.Call(resp.Usage).Attrs()
+		}
+		if resp == nil || len(resp.ToolCalls) == 0 {
+			// A turn without a tool call is answered once with a nudge; a
+			// second in a row is a model that will not drive the browser, or
+			// one that does not answer in time.
+			e.emit(ctx, r, event.BrowserMove, ev)
+			noTool++
+			if noTool >= maxNoToolTurns {
+				if resp == nil {
+					return r.result(OutcomeFailed, notesNoAnswer), nil
+				}
+				return r.result(OutcomeFailed, notesNoTool), nil
+			}
+			var t turn
+			if resp != nil && strings.TrimSpace(resp.Text) != "" {
+				t.entries = append(t.entries, entry{msg: provider.TextMessage(provider.RoleAssistant, resp.Text)})
+			}
+			t.entries = append(t.entries, entry{msg: provider.TextMessage(provider.RoleUser, noToolNudge)})
+			t.summary = []string{"called no tool"}
+			c.turns = append(c.turns, t)
+			continue
+		}
+		noTool = 0
+
+		t := turn{entries: []entry{{msg: provider.Message{
+			Role: provider.RoleAssistant, Parts: textParts(resp.Text), ToolCalls: resp.ToolCalls,
+		}}}}
+		moved, stop := false, ""
+		for i, tc := range resp.ToolCalls {
+			var out callOut
+			switch {
+			case i >= maxCallsPerTurn:
+				out.text = fmt.Sprintf("not run: at most %d calls a turn", maxCallsPerTurn)
+				ev.NotRun++
+			case stop != "":
+				out.text = "not run: " + stop
+				ev.NotRun++
+			case moved && ends(tc.Name):
+				// The run is not ended on a page the model has not seen: an
+				// error the click put on it, a field it marked invalid.
+				out.text = "not run: " + stopUnseen
+				ev.NotRun++
+			default:
+				out, err = e.call(ctx, r, c, &cur, tc, &takeovers)
+				if err != nil {
+					e.emit(ctx, r, event.BrowserMove, ev)
+					if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+						return r.result(OutcomeFailed, notesTime), nil
+					}
+					return Result{}, err
+				}
+				ev.Calls = append(ev.Calls, out.traced)
+				if out.end != nil {
+					switch tc.Name {
+					case toolDone:
+						ev.Done = out.end.Outcome == OutcomeDone
+					case toolBlocked:
+						ev.Blocked = string(blockerOf(out.args.Kind))
+					case toolGiveUp:
+						ev.GaveUp = true
+					}
+					e.emit(ctx, r, event.BrowserMove, ev)
+					return *out.end, nil
+				}
+				moved = moved || out.changed
+				if out.stop != "" {
+					stop = out.stop
+				}
+			}
+			t.entries = append(t.entries, entry{msg: provider.Message{
+				Role: provider.RoleTool, ToolCallID: tc.ID, ToolName: tc.Name, Parts: textParts(out.text),
+			}})
+			t.summary = append(t.summary, summaryOf(tc.Name, out)+": "+firstLine(out.text))
+		}
+		if note := oneLine(resp.Text, maxFoldedNote); note != "" {
+			// What the model wrote down is what it was told to keep: a folded
+			// turn keeps it too.
+			t.summary = append(t.summary, "your note: "+note)
+		}
+		e.emit(ctx, r, event.BrowserMove, ev)
+		// The page is shown again when it changed, and when the refs the
+		// model holds are not the page's any more: the sidecar mints new ones
+		// with every observation, and a ref it cannot match by name is one
+		// the model can only replace from a fresh page.
+		if moved || refsOf(cur) != c.refs {
+			c.gen++
+			last := &t.entries[len(t.entries)-1]
+			last.page, last.stub = c.show(r, cur, e.screenRead(ctx, r, cur))
+			last.gen = c.gen
+		}
+		c.turns = append(c.turns, t)
+		c.fold()
+	}
+}
+
+// moveCall is one turn of the conversation, bounded by its own timeout: a route
+// that hangs costs the turn and not the whole run. A nil response is a turn
+// that timed out.
+func (e *Executor) moveCall(ctx context.Context, r *run, c *conv) (*provider.Response, error) {
+	start := e.now()
+	defer func() { r.stats.MoveTook += e.now().Sub(start) }()
+	r.moveCalls++
+	r.stats.MoveCalls++
+	model, prov := e.movePair()
+	cctx, cancel := context.WithTimeout(ctx, e.o.PlanTimeout)
+	defer cancel()
+	stream, err := prov.Chat(cctx, provider.Request{
+		Model: model, System: moveSystem, Messages: c.messages(), Tools: moveTools,
+		MaxTokens: moveReserve, Reasoning: provider.ReasoningLow,
+	})
+	var resp *provider.Response
+	if err == nil {
+		resp, err = provider.Collect(stream, nil)
+	}
+	if err != nil {
+		if timedOut(ctx, err) {
+			e.log(r).Warn("browser: move call timed out", "timeout", e.o.PlanTimeout)
+			return nil, nil
+		}
+		return nil, err
+	}
+	r.stats.GenerativeCall++
+	r.count(resp.Usage)
+	return resp, nil
+}
+
+// callOut is what one tool call came to.
+type callOut struct {
+	// text is the tool result the model reads.
+	text string
+	// changed says the page changed: it is shown again at the end of the turn.
+	changed bool
+	// stop is why the calls after this one are not run, "" when they are.
+	stop string
+	// end is the run's result when the call ended it.
+	end *Result
+	// traced is the call as the browser.move event carries it, args the
+	// arguments it was made with, and move the action it was, if any.
+	traced calledAttr
+	args   callArgs
+	move   Move
+}
+
+// call carries out one tool call.
+func (e *Executor) call(ctx context.Context, r *run, c *conv, cur *proto.Observation, tc provider.ToolCall, takeovers *int) (callOut, error) {
+	out := callOut{traced: calledAttr{Tool: toolWord(tc.Name)}}
+	a, err := argsOf(tc.Arguments)
+	if err != nil {
+		out.text, out.stop = "failed: the arguments are not a JSON object of this tool's parameters", stopFailed
+		return out, nil
+	}
+	out.args = a
+	switch tc.Name {
+	case toolDone:
+		answer := strings.TrimSpace(a.Answer)
+		if answer == "" {
+			out.text, out.stop = "failed: done needs the answer written out in full", stopFailed
+			return out, nil
+		}
+		res := r.result(OutcomeDone, "")
+		res.Answer = capAnswer(answer, e.o.MaxAnswerBytes)
+		if a.Screenshot {
+			res.Screenshot = e.returnShot(ctx, r, *cur)
+		}
+		out.end = &res
+		return out, nil
+
+	case toolBlocked:
+		why := blockerOf(a.Kind)
+		if why == BlockNone {
+			out.text, out.stop = "failed: kind must be login, captcha or 2fa", stopFailed
+			return out, nil
+		}
+		res, cont := e.person(ctx, r, why, takeovers)
+		if !cont {
+			out.end = &res
+			return out, nil
+		}
+		return e.handedBack(ctx, r, cur, out)
+
+	case toolGiveUp:
+		if e.offerGiveUp(ctx, r, takeovers) {
+			return e.handedBack(ctx, r, cur, out)
+		}
+		res := r.result(OutcomeFailed, fmt.Sprintf("gave up (%s): ended at %q — %s", giveUpWhy(a.Why), r.title, r.url))
+		out.end = &res
+		return out, nil
+	}
+
+	m, problem := moveOf(tc.Name, a)
+	if problem != "" {
+		out.text, out.stop = "failed: "+problem, stopFailed
+		return out, nil
+	}
+	out.move = m
+	return e.move(ctx, r, c, cur, m, out)
+}
+
+// handedBack is the page after a person got the browser past something and
+// handed it back.
+func (e *Executor) handedBack(ctx context.Context, r *run, cur *proto.Observation, out callOut) (callOut, error) {
+	next, err := e.reobserve(ctx, r, "", 0)
+	if ended(err) {
+		res := r.result(OutcomeFailed, notesTime)
+		out.end = &res
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	*cur = next
+	out.text, out.changed, out.stop = "a person took the browser and handed it back", true, stopPage
+	return out, nil
+}
+
+// move carries out one action: the ref found on the page as it is, the risk
+// asked and approved, the action, the page read again, a list picked from, and
+// what changed, in fixed words around the page's own.
+func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observation, m Move, out callOut) (callOut, error) {
+	start := e.now()
+	if r.stats.Steps >= e.o.MaxSteps {
+		res := r.result(OutcomeFailed, notesSteps)
+		out.end = &res
+		return out, nil
+	}
+	ref := ""
+	if m.Ref != "" {
+		got, why, err := e.resolve(ctx, r, c, cur, m.Ref)
+		if ended(err) {
+			res := r.result(OutcomeFailed, notesTime)
+			out.end = &res
+			return out, nil
+		}
+		if err != nil {
+			return out, fmt.Errorf("browser: observe: %w", err)
+		}
+		if got == "" {
+			out.text, out.stop = "failed: "+why, stopFailed
+			return out, nil
+		}
+		ref, m.Ref = got, got
+	}
+	before := *cur
+	out.traced.Target = moveTarget(m, before)
+
+	// Open-and-pick. A box the page says takes no characters is opened rather
+	// than typed into, and the pick below fills it in. Enter in a box that
+	// answers what is typed with a list of its own is not a submit but a
+	// guess: the pick comes first.
+	action := actionFor(m, ref)
+	opened := opensRatherThanTakes(m, ref, before)
+	if opened {
+		action = proto.Action{Kind: proto.ActClick, Ref: ref}
+		e.log(r).Info("browser: a box that only opens a list is clicked, not typed into")
+	} else if action.Submit && answersWithAList(m, ref, before) {
+		action.Submit, m.Submit = false, false
+		e.log(r).Info("browser: Enter is not pressed in a box that opens a list; the pick comes first")
+	}
+	// The risk is judged on what the browser will do: a type carried out as
+	// a click is a click.
+	judged := m
+	if opened {
+		judged = Move{Action: MoveClick, Ref: ref}
+	}
+	risk, end, problem, err := e.allow(ctx, r, judged, before, ref)
+	if err != nil || end != nil || problem != "" {
+		out.end = end
+		if problem != "" {
+			out.text, out.stop = describeMove(m)+": "+problem, stopFailed
+		}
+		return out, err
+	}
+	res, end, err := e.send(ctx, r, action)
+	if err != nil {
+		return out, fmt.Errorf("browser: act: %w", err)
+	}
+	if end != nil {
+		out.end = end
+		return out, nil
+	}
+	if !res.OK {
+		out.text, out.stop = describeMove(m)+": failed: "+actFailed(res.Code)+failedAgain(r, before, ref), stopFailed
+		return out, nil
+	}
+
+	after, err := e.reobserve(ctx, r, ref, wideAfter(ref, before, res))
+	if ended(err) {
+		res := r.result(OutcomeFailed, notesTime)
+		out.end = &res
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	fx := effectsOf(m, ref, before, after, opened)
+
+	// A box that took none of what was typed: a readonly input driven by
+	// something else. It is clicked once, and whatever that puts on the screen
+	// is what the model decides on next.
+	clicked := false
+	if !fx.busy() && !opened {
+		if box, retry := retypeAsClick(m, ref, before, after, res); retry {
+			e.log(r).Info("browser: the box did not take what was typed; clicking it instead")
+			click := Move{Action: MoveClick, Ref: box.Ref}
+			_, end, problem, err := e.allow(ctx, r, click, after, box.Ref)
+			if err != nil || end != nil {
+				out.end = end
+				return out, err
+			}
+			var cres proto.ActResult
+			if problem == "" {
+				cres, end, err = e.send(ctx, r, proto.Action{Kind: proto.ActClick, Ref: box.Ref})
+				if err != nil {
+					return out, fmt.Errorf("browser: act: %w", err)
+				}
+				if end != nil {
+					out.end = end
+					return out, nil
+				}
+			}
+			if cres.OK {
+				clicked, opened = true, true
+				next, err := e.reobserve(ctx, r, box.Ref, proto.MaxCandidates)
+				if ended(err) {
+					res := r.result(OutcomeFailed, notesTime)
+					out.end = &res
+					return out, nil
+				}
+				if err != nil {
+					return out, err
+				}
+				after = next
+				fx = effectsOf(m, ref, before, after, opened)
+			}
+		}
+	}
+
+	// Type-and-pick. A box that answers what is typed with its own list of
+	// suggestions is not filled in until one of them is chosen.
+	var pk pickResult
+	if fx.picking {
+		pk, err = e.pickFrom(ctx, r, fx.box, before, after)
+		if ended(err) {
+			res := r.result(OutcomeFailed, notesTime)
+			out.end = &res
+			return out, nil
+		}
+		if err != nil {
+			return out, err
+		}
+		if pk.end != nil {
+			out.end = pk.end
+			return out, nil
+		}
+		after = pk.obs
+		if pk.worked {
+			r.progress()
+		}
+	}
+
+	d := diffOf(before, after)
+	*cur = after
+	if r.track.cleared(d) || len(d.Changed) > 0 || len(res.Downloads) > 0 {
+		// A field holding something new is a form getting filled in, and a
+		// file saved is what a download was for: both are progress.
+		r.progress()
+	}
+	// A step that changed nothing failed, except a wait or a scroll, which
+	// need not change anything, a click that saved a file, and characters
+	// typed into a secret field, whose value is never read back.
+	secret := false
+	if c, ok := candidateByRef(before.Candidates, ref); ok && m.Action == MoveType {
+		secret = c.Secret
+	}
+	failed := clicked && d.Nothing ||
+		d.Nothing && len(res.Downloads) == 0 && m.Action != MoveWait && m.Action != MoveScroll && !secret
+	again := ""
+	if failed {
+		again = failedAgain(r, before, ref)
+	}
+
+	var effect, extra string
+	switch {
+	case pk.worked:
+		effect = "the box offered suggestions and the browser picked the one the request means"
+	case fx.picking:
+		effect = "the box offers suggestions: click the one the request means"
+		extra = "\nthe suggestions:\n" + fencePage(renderSuggestions(pk.opts))
+		out.stop = stopPick
+	case clicked && d.Nothing:
+		effect = "failed: the box did not take what was typed, and clicking it opened nothing"
+	case len(res.Downloads) > 0:
+		effect = fmt.Sprintf("it saved %d file(s); they come back with your answer", len(res.Downloads))
+	case failed:
+		effect = "nothing on the page changed"
+	case fx.dialog:
+		effect = "the page opened a dialog: what it asks for has to be chosen or confirmed in it before anything else"
+	case fx.panel:
+		effect = "the page put new controls on the screen: what it asks for has to be chosen among them before anything else"
+	default:
+		effect = "done"
+	}
+	switch {
+	case out.stop != "":
+	case failed:
+		out.stop = stopNothing
+	case d.URLTo != "" || d.TitleTo != "":
+		out.stop = stopPage
+	case fx.dialog || fx.panel:
+		// A list the browser picked from is dealt with: the calls behind the
+		// typing still stand.
+		out.stop = stopFront
+	}
+	if len(res.Downloads) > 0 {
+		names := make([]string, 0, len(res.Downloads))
+		for _, dl := range res.Downloads {
+			names = append(names, oneLine(dl.Name, 120))
+		}
+		extra += "\nsaved:\n" + fencePage(strings.Join(names, "\n"))
+	}
+	if !d.Nothing {
+		extra += "\nwhat changed:\n" + fencePage(d.render())
+	}
+	out.text = describeMove(m) + ": " + effect + again + extra
+	out.changed = !d.Nothing
+
+	r.stats.Rungs[rungMove]++
+	role := ""
+	if c, ok := candidateByRef(before.Candidates, ref); ok {
+		role = safeRole(c.Role)
+	}
+	e.emit(ctx, r, event.BrowserStep, stepAttrs{
+		N: r.stats.Steps, Action: m.Action, Ref: ref, Role: role, Risk: risk, Rung: rungMove,
+		Target: out.traced.Target, Picked: pk.worked, PickRef: pk.ref, PickTarget: pk.target,
+		Opened: opened, Panel: fx.panel, URL: r.stepURL(after.URL), TookMS: e.now().Sub(start).Milliseconds(),
+	})
+	return out, nil
+}
+
+// allow is the gate before a step: what it would commit, and an approval for
+// anything but nothing. end is set when a refused approval ends the run, and
+// problem, in fixed words, when the step is not carried out.
+func (e *Executor) allow(ctx context.Context, r *run, m Move, obs proto.Observation, ref string) (RiskKind, *Result, string, error) {
+	b, err := e.bind(ctx, r, m, obs)
+	if err != nil {
+		return RiskNone, nil, "", fmt.Errorf("browser: decide: %w", err)
+	}
+	if b.Invalid {
+		e.log(r).Info("browser: what a move would commit could not be judged; it is not carried out", "action", string(m.Action))
+		return RiskNone, nil, "not carried out: what it would commit could not be judged", nil
+	}
+	if b.Risk == RiskNone {
+		return RiskNone, nil, "", nil
+	}
+	if ok, err := e.o.Humans.Approve(ctx, r.task, b.Risk, riskSummary(m, b.Risk, ref)); err != nil || !ok {
+		e.emitBlocked(ctx, r, whyApproval)
+		res := r.result(OutcomeBlocked, notesApprovalRefused)
+		return b.Risk, &res, "", nil
+	}
+	return b.Risk, nil, "", nil
+}
+
+// failedAgain books a step that failed against the element it was aimed at,
+// and says so when that element has now failed twice.
+func failedAgain(r *run, obs proto.Observation, ref string) string {
+	c, ok := candidateByRef(obs.Candidates, ref)
+	if !ok || r.track.failedOn(c) < failedTwice {
+		return ""
+	}
+	return "\n" + saysFailedTwice
+}
+
+// renderSuggestions is a box's suggestions as the model is shown them, to
+// click one. Page content: the caller fences it.
+func renderSuggestions(opts []proto.Candidate) string {
+	var b strings.Builder
+	for i, o := range opts {
+		if i == maxSuggestions {
+			fmt.Fprintf(&b, "  and %d more\n", len(opts)-i)
+			break
+		}
+		b.WriteString("  " + renderCandidate(o) + "\n")
+	}
+	if b.Len() == 0 {
+		return "  none: the list closed before it could be read\n"
+	}
+	return b.String()
+}
+
+// resolve finds the element a ref named on the page as it is now: the same
+// ref when it is still current, else the one element of that role and name,
+// looked for on the page as it is and then on a fresh observation ranked by
+// its name. "" and why, in fixed words around the ref, when there is none or
+// more than one.
+func (e *Executor) resolve(ctx context.Context, r *run, c *conv, cur *proto.Observation, ref string) (string, string, error) {
+	if _, ok := candidateByRef(cur.Candidates, ref); ok {
+		return ref, "", nil
+	}
+	want, ok := c.known[ref]
+	if !ok {
+		return "", "there is no element " + oneLine(ref, 40) + " on any page you were shown: use a ref from the latest page", nil
+	}
+	if hit, ok := sameElement(cur.Candidates, want); ok {
+		return hit.Ref, "", nil
+	}
+	next, err := e.observeOnce(ctx, r, hintsOf(want.Name), "", 0)
+	if err != nil {
+		return "", "", err
+	}
+	*cur = next
+	if hit, ok := sameElement(next.Candidates, want); ok {
+		return hit.Ref, "", nil
+	}
+	return "", oneLine(ref, 40) + " is not on the page any more, or more than one element matches it: use a ref from the latest page", nil
+}
+
+// send sends one action. end is set when the failure ends the run: a refused
+// address, or the run out of time. A person holding the browser is waited
+// for, and the action sent again.
+func (e *Executor) send(ctx context.Context, r *run, a proto.Action) (proto.ActResult, *Result, error) {
+	for {
+		res, err := e.act(ctx, r, a)
+		if ended(err) {
+			end := r.result(OutcomeFailed, notesTime)
+			return res, &end, nil
+		}
+		if err != nil {
+			return res, nil, err
+		}
+		switch {
+		case res.OK:
+			return res, nil, nil
+		case res.Code == proto.ErrNotAllowed:
+			e.emitBlocked(ctx, r, whyNotAllowed)
+			end := r.result(OutcomeBlocked, notesNotAllowed)
+			return res, &end, nil
+		case res.Code == proto.ErrHeld:
+			// Somebody is driving. Wait for the browser back and send the
+			// same action again; nothing is observed meanwhile.
+			if e.sleep(ctx, heldPoll) != nil {
+				end := r.result(OutcomeFailed, notesTime)
+				return res, &end, nil
+			}
+			continue
+		}
+		return res, nil, nil
+	}
+}
+
+// actFailed is why the browser could not carry an action out, in fixed words.
+func actFailed(code proto.ErrorCode) string {
+	switch code {
+	case proto.ErrStaleRef:
+		return "the element is gone from the page; use a ref from the latest page"
+	case proto.ErrBadAction:
+		return "the browser refused it: not an action this element takes"
+	case proto.ErrTimeout:
+		return "it timed out"
+	}
+	return "the browser could not carry it out"
+}
+
+// toolWord is a tool's name as the trace carries it: one of the tools, or
+// "unknown" for a name the model made up.
+func toolWord(name string) string {
+	for _, t := range moveTools {
+		if t.Name == name {
+			return name
+		}
+	}
+	return "unknown"
+}
+
+// summaryOf is a call as its folded line names it: the tool, and the ref or
+// the address it acted on. Never a typed value.
+func summaryOf(name string, out callOut) string {
+	s := toolWord(name)
+	switch {
+	case out.move.Ref != "":
+		s += " " + oneLine(out.move.Ref, 40)
+	case out.move.URL != "":
+		s += " " + oneLine(out.move.URL, 120)
+	}
+	return s
+}
+
+func firstLine(s string) string {
+	return oneLine(strings.SplitN(s, "\n", 2)[0], 160)
+}

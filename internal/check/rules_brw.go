@@ -252,7 +252,7 @@ func brw006Rule() Rule {
 					Severity: SeverityWarning,
 					File:     path.Join("agents", name, config.FileAgent),
 					Key:      "models.decide",
-					Message:  fmt.Sprintf("agent %q has browser.do but no decide role: the chat model answers every question the decision model would (slow: two extra chat calls per move)", name),
+					Message:  fmt.Sprintf("agent %q has browser.do but no decide role: the chat model judges the risk of every click (slow: an extra chat call per click), and the browser's model picks a box's suggestions itself", name),
 					Fix:      `set models.decide to a decision model (e.g. the guard's, decide = "jev") in agent.toml`,
 				})
 			}

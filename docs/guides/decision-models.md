@@ -22,8 +22,8 @@ without slowing the agent down.
   unchecked either: commands, writes, calls to outside services (§4);
 - reads the web, connectors or other content it shouldn't take orders from,
   and holds anything private (§5);
-- uses the browser, where it is the difference between one fast call and a
-  chat turn per step (§6).
+- uses the browser, where it judges each click's risk in one fast call and
+  picks from the suggestions a box offers (§6).
 
 An agent that only chats, or whose every tool call you approve yourself,
 doesn't need one.
@@ -124,7 +124,7 @@ decide = "jev"
 |---|---|---|
 | `guard` | scores each tool call the policy doesn't settle | §4 |
 | `guard`, else `decide` | scores each untrusted tool result | §5 |
-| `decide` | answers the browser's questions about each move | §6 |
+| `decide` | judges a browser step's risk and picks a box's suggestion | §6 |
 
 `decide` accepts only a decision model. `guard` also accepts a chat model,
 which is slower and answers only allow, ask or destructive. Any other role given a
@@ -182,10 +182,14 @@ details are in [security.md §7](../security.md#7-untrusted-content).
 
 ## 6. Answer the browser's questions
 
-With the [browser](../browser.md) on, `decide` is the model that binds each
-move to an element of the page and verifies that it worked: several questions
-per move. Without it the chat model answers them, one chat call each, and
-`holaclaw check` warns with `BRW006`.
+With the [browser](../browser.md) on, `decide` answers two narrow questions.
+Before a click, a submit or the Enter key, it says what the step would
+commit, so a purchase asks for your approval. When a box answers what was
+typed with a list of suggestions, it picks the one the request means.
+
+Without it, the chat model judges the risk, one chat call per click, and the
+browser's own model picks the suggestion. `holaclaw check` warns with
+`BRW006`.
 
 ```toml
 # agents/main/agent.toml
@@ -260,8 +264,9 @@ A decision model on a cloud endpoint is sent, on every call:
 - **as the guard**: the tool's name, description and class, and up to 1500
   bytes of the call's arguments (paths, URLs, commands);
 - **as the taint scorer**: the untrusted result itself, up to 256 KiB;
-- **for the browser**: the request, an excerpt of the page and the run's
-  history.
+- **for the browser**: the request, the page's address and title, the step,
+  the element it acts on,
+  and the suggestions a box offers.
 
 Give the roles only to agents whose tool calls and pages may go to that
 provider.

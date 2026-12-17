@@ -111,21 +111,27 @@ func TestProgressLine(t *testing.T) {
 			"held": "queued", "why": "another_run",
 		}), "browser: waiting for another run of this agent to give the browser back"},
 		{"browser move", progEvent(event.BrowserMove, map[string]any{
-			"n": 1, "moves": []any{map[string]any{"action": "click", "target": `r5 "Buscar"`}},
-		}), "browser: move 1, 1 queued"},
+			"n": 1, "calls": []any{map[string]any{"tool": "click", "target": `r5 "Buscar"`}},
+		}), "browser: move 1, 1 calls"},
 		{"browser move with cost", progEvent(event.BrowserMove, map[string]any{
-			"n": 2, "moves": []any{
-				map[string]any{"action": "type", "target": `r1 "Origen"`},
-				map[string]any{"action": "click", "target": `r5 "Buscar"`},
+			"n": 2, "calls": []any{
+				map[string]any{"tool": "type", "target": `r1 "Origen"`},
+				map[string]any{"tool": "click", "target": `r5 "Buscar"`},
 			},
 			"took_ms": 2100, "prompt_tokens": 300, "output_tokens": 412,
-		}), "browser: move 2, 2 queued · 2.1s · 300→412 tokens"},
+		}), "browser: move 2, 2 calls · 2.1s · 300→412 tokens"},
 		{"browser move done", progEvent(event.BrowserMove, map[string]any{
-			"n": 3, "done": true, "took_ms": 900,
-		}), "browser: move 3, done · 0.9s"},
+			"n": 3, "calls": []any{map[string]any{"tool": "done"}}, "done": true, "took_ms": 900,
+		}), "browser: move 3, 1 calls, done · 0.9s"},
 		{"browser move blocked", progEvent(event.BrowserMove, map[string]any{
-			"n": 4, "blocked": "login", "dropped": 2,
-		}), "browser: move 4, needs a person: login, 2 dropped"},
+			"n": 4, "blocked": "login", "not_run": 2,
+		}), "browser: move 4, needs a person: login, 2 not run"},
+		{"browser move gave up", progEvent(event.BrowserMove, map[string]any{
+			"n": 5, "gave_up": true,
+		}), "browser: move 5, gave up"},
+		{"browser move of an older trace", progEvent(event.BrowserMove, map[string]any{
+			"n": 1, "moves": []any{map[string]any{"action": "click", "target": `r5 "Buscar"`}},
+		}), "browser: move 1, 1 calls"},
 		{"browser step", progEvent(event.BrowserStep, map[string]any{
 			"n": 1, "action": "click", "ref": "r5", "role": "button",
 			"effect_p": 0.91, "goal_p": 0.12, "took_ms": 480,
@@ -275,13 +281,31 @@ func TestProgressQuietPrintsNothing(t *testing.T) {
 
 // --- the move block ---------------------------------------------------------
 
-// moveEvent is a browser.move as internal/browser writes it, queue and all.
-func moveEvent(moves []any) gen.Event {
-	return progEvent(event.BrowserMove, map[string]any{"n": 1, "moves": moves})
+// moveEvent is a browser.move as internal/browser writes it, calls and all.
+func moveEvent(calls []any) gen.Event {
+	return progEvent(event.BrowserMove, map[string]any{"n": 1, "calls": calls})
 }
 
 func TestProgressMoveBlock(t *testing.T) {
 	ev := moveEvent([]any{
+		map[string]any{"tool": "navigate", "target": "https://www.google.com/travel/flights"},
+		map[string]any{"tool": "type", "target": `r1 "Where from?"`},
+	})
+	if got := progressLine(ev, 2); got != "browser: move 1, 2 calls" {
+		t.Errorf("move line = %q", got)
+	}
+	want := []string{
+		"1. navigate https://www.google.com/travel/flights",
+		`2. type r1 "Where from?"`,
+	}
+	if got := progressExtra(ev, 2); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("call block =\n%q\nwant\n%q", got, want)
+	}
+}
+
+// An older trace's moves still read, with what each one expected.
+func TestProgressMoveBlockOfAnOlderTrace(t *testing.T) {
+	ev := progEvent(event.BrowserMove, map[string]any{"n": 1, "moves": []any{
 		map[string]any{
 			"action": "navigate", "target": "https://www.google.com/travel/flights",
 			"expect": "the flights page is open",
@@ -290,10 +314,7 @@ func TestProgressMoveBlock(t *testing.T) {
 			"action": "type", "target": `r1 "Where from?"`,
 			"expect": "a list of airports drops down",
 		},
-	})
-	if got := progressLine(ev, 2); got != "browser: move 1, 2 queued" {
-		t.Errorf("move line = %q", got)
-	}
+	}})
 	want := []string{
 		"1. " + pad("navigate https://www.google.com/travel/flights", 47) + " expect: the flights page is open",
 		"2. " + pad(`type r1 "Where from?"`, 47) + " expect: a list of airports drops down",
@@ -325,11 +346,11 @@ func TestProgressPrintsTheMoveBlock(t *testing.T) {
 	var out strings.Builder
 	p := newProgress(&out, false, 2)
 	p.start = time.Date(2026, 9, 19, 9, 0, 0, 0, time.UTC)
-	ev := moveEvent([]any{map[string]any{"action": "click", "target": `r2 "Search"`}})
+	ev := moveEvent([]any{map[string]any{"tool": "click", "target": `r2 "Search"`}})
 	ev.Time = p.start.Add(2 * time.Second)
 	p.event(ev)
 
-	want := "·   2.0s browser: move 1, 1 queued\n" +
+	want := "·   2.0s browser: move 1, 1 calls\n" +
 		progressIndent + `1. click r2 "Search"` + "\n"
 	if out.String() != want {
 		t.Errorf("progress =\n%q\nwant\n%q", out.String(), want)

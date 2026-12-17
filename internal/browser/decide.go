@@ -9,43 +9,28 @@ import (
 	"holaclaw/internal/provider"
 )
 
-// The decision model's two jobs in M11 (docs/browser.md): before a move, what
-// it would commit — and which element it means, when the move named one in
-// words rather than by ref; after it, whether the page changed the way the
-// move said it would and whether the request is satisfied now. Both are
+// The decision model's two jobs (docs/browser.md): before a move that commits
+// something, what it would commit; and when a box answers what was typed with
+// a list of its own suggestions, which of them the request means. Both are
 // answered against closed sets, with the guard's discipline
 // (internal/guard/decide.go): an answer that is not a member of the set the
 // executor sent is not an answer, and nothing is acted on it.
 
-// Question names. Each call asks only the ones it has the material for.
+// Question names.
 const (
-	QuestionElement = "element"
-	QuestionRisk    = "risk"
-	QuestionEffect  = "effect"
-	QuestionGoal    = "goal"
-	QuestionLoad    = "loading"
-	QuestionPick    = "pick"
-	// QuestionStrategy is the recovery branch's own question: the run is in a
-	// dead end and what to do about it is a choice among the few things this
-	// package can do, not a fact about the page (recover.go).
-	QuestionStrategy = "strategy"
-	// QuestionPicture is asked once, of a run that has its answer: whether the
-	// answer should come with a picture of the page (screenshot.go).
-	QuestionPicture = "picture"
+	QuestionRisk = "risk"
+	QuestionPick = "pick"
 )
 
-// RefNone is the element answer that means "none of the candidates fits". It
-// is offered as a choice so a model that sees nothing usable can say so
-// instead of picking the nearest thing.
+// RefNone is the pick answer that means "none of the suggestions fits". It is
+// offered as a choice so a model that sees nothing usable can say so instead
+// of picking the nearest thing.
 const RefNone = "none"
 
-// bound is what the pre-move call answers: the element the move acts on, and
-// what carrying it out would commit.
+// bound is what the pre-move call answers: what carrying the move out would
+// commit.
 type bound struct {
-	Ref     string  // candidate ref, "" when none was chosen
-	Role    string  // role of the chosen candidate, for the trace
-	Element float64 // confidence in Ref
-	Risk    RiskKind
+	Risk RiskKind
 	// Invalid marks a risk answer the executor could not read against its own
 	// closed set. It is not a weak answer but no answer at all: nothing is
 	// carried out on it, because an unreadable reply must never be the thing
@@ -53,17 +38,8 @@ type bound struct {
 	Invalid bool
 }
 
-// verdict is what the post-move call answers: the scores that steer the loop.
-// Load is read before the other two — a page caught mid-render has not failed
-// to change, it has not finished changing.
-type verdict struct {
-	Effect float64
-	Goal   float64
-	Load   float64
-}
-
-// riskQuestion is asked before every move, on the move's own words and the
-// page it is about to act on.
+// riskQuestion is asked before every move that commits something, on the
+// move's own words and the page it is about to act on.
 func riskQuestion() provider.Question {
 	return provider.Question{
 		Type:         provider.QuestionChoice,
@@ -78,140 +54,56 @@ func riskQuestion() provider.Question {
 	}
 }
 
-// elementQuestion offers the shortlist, in shortlist order — the refs are
-// assigned in it (r1…rN), which is the only way the ranking survives a map of
-// criteria.
-func elementQuestion(cands []proto.Candidate) provider.Question {
-	crit := map[string]string{RefNone: elementNone}
-	for _, c := range cands {
-		crit[c.Ref] = candidateCriteria(c, cands)
-	}
-	return provider.Question{
-		Type:         provider.QuestionChoice,
-		Instructions: elementInstructions,
-		Criteria:     crit,
-	}
-}
-
-// bind is the pre-move call: the risk of this move, and the element it means
-// when it gave words instead of a ref. cands is nil when the move already
-// carries a ref of this observation, and then no element question is asked;
-// the risk question is asked only of a move that commits something, because a
-// move that scrolls, reads or types into a box commits nothing by definition
-// and asking costs a round trip that would otherwise not happen at all.
-//
-// A move that needs neither — a type with a ref and no submit is the common
-// one — is bound without any call: the answer was already known.
-func (e *Executor) bind(ctx context.Context, r *run, m Move, obs proto.Observation, cands []proto.Candidate) (bound, error) {
-	qs := map[string]provider.Question{}
-	risky := commits(m)
-	if risky {
-		qs[QuestionRisk] = riskQuestion()
-	}
-	if len(cands) > 0 {
-		qs[QuestionElement] = elementQuestion(cands)
-	}
-	if len(qs) == 0 {
+// bind is the pre-move call: the risk of this move. It is asked only of a move
+// that commits something, because a move that scrolls, reads or types into a
+// box commits nothing by definition and asking costs a round trip that would
+// otherwise not happen at all.
+func (e *Executor) bind(ctx context.Context, r *run, m Move, obs proto.Observation) (bound, error) {
+	if !commits(m) {
 		return bound{Risk: RiskNone}, nil
 	}
 	var page strings.Builder
 	page.WriteString(renderRefs(obs))
 	page.WriteString("the move: " + describeMove(m) + "\n")
-	if m.Expect != "" {
-		page.WriteString("what it should produce: " + oneLine(m.Expect, maxExpectBytes) + "\n")
+	if c, ok := candidateByRef(obs.Candidates, m.Ref); ok {
+		// What the step acts on is what it commits: a "Pay" button on a page
+		// whose address and title say nothing is told apart by its name.
+		page.WriteString("the element: " + candidateCriteria(c, obs.Candidates) + "\n")
 	}
 	state := pageRule + "\n\nrequest: " + oneLine(r.task.Intent, 4000) + "\n\n" + fencePage(page.String())
 
-	ans, err := e.ask(ctx, r, state, qs)
+	ans, err := e.ask(ctx, r, state, map[string]provider.Question{QuestionRisk: riskQuestion()})
 	if err != nil {
 		return bound{}, err
 	}
-	b := bound{Risk: RiskNone}
-	if risky {
-		// An unreadable answer to a question that was asked is no answer at
-		// all: nothing is carried out on it.
-		if a, ok := ans[QuestionRisk]; ok && a.Choice != "" {
-			k, valid := riskOf(a.Choice)
-			b.Risk, b.Invalid = k, !valid
-		} else {
-			b.Invalid = true
-		}
+	// An unreadable answer to a question that was asked is no answer at all:
+	// nothing is carried out on it.
+	a, ok := ans[QuestionRisk]
+	if !ok || a.Choice == "" {
+		return bound{Risk: RiskNone, Invalid: true}, nil
 	}
-	if len(cands) == 0 {
-		return b, nil
-	}
-	a := ans[QuestionElement]
-	if a.Choice == RefNone {
-		return b, nil
-	}
-	c, ok := candidateByRef(cands, a.Choice)
-	if !ok {
-		// Not one of the refs we offered: no element and no confidence, so the
-		// move is dropped. The risk answer beside it still stands.
-		return b, nil
-	}
-	b.Ref, b.Role = c.Ref, c.Role
-	b.Element = clamp01(a.Confidence)
-	if p, has := a.Probabilities[a.Choice]; has {
-		b.Element = clamp01(p)
-	}
-	if b.Invalid {
-		b.Element = 0
-	}
-	return b, nil
+	k, valid := riskOf(a.Choice)
+	return bound{Risk: k, Invalid: !valid}, nil
 }
 
-// verify is the post-move call: one round trip, two score questions. The effect
-// question is answered on the diff — what changed is the whole of what an
-// expectation is judged against, and it is a fraction of the state — and the
-// goal question on a trimmed view of the page as it stands now, because
-// "is the request satisfied" is about the page and not about the change.
-func (e *Executor) verify(ctx context.Context, r *run, m Move, d diff, after proto.Observation) (verdict, error) {
-	var page strings.Builder
-	page.WriteString("the move just made: " + describeMove(m) + "\n")
-	if m.Expect != "" {
-		page.WriteString("expected: " + oneLine(m.Expect, maxExpectBytes) + "\n")
+// commits reports whether a move is one that hands something over: the point
+// past which what was filled in cannot be taken back. A click is included
+// wholesale — the button a run is about to press is a submit far more often
+// than not, and the risk question is what stands between that and an approval
+// nobody was asked for. Everything else — a scroll, a read, characters going
+// into a box — commits nothing by definition and is not worth a round trip.
+func commits(m Move) bool {
+	switch m.Action {
+	case MoveClick:
+		return true
+	case MoveType:
+		return m.Submit
+	case MoveKey:
+		// Enter is a submit by another name, and Space on an element presses
+		// it like a click: the two keys a step can commit anything with.
+		return m.Value == "Enter" || m.Value == "Space" && m.Ref != ""
 	}
-	page.WriteString("\nwhat changed:\n" + d.render())
-	page.WriteString("\nthe page now:\n" + verifyPage(after))
-	state := pageRule + "\n\nrequest: " + oneLine(r.task.Intent, 4000) + "\n\n" + fencePage(page.String())
-
-	qs := map[string]provider.Question{
-		QuestionEffect: {
-			Type:         provider.QuestionNoul,
-			Instructions: effectInstructions,
-			Criteria:     map[string]string{"true": effectTrue, "false": effectFalse},
-		},
-		QuestionGoal: {
-			Type:         provider.QuestionNoul,
-			Instructions: goalInstructions,
-			Criteria:     map[string]string{"true": goalTrue, "false": goalFalse},
-		},
-	}
-	if d.Nothing {
-		// The load question is only worth its tokens where it can change the
-		// answer: a page that moved was not caught mid-render, whatever else is
-		// wrong with what it did. A page where nothing changed at all is the one
-		// case the browser's own wait cannot tell from a site that is slower
-		// than the loop.
-		qs[QuestionLoad] = provider.Question{
-			Type:         provider.QuestionNoul,
-			Instructions: loadInstructions,
-			Criteria:     map[string]string{"true": loadTrue, "false": loadFalse},
-		}
-	}
-	ans, err := e.ask(ctx, r, state, qs)
-	if err != nil {
-		return verdict{}, err
-	}
-	v := verdict{
-		Effect: clamp01(ans[QuestionEffect].Noul),
-		Goal:   clamp01(ans[QuestionGoal].Noul),
-	}
-	if d.Nothing {
-		v.Load = clamp01(ans[QuestionLoad].Noul)
-	}
-	return v, nil
+	return false
 }
 
 // pickQuestion offers the suggestions a box opened under itself, in the order
@@ -230,7 +122,7 @@ func pickQuestion(opts, all []proto.Candidate) provider.Question {
 	}
 }
 
-// pick is the one round trip of the type-and-pick step: the page answered what
+// pick is the one decision of the type-and-pick step: the page answered what
 // was typed with its own suggestions, and which of them the request means is a
 // choice among things offered rather than a fact about the page. It returns
 // RefNone when nothing was chosen or the answer was not one of the refs
@@ -256,7 +148,9 @@ func (e *Executor) pick(ctx context.Context, r *run, obs proto.Observation, box 
 // ask is one decision round trip: the decision model, or — with no `decide`
 // role — the chat model through a strict JSON prompt. Either way the answers
 // go through the same validation, because the closed sets are what makes a
-// model's text safe to act on and the backend does not change that.
+// model's text safe to act on and the backend does not change that. Without a
+// decision model only the risk question is ever asked here: a box's
+// suggestions go to the move model instead.
 func (e *Executor) ask(ctx context.Context, r *run, state string, qs map[string]provider.Question) (map[string]provider.Answer, error) {
 	if e.o.Decider == nil {
 		return e.askByChat(ctx, r, state)
@@ -277,26 +171,14 @@ func (e *Executor) ask(ctx context.Context, r *run, state string, qs map[string]
 	return resp.Answers, nil
 }
 
-// chatAnswer is the JSON the fallback rung asks for: every question this
-// package has, answered in one object. What the state gave no material for
-// comes back at zero and is read as no answer.
+// chatAnswer is the JSON the fallback asks for.
 type chatAnswer struct {
-	Element    string  `json:"element"`
-	Confidence float64 `json:"element_confidence"`
-	Risk       string  `json:"risk"`
-	Effect     float64 `json:"effect"`
-	Goal       float64 `json:"goal"`
-	Load       float64 `json:"loading"`
-	// Pick is the suggestion the request means, for the one call that offers a
-	// box's own list. "" is no answer, which the caller reads as none of them.
-	Pick string `json:"pick"`
-	// Strategy is what a stuck run should do next, for the one call that asks.
-	Strategy string `json:"strategy"`
+	Risk string `json:"risk"`
 }
 
-// askByChat is the no-decide-role fallback.
+// askByChat is the no-decide-role fallback for the risk question.
 func (e *Executor) askByChat(ctx context.Context, r *run, state string) (map[string]provider.Answer, error) {
-	resp, err := e.chat(ctx, e.o.ChatModel, e.o.Chat, decideFallbackSystem, decideReserve, provider.ReasoningNone,
+	resp, err := e.chat(ctx, e.o.ChatModel, e.o.Chat, decideFallbackSystem, decideReserve,
 		provider.TextMessage(provider.RoleUser, state))
 	r.stats.DecisionCalls++
 	if err != nil {
@@ -307,16 +189,21 @@ func (e *Executor) askByChat(ctx context.Context, r *run, state string) (map[str
 	if err := json.Unmarshal([]byte(jsonObject(resp.Text)), &a); err != nil {
 		return map[string]provider.Answer{}, nil
 	}
-	out := map[string]provider.Answer{
-		QuestionElement:  {Type: provider.QuestionChoice, Choice: a.Element, Confidence: a.Confidence},
-		QuestionRisk:     {Type: provider.QuestionChoice, Choice: a.Risk},
-		QuestionEffect:   {Type: provider.QuestionNoul, Noul: a.Effect},
-		QuestionGoal:     {Type: provider.QuestionNoul, Noul: a.Goal},
-		QuestionLoad:     {Type: provider.QuestionNoul, Noul: a.Load},
-		QuestionPick:     {Type: provider.QuestionChoice, Choice: a.Pick},
-		QuestionStrategy: {Type: provider.QuestionChoice, Choice: a.Strategy},
+	return map[string]provider.Answer{
+		QuestionRisk: {Type: provider.QuestionChoice, Choice: a.Risk},
+	}, nil
+}
+
+// jsonObject extracts the outermost {...} of a model answer, tolerating a
+// markdown fence or a sentence around it.
+func jsonObject(text string) string {
+	s := strings.TrimSpace(text)
+	if i := strings.Index(s, "{"); i >= 0 {
+		if j := strings.LastIndex(s, "}"); j > i {
+			return s[i : j+1]
+		}
 	}
-	return out, nil
+	return ""
 }
 
 func candidateByRef(cands []proto.Candidate, ref string) (proto.Candidate, bool) {
@@ -335,14 +222,4 @@ func riskOf(choice string) (RiskKind, bool) {
 		return RiskKind(choice), true
 	}
 	return RiskNone, false
-}
-
-func clamp01(f float64) float64 {
-	switch {
-	case !(f > 0): // also catches NaN
-		return 0
-	case f > 1:
-		return 1
-	}
-	return f
 }

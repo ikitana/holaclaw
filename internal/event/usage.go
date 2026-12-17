@@ -48,8 +48,8 @@ const (
 //
 //   - model.response is one chat-loop call; run.finished repeats the sum of
 //     its run's calls and is left out.
-//   - browser.task.finished is the whole browser task — move, extraction,
-//     vision and recovery calls and its decision-model questions; the
+//   - browser.task.finished is the whole browser task — its turns, screen
+//     reads and decision-model questions; the
 //     browser.move events repeat parts of it and are left out (not every
 //     browser call has an event of its own, so the total is the only
 //     complete record).

@@ -220,7 +220,7 @@ func render(res browser.Result, atts []event.Attachment) string {
 	}
 	// Where the browser actually ended up, done or failed alike: the title
 	// alongside the URL, in the one place a person or the chat model reading
-	// the result is told about it (M11).
+	// the result is told about it.
 	if res.URL != "" {
 		b.WriteString("url: " + res.URL + "\n")
 		if res.Title != "" {

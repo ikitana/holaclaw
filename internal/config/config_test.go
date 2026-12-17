@@ -470,6 +470,7 @@ func TestRoleAPIMismatch(t *testing.T) {
 		"models.image":     "gemma",
 		"models.summarize": "jev",
 		"models.decide":    "gemma",
+		"models.plan":      "gemma",
 	}
 	if len(ps) != len(want) {
 		t.Fatalf("problems = %v, want exactly %d", ps, len(want))
@@ -478,6 +479,13 @@ func TestRoleAPIMismatch(t *testing.T) {
 		model, ok := want[p.Key]
 		if !ok {
 			t.Errorf("unexpected problem %s", p)
+			continue
+		}
+		if p.Key == "models.plan" {
+			// The api is right; what a plan model lacks is tool calls.
+			if p.Code != CodeBadValue || !strings.Contains(p.Message, model) || !strings.Contains(p.Hint, "tools = true") {
+				t.Errorf("plan: %s", p)
+			}
 			continue
 		}
 		if p.Code != CodeBadEnum {

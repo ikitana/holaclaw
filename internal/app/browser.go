@@ -135,11 +135,11 @@ func (b browserBackend) Allow(agentName string) []string {
 }
 
 // browserExecutor returns the agent's executor, building it once. The roles are
-// the ones docs/browser.md names: `plan` (M11) is the model that chooses the moves, falling
-// back to `chat` when unset; `chat` also extracts prose answers; `decide` — a
-// decision model, which the config schema already enforces for that role —
-// binds elements and scores what each move did, and without it the chat model
-// does (slower, works); `vision` is the late rung.
+// the ones docs/browser.md names: `plan` is the model that drives the browser
+// with tool calls, falling back to `chat` when unset; `decide` — a decision
+// model, which the config schema already enforces for that role — judges a
+// step's risk and picks a box's suggestion, and without it the chat model
+// judges the risk; `vision` reads a page with no text off the screen.
 func (a *App) browserExecutor(agentName string) (*browser.Executor, error) {
 	if a.Config == nil || !a.Config.Browser.Enabled {
 		return nil, tools.ErrNoBrowser
