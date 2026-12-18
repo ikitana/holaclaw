@@ -72,6 +72,12 @@ const (
 	maxLoadWaits = 3
 	loadWait     = 10 * time.Second
 	settleWait   = 250 * time.Millisecond
+
+	// A captcha the model reports is waited on before the run gives up on it
+	// (loop.go, challengeCleared): up to challengeWaits waits for the page to
+	// change, of at most challengeWait each.
+	challengeWaits = 3
+	challengeWait  = 5 * time.Second
 )
 
 // Who carried a step, as Stats.Rungs counts it and a browser.step event says.

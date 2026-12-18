@@ -551,8 +551,12 @@ func TestTheEndingToolsEndTheRun(t *testing.T) {
 			if res.Outcome != tc.outcome || res.Notes != tc.notes {
 				t.Fatalf("got %q / %q", res.Outcome, res.Notes)
 			}
-			if len(r.side.actions()) != 0 {
-				t.Errorf("the calls after the ending one ran: %+v", r.side.actions())
+			// A captcha is waited on first: only waits reach the browser.
+			for _, a := range r.side.actions() {
+				if a.Kind != proto.ActWait {
+					t.Errorf("the calls after the ending one ran: %+v", r.side.actions())
+					break
+				}
 			}
 			a := r.attrs(r.typed(event.BrowserMove)[0])
 			switch tc.attr {
@@ -659,7 +663,105 @@ func TestTakeoverThenCarryOn(t *testing.T) {
 	}
 }
 
-// TestAGiveUpIsOfferedToAPersonWatching: an attached run that gives up offers
+// TestACaptchaThatClearsGoesOn: a challenge that clears by itself is waited
+// out, and the model is shown the page it led to instead of the run ending.
+func TestACaptchaThatClearsGoesOn(t *testing.T) {
+	r := newRig(t, nil)
+	r.searchSite()
+	r.side.on["wait"] = &behaviour{to: "https://search.example/results"}
+	r.chat.turns = []fakeTurn{
+		calls(call(t, "blocked", map[string]any{"kind": "captcha"})),
+		calls(doneWith(t, "12 EUR")),
+	}
+
+	res := r.run(Task{Detached: true})
+	if res.Outcome != OutcomeDone {
+		t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
+	}
+	if n := len(r.typed(event.BrowserBlocked)); n != 0 {
+		t.Errorf("%d blocked events, want none", n)
+	}
+	req := r.chat.moveRequests()[1]
+	if got := toolResults(req); !strings.Contains(got[0], "the challenge cleared by itself") {
+		t.Errorf("tool results %q", got)
+	}
+	if last := req.Messages[len(req.Messages)-1].Text(); !strings.Contains(last, "Widget 3000") {
+		t.Errorf("the model was not shown the page the challenge led to: %q", last)
+	}
+	assertOnlyWaits(t, r.side.actions(), 1)
+}
+
+// TestACaptchaThatStaysEndsBlocked: a challenge that wants an answer never
+// moves on. It is waited on challengeWaits times, never touched, and the run
+// ends blocked.
+func TestACaptchaThatStaysEndsBlocked(t *testing.T) {
+	r := newRig(t, nil)
+	r.searchSite()
+	r.chat.turns = []fakeTurn{calls(call(t, "blocked", map[string]any{"kind": "captcha"}))}
+
+	res := r.run(Task{Detached: true})
+	if res.Outcome != OutcomeBlocked || res.Notes != notesNeedsPerson(BlockCaptcha, endDetached) {
+		t.Fatalf("got %q / %q", res.Outcome, res.Notes)
+	}
+	acts := r.side.actions()
+	assertOnlyWaits(t, acts, challengeWaits)
+	for _, a := range acts {
+		if a.Until != proto.WaitChange || a.TimeoutMS != int(challengeWait.Milliseconds()) {
+			t.Errorf("wait %+v, want one for a change within %v", a, challengeWait)
+		}
+	}
+}
+
+// TestACancelledRunEndsTheChallengeWait: a run cancelled while it waits on a
+// challenge stops waiting at once, and nobody is asked to take over.
+func TestACancelledRunEndsTheChallengeWait(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := newRig(t, func(o *Options) {
+		o.Sidecar = &cancelOnWait{fakeSidecar: o.Sidecar.(*fakeSidecar), cancel: cancel}
+	})
+	r.searchSite()
+	r.chat.turns = []fakeTurn{calls(call(t, "blocked", map[string]any{"kind": "captcha"}))}
+
+	_, err := r.exec.Run(ctx, Task{Agent: "muse", Intent: "find the widget price", TraceID: event.NewID()})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run: %v, want context.Canceled", err)
+	}
+	assertOnlyWaits(t, r.side.actions(), 1)
+	if _, n := r.humans.counts(); n != 0 {
+		t.Errorf("%d takeovers asked, want none", n)
+	}
+}
+
+// cancelOnWait is a sidecar that cancels the run the first time it is asked
+// to wait.
+type cancelOnWait struct {
+	*fakeSidecar
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnWait) Act(ctx context.Context, agent string, a proto.Action) (proto.ActResult, error) {
+	if a.Kind == proto.ActWait {
+		c.cancel()
+	}
+	return c.fakeSidecar.Act(ctx, agent, a)
+}
+
+// assertOnlyWaits checks that the browser was asked for n waits and nothing
+// else: a challenge is never clicked or typed into.
+func assertOnlyWaits(t *testing.T, acts []proto.Action, n int) {
+	t.Helper()
+	for _, a := range acts {
+		if a.Kind != proto.ActWait {
+			t.Fatalf("the challenge was acted on: %+v", acts)
+		}
+	}
+	if len(acts) != n {
+		t.Errorf("%d waits, want %d", len(acts), n)
+	}
+}
+
+// TestAGiveUpIsOfferedToAPersonWatching:an attached run that gives up offers
 // the browser to a person first; one who takes it gets the run going again.
 func TestAGiveUpIsOfferedToAPersonWatching(t *testing.T) {
 	r := newRig(t, nil)

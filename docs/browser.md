@@ -448,6 +448,8 @@ The model ends the run with one of three calls:
   4 KB. A `done` without an answer fails the call, and the run goes on.
 - **`blocked`** with `login`, `captcha` or `2fa`. A person is asked to take
   over (§7), and the run goes on from the page they leave.
+  A `captcha` is first given up to 15 seconds to clear by itself, because
+  some checks ("checking your browser…") move on after a few seconds.
 - **`give_up`** with `not_found`, `not_possible` or `stuck`. The run ends
   `failed`, after offering the browser to a person who is watching (§7).
 
@@ -524,7 +526,8 @@ A takeover hands the browser to a person in the live view, to sign in, pass a
 captcha or get the run past something it can't.
 
 - **When a run asks.** A login, captcha or 2FA the model reports with
-  `blocked` always asks, and waits. A `give_up` asks only while somebody is watching the live
+  `blocked` always asks, and waits. A captcha asks only once it has not
+  cleared by itself (§5). A `give_up` asks only while somebody is watching the live
   view; nobody watching, the run ends `failed` at once. A run gets at most two
   takeovers. A detached run (a scheduled task) never asks: it ends `blocked`
   on a login, captcha or 2FA, and `failed` on a give-up.
@@ -673,7 +676,7 @@ except on the stream), never a body.
 - `browser.blocked`: `why`, one of `not_allowed`, `approval_refused`, `login`,
   `captcha`, `2fa` or `error` (a give-up offered to a person). A login,
   captcha or 2FA is reported when it is met, even if a takeover then gets the
-  run past it.
+  run past it. A captcha that clears by itself is not reported.
 - `browser.takeover.requested` (`agent`, `why`, `expires_at`, `requesters`),
   `browser.takeover.started` and `browser.takeover.ended` (`agent`,
   `user_id`; `reason`, `expired` or `cancelled`, when the run took it back).
@@ -696,7 +699,8 @@ step's duration and the token counts.
 - **The run fails at once, saying the model does not support tool calls.**
   The model that drives the browser needs `tools = true` (§2).
 - **Consent banners and bot walls.** A login, captcha or "are you a robot"
-  page asks for a takeover. Nothing else is site-specific.
+  page asks for a takeover. A captcha is waited on first, in case it clears
+  by itself. Nothing else is site-specific.
 - **One run in detail.** `holaclaw trace <id>` has every turn and step, with
   their durations and token counts.
 - **The browser doesn't start.** `holaclaw check` names the cause: no binary

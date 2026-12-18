@@ -31,6 +31,7 @@ func Handler() http.Handler {
 	registerBranches(mux)
 	registerArchive(mux)
 	registerCaptcha(mux)
+	registerChallenge(mux)
 	registerPopup(mux)
 	registerAutocomplete(mux)
 	registerSelects(mux)
@@ -73,6 +74,7 @@ func Sites() []Site {
 		{Name: "branches"},
 		{Name: "archive"},
 		{Name: "captcha"},
+		{Name: "challenge"},
 		{Name: "popup"},
 		{Name: "autocomplete"},
 		{Name: "selects"},
