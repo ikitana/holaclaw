@@ -809,9 +809,9 @@ func TestRememberMarksWhatIsNew(t *testing.T) {
 	}
 }
 
-// With nothing asked for by name, what the last move opened goes first: a
-// calendar of day cells ranks above the fields and buttons it opened over. A
-// hint outranks it — the step said what it was looking for.
+// What the last move opened goes first: a calendar of day cells ranks above
+// the fields and buttons it opened over. A hint outranks it — a find said what
+// it was looking for — and it still goes before the rest.
 func TestShortlistRanksNewFirst(t *testing.T) {
 	all := []candidate{
 		{c: proto.Candidate{Role: "link", Name: "Home"}, order: 0},
@@ -829,9 +829,34 @@ func TestShortlistRanksNewFirst(t *testing.T) {
 	if got, want := names(shortlist(all, nil, 10)), []string{"23", "24", "Search", "Home"}; !slices.Equal(got, want) {
 		t.Fatalf("unhinted order = %v, want %v", got, want)
 	}
-	want := []string{"Search", "Home", "23", "24"}
+	want := []string{"Search", "23", "24", "Home"}
 	if got := names(shortlist(all, []string{"search"}, 10)); !slices.Equal(got, want) {
 		t.Fatalf("hinted order = %v, want %v", got, want)
+	}
+}
+
+// The element the last move acted on is kept past the cut, after the rest,
+// so what the move did to it shows and nothing else leaves the list for it.
+func TestShortlistKeepsTheTouchedElement(t *testing.T) {
+	var all []candidate
+	for i := range 5 {
+		all = append(all, candidate{c: proto.Candidate{Role: "link", Name: strconv.Itoa(i)}, order: i})
+	}
+	all[4].touched = true
+	var got []string
+	for _, c := range shortlist(all, nil, 3) {
+		got = append(got, c.Name)
+	}
+	if want := []string{"0", "1", "2", "4"}; !slices.Equal(got, want) {
+		t.Fatalf("shortlist = %v, want %v", got, want)
+	}
+	all[4].touched, all[1].touched = false, true
+	got = nil
+	for _, c := range shortlist(all, nil, 3) {
+		got = append(got, c.Name)
+	}
+	if want := []string{"0", "1", "2"}; !slices.Equal(got, want) {
+		t.Fatalf("a touched element above the cut moved: %v, want %v", got, want)
 	}
 }
 

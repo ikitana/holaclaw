@@ -728,7 +728,7 @@ func (e *Executor) waitReleased(ctx context.Context, r *run) error {
 // element. max is the shortlist bound, 0 for the default: the one observation
 // that asks for more is the one right after an action that opened something.
 func (e *Executor) reobserve(ctx context.Context, r *run, around string, max int) (proto.Observation, error) {
-	obs, err := e.observe(ctx, r, nil, around, max)
+	obs, err := e.observe(ctx, r, around, max)
 	if err != nil && !ended(err) {
 		return proto.Observation{}, fmt.Errorf("browser: observe: %w", err)
 	}
@@ -786,15 +786,14 @@ func (e *Executor) waitQuiet(ctx context.Context, r *run, until proto.WaitUntil,
 
 // observe asks the sidecar for the page: the shortlist (25 candidates, where
 // recall stops improving — measured on real pages) and 4 KB of the text,
-// because the model reads the page and not only its controls. hints rank the
-// shortlist; nil for none.
+// because the model reads the page and not only its controls.
 //
 // A page that says it is still loading is given up to maxLoadWaits waits to
 // finish before it is handed to the model: a half-rendered page is where a
 // move is chosen from controls that are about to move.
-func (e *Executor) observe(ctx context.Context, r *run, hints []string, around string, max int) (proto.Observation, error) {
+func (e *Executor) observe(ctx context.Context, r *run, around string, max int) (proto.Observation, error) {
 	for waits := 0; ; waits++ {
-		obs, err := e.observeOnce(ctx, r, hints, around, max)
+		obs, err := e.observeOnce(ctx, r, nil, around, max)
 		if err != nil || !obs.Loading || waits == maxLoadWaits {
 			return obs, err
 		}
@@ -809,7 +808,8 @@ func (e *Executor) observe(ctx context.Context, r *run, hints []string, around s
 	}
 }
 
-// observeOnce is one read of the page, with no waiting of its own.
+// observeOnce is one read of the page, with no waiting of its own. hints rank
+// this read only.
 func (e *Executor) observeOnce(ctx context.Context, r *run, hints []string, around string, max int) (proto.Observation, error) {
 	if err := e.waitReleased(ctx, r); err != nil {
 		return proto.Observation{}, err
@@ -835,10 +835,19 @@ func (e *Executor) observeOnce(ctx context.Context, r *run, hints []string, arou
 	if len(obs.Candidates) > proto.MaxCandidates {
 		obs.Candidates = obs.Candidates[:proto.MaxCandidates]
 	}
+	r.ranked = len(hints) > 0
+	if !r.ranked {
+		r.plain, r.extra = obs, ""
+		if around != "" && len(obs.Candidates) > max {
+			// The sidecar kept the element acted on past the cap.
+			r.extra = elementKey(obs.Candidates[len(obs.Candidates)-1])
+		}
+	}
 	// Every read of the page goes through here, so this is where the run's own
 	// trajectory is booked: a page it has never been at is progress, and the
-	// fingerprints are what say it keeps coming back to the same one.
-	if r.track.observed(obs, r.moveCalls) {
+	// fingerprints are what say it keeps coming back to the same one. A read
+	// ranked by hints lists other elements of the same page, and is not booked.
+	if !r.ranked && r.track.observed(obs, r.moveCalls) {
 		r.progress()
 	}
 	return obs, nil

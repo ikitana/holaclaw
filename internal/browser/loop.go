@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"holaclaw/internal/browser/proto"
@@ -22,8 +23,9 @@ import (
 // The conversation grows at its end, so the provider can cache its prefix
 // until the first fold, and it stays small: only the latest page is kept in
 // full, an older one shrinks to a stub of its title, address and first
-// stubBytes of text, and past historyTokens the oldest turns fold into one
-// line per call and the start of the model's note.
+// stubBytes of text, what find and read returned is dropped once the page
+// changes, and past historyTokens the oldest turns fold into one line per
+// call and the start of the model's note.
 
 const (
 	// maxCallsPerTurn bounds one turn: a model that calls more is told the
@@ -42,6 +44,13 @@ const (
 	maxNoToolTurns = 2
 	// maxSuggestions is how many of a box's suggestions a tool result lists.
 	maxSuggestions = 10
+	// A find lists at most findElements elements and findLines lines of
+	// text, each cut at findLineBytes.
+	findElements  = 15
+	findLines     = 8
+	findLineBytes = 200
+	// readBytes is one read of the page as markdown.
+	readBytes = 3 << 10
 )
 
 // Why the calls after one were not run, in fixed words.
@@ -71,6 +80,11 @@ type entry struct {
 	page, stub string
 	// gen is the page generation the page was shown at.
 	gen int
+	// pageBound marks a find or read result, bound to the page it was made on,
+	// and boundGen that page's generation: it is dropped once a newer page has
+	// been shown.
+	pageBound bool
+	boundGen  int
 }
 
 // turn is one assistant message and its tool results, and the line per call
@@ -101,6 +115,13 @@ type conv struct {
 	refs string
 	// budget is the conversation's token budget before it folds.
 	budget int
+	// md is the page at mdURL as markdown, which find searches and read cuts,
+	// so the places one gives are the other's. mdOK says it is the page's
+	// still: it holds across finds and reads, and any other call ends it. A
+	// page with no text has an empty md. mdCut is a document the browser could
+	// not read whole.
+	md, mdURL   string
+	mdOK, mdCut bool
 }
 
 // refsOf is a page's refs in order, compared with the ones last shown.
@@ -138,16 +159,7 @@ func historyBudget(m provider.Model) int {
 // stub as the model reads them. screen is what a screen read of it found, ""
 // for none.
 func (c *conv) show(r *run, o proto.Observation, screen string) (page, stub string) {
-	seen := map[string]int{}
-	for _, cand := range o.Candidates {
-		seen[elementKey(cand)]++
-	}
-	for _, cand := range o.Candidates {
-		c.known[cand.Ref] = cand
-		if seen[elementKey(cand)] > 1 {
-			c.ambiguous[cand.Ref] = true
-		}
-	}
+	c.learn(o)
 	c.refs = refsOf(o)
 	block := renderObservation(o)
 	if screen != "" {
@@ -160,6 +172,21 @@ func (c *conv) show(r *run, o proto.Observation, screen string) (page, stub stri
 	}
 	stub = fencePage(pageStub(o))
 	return page, stub
+}
+
+// learn books the elements of an observation whose refs the model is given:
+// once the page has moved on, a ref of one is found again by role and name.
+func (c *conv) learn(o proto.Observation) {
+	seen := map[string]int{}
+	for _, cand := range o.Candidates {
+		seen[elementKey(cand)]++
+	}
+	for _, cand := range o.Candidates {
+		c.known[cand.Ref] = cand
+		if seen[elementKey(cand)] > 1 {
+			c.ambiguous[cand.Ref] = true
+		}
+	}
 }
 
 // The run's own facts about itself, as the model is told them.
@@ -191,6 +218,10 @@ func (c *conv) messages() []provider.Message {
 	for _, t := range c.turns {
 		for _, en := range t.entries {
 			m := en.msg
+			if en.pageBound && en.boundGen != c.gen {
+				// What a find or read returned is the page's as it was.
+				m.Parts = textParts("dropped: the page has changed since this " + m.ToolName)
+			}
 			if en.page != "" {
 				text := m.Text()
 				if en.gen == c.gen {
@@ -250,7 +281,7 @@ func textParts(s string) []provider.Part {
 
 // loop is the run, from the first observation to the call that ends it.
 func (e *Executor) loop(ctx context.Context, r *run) (Result, error) {
-	cur, err := e.observe(ctx, r, nil, "", 0)
+	cur, err := e.observe(ctx, r, "", 0)
 	if ended(err) {
 		return r.result(OutcomeFailed, notesTime), nil
 	}
@@ -327,6 +358,8 @@ func (e *Executor) loop(ctx context.Context, r *run) (Result, error) {
 			Role: provider.RoleAssistant, Parts: textParts(resp.Text), ToolCalls: resp.ToolCalls,
 		}}}}
 		moved, stop := false, ""
+		// changedAt is the entry of the last call that changed the page, -1 for none.
+		changedAt := -1
 		for i, tc := range resp.ToolCalls {
 			var out callOut
 			switch {
@@ -370,7 +403,16 @@ func (e *Executor) loop(ctx context.Context, r *run) (Result, error) {
 			}
 			t.entries = append(t.entries, entry{msg: provider.Message{
 				Role: provider.RoleTool, ToolCallID: tc.ID, ToolName: tc.Name, Parts: textParts(out.text),
-			}})
+			}, pageBound: out.pageBound, boundGen: c.gen})
+			if out.changed {
+				changedAt = len(t.entries) - 1
+			}
+			if tc.Name != toolFind && tc.Name != toolRead {
+				// An action can change far down the page what the shortlist
+				// and its excerpt do not show: the next find or read reads
+				// the page as it is now.
+				c.mdOK = false
+			}
 			t.summary = append(t.summary, summaryOf(tc.Name, out)+": "+firstLine(out.text))
 		}
 		if note := oneLine(resp.Text, maxFoldedNote); note != "" {
@@ -382,12 +424,34 @@ func (e *Executor) loop(ctx context.Context, r *run) (Result, error) {
 		// The page is shown again when it changed, and when the refs the
 		// model holds are not the page's any more: the sidecar mints new ones
 		// with every observation, and a ref it cannot match by name is one
-		// the model can only replace from a fresh page.
-		if moved || refsOf(cur) != c.refs {
+		// the model can only replace from a fresh page. The page shown is the
+		// latest read no hints ranked: a find's read gave the model its refs
+		// in the find's result, and its order is the find's, not the page's.
+		shown := cur
+		if r.ranked {
+			shown = r.plain
+		}
+		if moved || refsOf(shown) != c.refs {
+			old := c.gen
 			c.gen++
 			last := &t.entries[len(t.entries)-1]
-			last.page, last.stub = c.show(r, cur, e.screenRead(ctx, r, cur))
+			last.page, last.stub = c.show(r, shown, e.screenRead(ctx, r, shown))
 			last.gen = c.gen
+			// What this turn found or read after its last change is a look at
+			// the page it ends on, and is kept with it. When nothing changed,
+			// so is what earlier turns found or read on it.
+			for i := changedAt + 1; i < len(t.entries); i++ {
+				if t.entries[i].pageBound {
+					t.entries[i].boundGen = c.gen
+				}
+			}
+			for i := range c.turns {
+				for j := range c.turns[i].entries {
+					if en := &c.turns[i].entries[j]; !moved && en.pageBound && en.boundGen == old {
+						en.boundGen = c.gen
+					}
+				}
+			}
 		}
 		c.turns = append(c.turns, t)
 		c.fold()
@@ -433,6 +497,9 @@ type callOut struct {
 	changed bool
 	// stop is why the calls after this one are not run, "" when they are.
 	stop string
+	// pageBound says the result is a find's or a read's: page content that is
+	// dropped once the page changes.
+	pageBound bool
 	// end is the run's result when the call ended it.
 	end *Result
 	// traced is the call as the browser.move event carries it, args the
@@ -486,6 +553,12 @@ func (e *Executor) call(ctx context.Context, r *run, c *conv, cur *proto.Observa
 		res := r.result(OutcomeFailed, fmt.Sprintf("gave up (%s): ended at %q — %s", giveUpWhy(a.Why), r.title, r.url))
 		out.end = &res
 		return out, nil
+
+	case toolFind:
+		return e.find(ctx, r, c, cur, a.Query, out)
+
+	case toolRead:
+		return e.readPage(ctx, r, c, cur, a.From, out)
 	}
 
 	m, problem := moveOf(tc.Name, a)
@@ -537,12 +610,32 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 		}
 		if got == "" {
 			out.text, out.stop = "failed: "+why, stopFailed
+			if !r.ranked {
+				return out, nil
+			}
+			// The latest read was ranked, by this lookup or by a find, so the
+			// page the model holds is not the sidecar's. It is read again as
+			// it is, to be shown with refs the model can use; a page that
+			// went on by itself meanwhile is a page that changed.
+			was := r.plain
+			next, err := e.reobserve(ctx, r, "", 0)
+			if ended(err) {
+				res := r.result(OutcomeFailed, notesTime)
+				out.end = &res
+				return out, nil
+			}
+			if err != nil {
+				return out, err
+			}
+			*cur = next
+			out.changed = !diffOf(was, next).Nothing
 			return out, nil
 		}
 		ref, m.Ref = got, got
 	}
 	before := *cur
 	out.traced.Target = moveTarget(m, before)
+	was := unranked(r, before, ref)
 
 	// Open-and-pick. A box the page says takes no characters is opened rather
 	// than typed into, and the pick below fills it in. Enter in a box that
@@ -594,7 +687,7 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 			return out, err
 		}
 		*cur = next
-		out.changed = !diffOf(before, next).Nothing
+		out.changed = !diffOf(was, next).Nothing
 		return out, nil
 	}
 
@@ -675,7 +768,7 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 		}
 	}
 
-	d := diffOf(before, after)
+	d := diffOf(was, after)
 	*cur = after
 	if r.track.cleared(d) || len(d.Changed) > 0 || len(res.Downloads) > 0 {
 		// A field holding something new is a form getting filled in, and a
@@ -770,7 +863,12 @@ func (e *Executor) allow(ctx context.Context, r *run, m Move, obs proto.Observat
 		// Enter or Space with no ref goes to whatever has the focus. When
 		// that is not on the shortlist, nothing says what the key would
 		// commit: a few Tabs may have reached a "Pay" button.
+		// After a find the latest read is ranked by its words, and the
+		// page the model was shown is the read before it.
 		c, ok := target(m, obs)
+		if ok && r.ranked {
+			ok = slices.ContainsFunc(r.plain.Candidates, func(p proto.Candidate) bool { return elementKey(p) == elementKey(c) })
+		}
 		if !ok {
 			return RiskNone, nil, "not carried out: the element with the focus is not on the page as you were shown it; give the ref of the element to press", nil
 		}
@@ -825,15 +923,16 @@ func renderSuggestions(opts []proto.Candidate) string {
 // resolve finds the element a ref named on the page as it is now: the same
 // ref when it is still current, else the one element of that role and name,
 // looked for on the page as it is and then on a fresh observation ranked by
-// its name. "" and why, in fixed words around the ref, when there is none or
-// more than one.
+// its name. Only a ref the model was shown is looked for: one of a read it was
+// never shown, a find's elements it did not list, is not. "" and why, in fixed
+// words around the ref, when there is none or more than one.
 func (e *Executor) resolve(ctx context.Context, r *run, c *conv, cur *proto.Observation, ref string) (string, string, error) {
-	if _, ok := candidateByRef(cur.Candidates, ref); ok {
-		return ref, "", nil
-	}
 	want, ok := c.known[ref]
 	if !ok {
 		return "", "there is no element " + oneLine(ref, 40) + " on any page you were shown: use a ref from the latest page", nil
+	}
+	if _, ok := candidateByRef(cur.Candidates, ref); ok {
+		return ref, "", nil
 	}
 	if c.ambiguous[ref] {
 		return "", oneLine(ref, 40) + " is not on the page any more, and it was one of several elements of the same name: use a ref from the latest page", nil
@@ -850,6 +949,33 @@ func (e *Executor) resolve(ctx context.Context, r *run, c *conv, cur *proto.Obse
 		return hit.Ref, "", nil
 	}
 	return "", oneLine(ref, 40) + " is not on the page any more, or more than one element matches it: use a ref from the latest page", nil
+}
+
+// unranked is the page an action on ref is compared with: before, unless hints
+// ranked it. Then it is the latest read no hints ranked, so the elements a
+// find's words put on before did not go away, with the element the action is
+// aimed at as before had it, so what the action did to it shows. The element
+// a read kept past its cap for the action before is left out, unless this
+// action is aimed at it too: the next read does not keep it, and it did not go
+// away.
+func unranked(r *run, before proto.Observation, ref string) proto.Observation {
+	was := before
+	if r.ranked {
+		was = r.plain
+	}
+	target, aimed := candidateByRef(before.Candidates, ref)
+	if r.extra != "" && (!aimed || elementKey(target) != r.extra) {
+		was.Candidates = slices.DeleteFunc(slices.Clone(was.Candidates), func(c proto.Candidate) bool {
+			return elementKey(c) == r.extra
+		})
+	}
+	if !r.ranked || !aimed || slices.ContainsFunc(was.Candidates, func(c proto.Candidate) bool {
+		return elementKey(c) == elementKey(target)
+	}) {
+		return was
+	}
+	was.Candidates = append(slices.Clone(was.Candidates), target)
+	return was
 }
 
 // send sends one action. end is set when the failure ends the run: a refused

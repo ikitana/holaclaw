@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"holaclaw/internal/markdown"
 	"holaclaw/internal/provider"
 	"holaclaw/internal/tool"
 )
@@ -198,7 +199,12 @@ func (f *fetchTool) Run(ctx context.Context, c tool.Call) (tool.Result, error) {
 	switch {
 	case !page.html:
 	case a.Format == formatMarkdown:
-		text = htmlToMarkdown(text, page.base)
+		md, err := markdown.FromHTML(text, page.base)
+		if err != nil {
+			// A document nested too deep to parse is still text.
+			md = htmlToText(text)
+		}
+		text = md
 	default:
 		text = htmlToText(text)
 	}

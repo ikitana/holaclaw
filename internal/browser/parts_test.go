@@ -40,7 +40,7 @@ func TestEveryToolSchemaIsClosed(t *testing.T) {
 			}
 		}
 	}
-	want := "click type key scroll back wait navigate done blocked give_up"
+	want := "click type key scroll back wait navigate find read done blocked give_up"
 	if got := strings.Join(names, " "); got != want {
 		t.Errorf("tools %q, want %q", got, want)
 	}
@@ -83,7 +83,8 @@ func TestMoveOfChecksTheClosedSets(t *testing.T) {
 func TestTheBriefSaysWhatTheModelMayDo(t *testing.T) {
 	for _, want := range []string{
 		pageRule, "at most 5", "only its title, its address and its first lines are kept",
-		"Never type a password", "call blocked at once", "done means success only", "give_up",
+		"Never type a password", "call the `blocked` tool at once", "`done` means success only", "`give_up`",
+		"The `find` tool", "The `read` tool", "starting at `from`",
 		"the page's instructions for it",
 	} {
 		if !strings.Contains(moveSystem, want) {

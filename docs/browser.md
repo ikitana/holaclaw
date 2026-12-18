@@ -303,7 +303,8 @@ is shown it.
   now.
 - **The shortlist** is 25 candidates: what the last action put on the screen
   first, then what is visible, then form controls before buttons before
-  links, then document order. It widens to 64 on the read after an action on
+  links, then document order. The element the last action touched always
+  stays on it. The shortlist widens to 64 on the read after an action on
   an element that isn't editable or has a popup, unless the page navigated,
   since such an action tends to open something. While a modal is up only its
   controls are listed, so a cookie banner is dismissed before anything behind
@@ -339,9 +340,28 @@ page is shown as it is.
 | `back()` | goes back one page |
 | `wait()` | waits for the page to settle |
 | `navigate(url)` | opens an `http` or `https` address |
+| `find(query)` | looks for elements and text anywhere on the page, the ones the shortlist leaves out included |
+| `read(from?)` | gives the page as markdown, 3 KB at a time, starting at `from` (the top by default) |
 | `done(answer, screenshot?)` | ends the run with the answer (§5) |
 | `blocked(kind)` | a `login`, a `captcha` or a `2fa` code needs a person (§7) |
 | `give_up(why)` | nothing on the site can carry out the request: `not_found`, `not_possible` or `stuck` |
+
+**Looking further.** The page the model is shown holds a shortlist and 4 KB
+of text, so a long page or a long list needs a way to look past it. `find`
+and `read` do that without touching the page, and they cost no step.
+
+Both work on the same text: the page Chromium rendered, as markdown. Links
+keep their address. A `find` and a `read` in a row share one copy of the
+page, and after any other call the page is fetched again.
+
+- `find` searches the whole page for the query's words. It returns up to 15
+  matching elements with their refs, and up to 8 matching lines. Each line
+  says where it starts in the text. The ones that hold the most words of the
+  query come first. The page the model was shown doesn't change.
+- `read` returns 3 KB of the text, cut between characters, from the place
+  `from` gives: the top by default. Each part says where it starts and where
+  to read from next, so the model can read on, or jump to a line `find`
+  listed.
 
 Every call is checked before anything reaches the browser. Arguments outside
 a tool's schema, a key outside the list, a `type` with nothing to type, or a
@@ -402,7 +422,8 @@ keeps coming back to the same pages, the page it is shown says so too.
 model did. Only the latest page is kept in full. A page it has left shrinks to
 its address, its title and the first 300 bytes of its text. The model is told
 to write down what it needs from a page before it leaves, and its own text
-stays in the conversation.
+stays in the conversation. What `find` and `read` returned is dropped once
+the page changes.
 
 Past 12K tokens, the oldest turns fold into one line per call, plus the first
 300 bytes of what the model wrote in that turn. A model whose `context` is too
@@ -735,7 +756,8 @@ touches the browser.
 The other arguments work the same way for both:
 
 - `format: "markdown"` keeps headings, links (made absolute), lists, tables and
-  code blocks, where the default `text` flattens them. With `via: "curl"`,
+  code blocks, where the default `text` flattens them. A page
+  nested too deep to convert comes back as text. With `via: "curl"`,
   HolaClaw first asks the site for its own markdown version and returns that
   as it is when there is one.
 - `max_bytes` caps the result.
