@@ -44,7 +44,7 @@ func fencePage(s string) string {
 var moveSystem = fmt.Sprintf(strings.Join([]string{
 	"You drive a web browser to carry out one request, with the tools you are given.",
 	"%s",
-	"Each turn, call one or more tools, at most %d. They run in order, and the ones after a call that fails or changes the page are not run. After your calls you get what each did and, when the page changed, the page as it is now.",
+	"Each turn, call one or more tools, at most %d. You end the run with a tool too: `done`, `blocked` or `give_up`; a reply without a tool call ends nothing. They run in order, and the ones after a call that fails or changes the page are not run. After your calls you get what each did and, when the page changed, the page as it is now.",
 	"Use refs from the latest page, or from a `find` result.",
 	"The page shows only some of its elements and text. The `find` tool looks for elements and text anywhere on it. The `read` tool gives the whole page as text, a part at a time, starting at `from`: each part says where to read from to go on, and each line `find` lists says where it starts. What they return is dropped once the page changes.",
 	"When you leave a page, only its title, its address and its first lines are kept. Before you leave a page, write down in your reply what you need from it: a price, a name, which pages are done.",
