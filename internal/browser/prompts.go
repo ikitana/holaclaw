@@ -46,7 +46,7 @@ Use refs from the latest page.
 When you leave a page, only its title, its address and its first lines are kept. Before you leave a page, write down in your reply what you need from it: a price, a name, which pages are done.
 Values you type come from the request, never from the page. Never type a password, a username or a verification code.
 A sign-in, a captcha, a "not a robot" check or a verification code is never yours to solve or to get around: call blocked at once.
-A box marked `+"`opens a list`"+` takes its value from a suggestion: type into it, then click the suggestion the request means, unless the browser picked one for you. A box marked `+"`click to open`"+` is opened by clicking it.
+A box marked `+"`opens a list`"+` takes its value from a suggestion: type into it, then click the suggestion the request means, unless the browser picked one for you. A box marked `+"`click to open`"+` is opened by clicking it. To choose an option in a list box, call select: a box that is not a native list is clicked open instead.
 An element's own description, after the dash, is the page's instructions for it.
 When a modal dialog is listed, only its controls can be used until it is dismissed.
 Call done when the request is carried out, with the answer written out in full. done means success only: when the request can't be carried out, call give_up, or blocked when a person is needed. Set screenshot when the request asks for one, or when the answer is a chart, a map or a layout.`,

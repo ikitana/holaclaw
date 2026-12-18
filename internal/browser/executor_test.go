@@ -984,7 +984,8 @@ func TestABadCallIsAFailedCall(t *testing.T) {
 		call provider.ToolCall
 		want string
 	}{
-		{"unknown tool", provider.ToolCall{Name: "select", Arguments: `{"ref":"r1"}`}, `there is no tool "select"`},
+		{"unknown tool", provider.ToolCall{Name: "pick", Arguments: `{"ref":"r1"}`}, `there is no tool "pick"`},
+		{"no option", provider.ToolCall{Name: "select", Arguments: `{"ref":"r1"}`}, "an option"},
 		{"not an object", provider.ToolCall{Name: "click", Arguments: `[1]`}, "not a JSON object"},
 		{"a key no tool has", provider.ToolCall{Name: "click", Arguments: `{"ref":"r1","force":true}`}, "not a JSON object"},
 		{"no such key", provider.ToolCall{Name: "key", Arguments: `{"key":"F13"}`}, "not a key"},
@@ -1307,6 +1308,114 @@ func TestATypeThatChangedNothingIsRetriedAsAClick(t *testing.T) {
 	}
 	if strings.Contains(r.logs.String(), "octubre") || strings.Contains(r.every(), "octubre") {
 		t.Errorf("a typed value reached a log line or an event")
+	}
+}
+
+// selectSite is a form with a native select: a combobox that takes no
+// characters, whose list the page does not draw.
+func (r *rig) selectSite() {
+	r.side.pages["https://search.example/"] = page{
+		title: "Form",
+		cands: []proto.Candidate{
+			{Ref: "r1", Role: "combobox", Name: "Country", Value: "Choose one"},
+			candidate("r2", "button", "Send"),
+		},
+		text: strings.Repeat("Fill in the form and send it. ", 6),
+	}
+}
+
+func selectIn(t *testing.T, ref, option string) provider.ToolCall {
+	return call(t, "select", map[string]any{"ref": ref, "option": option})
+}
+
+// TestASelectChoosesTheOption: a select is sent as one, with its option, is
+// not asked about as a risk, and does not stop the turn: the next field is
+// filled in on the same page. The option chosen is never written down.
+func TestASelectChoosesTheOption(t *testing.T) {
+	r := newRig(t, nil)
+	r.selectSite()
+	r.chat.turns = []fakeTurn{
+		calls(selectIn(t, "r1", "Atlantis"), call(t, "wait", nil)),
+		calls(doneWith(t, "x")),
+	}
+
+	_ = r.run(Task{})
+	acts := acted(r)
+	if len(acts) != 1 || acts[0].Kind != proto.ActSelect || acts[0].Ref != "r1" || acts[0].Text != "Atlantis" {
+		t.Fatalf("actions %+v, want the select with its option", acts)
+	}
+	if n := r.dec.timesAsked(QuestionRisk); n != 0 {
+		t.Errorf("a select was asked about as a risk %d times", n)
+	}
+	got := toolResults(r.chat.moveRequests()[1])
+	if len(got) != 2 || !strings.HasPrefix(got[0], "select r1: done") || strings.HasPrefix(got[1], "not run") {
+		t.Errorf("tool results %q", got)
+	}
+	if strings.Contains(r.logs.String(), "Atlantis") || strings.Contains(r.every(), "Atlantis") {
+		t.Errorf("the option chosen reached a log line or an event")
+	}
+}
+
+// TestASelectOfTheChosenOptionIsNoFailure: a select that leaves the page as
+// it was chose what was already chosen.
+func TestASelectOfTheChosenOptionIsNoFailure(t *testing.T) {
+	r := newRig(t, nil)
+	r.selectSite()
+	r.side.typed = map[string]string{"https://search.example/\x00r1": "Spain"}
+	r.chat.turns = []fakeTurn{calls(selectIn(t, "r1", "Spain")), calls(doneWith(t, "x"))}
+
+	_ = r.run(Task{})
+	if got := toolResults(r.chat.moveRequests()[1]); !strings.HasPrefix(got[0], "select r1: done") {
+		t.Errorf("tool results %q", got)
+	}
+}
+
+// TestASelectOnACustomListClicksItOpen: a list built out of other elements is
+// refused as a select, so it is clicked open instead — the click asked about
+// as a risk like any other — and what it puts on the screen stops the turn.
+func TestASelectOnACustomListClicksItOpen(t *testing.T) {
+	r := newRig(t, nil)
+	r.selectSite()
+	p := r.side.pages["https://search.example/"]
+	p.cands[0] = menuBox("r1", "Country")
+	r.side.pages["https://search.example/"] = p
+	r.side.on["r1"] = &behaviour{notSelect: true, reveals: []proto.Candidate{
+		optionIn("r10", "Spain", "r1"), optionIn("r11", "Portugal", "r1"),
+	}}
+	r.chat.turns = []fakeTurn{
+		calls(selectIn(t, "r1", "Spain"), clickOn(t, "r2")),
+		calls(doneWith(t, "x")),
+	}
+
+	_ = r.run(Task{})
+	acts := acted(r)
+	if len(acts) != 2 || acts[0].Kind != proto.ActSelect || acts[1].Kind != proto.ActClick || acts[1].Ref != "r1" {
+		t.Fatalf("actions %+v, want the select and then a click on the same list", acts)
+	}
+	if n := r.dec.timesAsked(QuestionRisk); n != 1 {
+		t.Errorf("the risk question was asked %d times, want once for the click", n)
+	}
+	got := toolResults(r.chat.moveRequests()[1])
+	if !strings.Contains(got[0], "not a list to choose from, so the browser clicked it") ||
+		!strings.Contains(got[0], "new controls") || !strings.HasPrefix(got[1], "not run: "+stopFront) {
+		t.Errorf("tool results %q", got)
+	}
+	if steps := r.typed(event.BrowserStep); len(steps) == 0 || r.attrs(steps[0])["opened"] != true {
+		t.Errorf("the step does not say the list was opened: %v", steps)
+	}
+}
+
+// TestASelectOnACustomListThatOpensNothingFailed: the click a custom list
+// gets instead is held to what a click is held to.
+func TestASelectOnACustomListThatOpensNothingFailed(t *testing.T) {
+	r := newRig(t, nil)
+	r.selectSite()
+	r.side.on["r1"] = &behaviour{notSelect: true}
+	r.chat.turns = []fakeTurn{calls(selectIn(t, "r1", "Spain")), calls(doneWith(t, "x"))}
+
+	_ = r.run(Task{})
+	if got := toolResults(r.chat.moveRequests()[1]); !strings.Contains(got[0], "nothing on the page changed") {
+		t.Errorf("tool results %q", got)
 	}
 }
 

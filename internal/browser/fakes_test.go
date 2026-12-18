@@ -70,6 +70,9 @@ type behaviour struct {
 	// clicks leave the page exactly as it was, which is what a run going in
 	// circles is made of.
 	toggle []proto.Candidate
+	// notSelect is a list built out of other elements: a select on it is
+	// refused the way the sidecar refuses one, and only a click opens it.
+	notSelect bool
 }
 
 type fakeSidecar struct {
@@ -258,6 +261,9 @@ func (f *fakeSidecar) Act(_ context.Context, _ string, a proto.Action) (proto.Ac
 			return proto.ActResult{OK: true, URL: f.url, Navigated: true}, nil
 		}
 	}
+	if b != nil && b.notSelect && a.Kind == proto.ActSelect {
+		return proto.ActResult{OK: false, Code: proto.ErrBadAction, Detail: proto.DetailNotSelect, URL: f.url}, nil
+	}
 	if b != nil && b.code != "" && (!b.once || !b.used) {
 		b.used = true
 		return proto.ActResult{OK: false, Code: b.code, URL: f.url}, nil
@@ -336,7 +342,7 @@ func (f *fakeSidecar) recordType(a proto.Action) {
 	if next, ok := f.reshuffle[a.Ref]; ok && a.Ref != "" {
 		f.shown = next
 	}
-	if a.Kind == proto.ActType && a.Ref != "" {
+	if (a.Kind == proto.ActType || a.Kind == proto.ActSelect) && a.Ref != "" {
 		if f.typed == nil {
 			f.typed = map[string]string{}
 		}

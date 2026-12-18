@@ -270,3 +270,89 @@ func TestEvalIsolatedFailures(t *testing.T) {
 		}
 	})
 }
+
+func TestCallFunctionOn(t *testing.T) {
+	t.Parallel()
+	f := newFake(t, Options{}, func(f *fakeBrowser, cmd fakeCommand) {
+		var p struct {
+			Function      string           `json:"functionDeclaration"`
+			ObjectID      string           `json:"objectId"`
+			Arguments     []map[string]any `json:"arguments"`
+			ReturnByValue bool             `json:"returnByValue"`
+		}
+		if err := json.Unmarshal(cmd.Params, &p); err != nil {
+			t.Errorf("callFunctionOn params: %v", err)
+		}
+		if cmd.Method != "Runtime.callFunctionOn" || p.ObjectID != "O1" || !p.ReturnByValue ||
+			len(p.Arguments) != 1 || p.Arguments[0]["value"] != "Spain" {
+			t.Errorf("call = %s %+v", cmd.Method, p)
+		}
+		f.reply(cmd.ID, map[string]any{"result": map[string]any{"type": "string", "value": "ok"}})
+	})
+	var got string
+	if err := f.conn.Session("S1").CallFunctionOn(ctxT(t), "O1", "function(l){return 'ok'}", []any{"Spain"}, &got); err != nil {
+		t.Fatalf("CallFunctionOn: %v", err)
+	}
+	if got != "ok" {
+		t.Fatalf("got %q", got)
+	}
+	// And the result may be discarded.
+	if err := f.conn.Session("S1").CallFunctionOn(ctxT(t), "O1", "function(l){}", []any{"Spain"}, nil); err != nil {
+		t.Fatalf("CallFunctionOn without a result: %v", err)
+	}
+}
+
+func TestCallFunctionOnFailures(t *testing.T) {
+	t.Parallel()
+
+	t.Run("no object is the main world", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t, Options{}, func(f *fakeBrowser, cmd fakeCommand) {
+			t.Errorf("sent %s", cmd.Method)
+			f.reply(cmd.ID, map[string]any{})
+		})
+		err := f.conn.Session("S1").CallFunctionOn(ctxT(t), "", "function(){}", nil, nil)
+		if !errors.Is(err, ErrDenied) {
+			t.Fatalf("err = %v, want ErrDenied", err)
+		}
+	})
+
+	t.Run("exception", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t, Options{}, func(f *fakeBrowser, cmd fakeCommand) {
+			f.reply(cmd.ID, map[string]any{
+				"exceptionDetails": map[string]any{
+					"text":      "Uncaught",
+					"exception": map[string]any{"description": "Error: page words"},
+				},
+			})
+		})
+		err := f.conn.Session("S1").CallFunctionOn(ctxT(t), "O1", "function(){throw 1}", nil, nil)
+		if err == nil || !strings.Contains(err.Error(), "Uncaught") || strings.Contains(err.Error(), "page words") {
+			t.Fatalf("err = %v, want Chromium's text and not the exception's", err)
+		}
+	})
+
+	t.Run("protocol error", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t, Options{}, func(f *fakeBrowser, cmd fakeCommand) {
+			f.replyError(cmd.ID, -32000, "Could not find object with given id")
+		})
+		var pe *Error
+		if err := f.conn.Session("S1").CallFunctionOn(ctxT(t), "O1", "function(){}", nil, nil); !errors.As(err, &pe) {
+			t.Fatalf("err = %v, want *Error", err)
+		}
+	})
+
+	t.Run("undecodable value", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t, Options{}, func(f *fakeBrowser, cmd fakeCommand) {
+			f.reply(cmd.ID, map[string]any{"result": map[string]any{"value": "text"}})
+		})
+		var n int
+		err := f.conn.Session("S1").CallFunctionOn(ctxT(t), "O1", "function(){}", nil, &n)
+		if err == nil || !strings.Contains(err.Error(), "result") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
