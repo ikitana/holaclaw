@@ -23,9 +23,14 @@ func (c *Client) httpError(resp *http.Response, body []byte) *provider.Error {
 		e.Kind = provider.ErrRateLimit
 		e.RetryAfter = wire.ParseRetryAfter(resp.Header.Get("Retry-After"))
 	case resp.StatusCode == http.StatusBadRequest:
-		if wire.MentionsContext(msg) {
+		// The tool call goes first: its message quotes the model's arguments,
+		// which may read like anything.
+		switch {
+		case wire.MentionsFailedToolCall(msg):
+			e.Kind = provider.ErrToolCall
+		case wire.MentionsContext(msg):
 			e.Kind = provider.ErrContext
-		} else {
+		default:
 			e.Kind = provider.ErrBadRequest
 		}
 	case resp.StatusCode >= 500:
@@ -61,6 +66,9 @@ func (c *Client) streamError(raw json.RawMessage) *provider.Error {
 		e.Kind = provider.ErrAuth
 	case status == http.StatusTooManyRequests:
 		e.Kind = provider.ErrRateLimit
+	case (status == http.StatusBadRequest || status == 0) && wire.MentionsFailedToolCall(msg):
+		// Groq's own code is a word ("tool_use_failed"), which leaves status 0.
+		e.Kind = provider.ErrToolCall
 	case status == http.StatusBadRequest && wire.MentionsContext(msg):
 		e.Kind = provider.ErrContext
 	case status == http.StatusBadRequest:

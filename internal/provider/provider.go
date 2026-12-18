@@ -323,6 +323,7 @@ const (
 	ErrTimeout    ErrorKind = "timeout"
 	ErrContext    ErrorKind = "context_overflow"
 	ErrBadRequest ErrorKind = "bad_request"
+	ErrToolCall   ErrorKind = "tool_call" // the provider refused the call the model made, not the request
 	ErrServer     ErrorKind = "server"
 	ErrNetwork    ErrorKind = "network"
 )

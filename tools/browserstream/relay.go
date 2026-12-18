@@ -117,14 +117,17 @@ func (m *manager) handleStream(w http.ResponseWriter, r *http.Request) {
 func (m *manager) join(agent string, w *watcher) *relay {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	rl, ok := m.relays[agent]
-	if !ok {
-		runCtx, cancel := context.WithCancel(context.Background())
-		rl = &relay{mgr: m, agent: agent, cancel: cancel, watchers: map[*watcher]struct{}{}}
-		m.relays[agent] = rl
-		go rl.run(runCtx)
+	if rl, ok := m.relays[agent]; ok {
+		rl.add(w)
+		return rl
 	}
+	runCtx, cancel := context.WithCancel(context.Background())
+	rl := &relay{mgr: m, agent: agent, cancel: cancel, watchers: map[*watcher]struct{}{}}
+	m.relays[agent] = rl
+	// Added before the relay starts: activity is not replayed, so whatever is
+	// broadcast before the first watcher is in would be lost to it.
 	rl.add(w)
+	go rl.run(runCtx)
 	return rl
 }
 
