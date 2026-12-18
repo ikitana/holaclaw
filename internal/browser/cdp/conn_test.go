@@ -130,6 +130,25 @@ func TestCallProtocolError(t *testing.T) {
 	if !strings.Contains(pe.Error(), "-32601") {
 		t.Fatalf("Error() = %q", pe.Error())
 	}
+	if errors.Is(err, ErrNoDialog) {
+		t.Fatal("any protocol error matches ErrNoDialog")
+	}
+}
+
+// Chromium's answer to dismissing a dialog that is already gone is told from
+// the other protocol errors by its code and message.
+func TestNoDialogMatchedByCodeAndMessage(t *testing.T) {
+	t.Parallel()
+	f := newFake(t, Options{}, func(f *fakeBrowser, cmd fakeCommand) {
+		f.replyError(cmd.ID, -32602, "No dialog is showing")
+	})
+	s := f.conn.Session("s1")
+	if err := s.HandleJavaScriptDialog(ctxT(t), false, ""); !errors.Is(err, ErrNoDialog) {
+		t.Fatalf("err = %v, want ErrNoDialog", err)
+	}
+	if errors.Is(&Error{Code: -32602, Message: "Invalid parameters"}, ErrNoDialog) {
+		t.Fatal("another invalid-params error matches ErrNoDialog")
+	}
 }
 
 func TestCallContextCancelled(t *testing.T) {

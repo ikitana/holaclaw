@@ -905,6 +905,14 @@ func (a *attachment) subscribePage(sess *cdp.Session, t *tab) {
 			a.dialog = ev.Type
 			a.mu.Unlock()
 		}),
+		// A dialog can close without us: Chromium closes it itself, or another
+		// DevTools client answers it. Clearing it here keeps Observation.Dialog
+		// honest and spares the next action a dismissal with nothing to dismiss.
+		cdp.On(sess, cdp.EventJavaScriptDialogClosed, func(struct{}) {
+			a.mu.Lock()
+			a.dialog = ""
+			a.mu.Unlock()
+		}),
 		cdp.On(sess, cdp.EventRequestPaused, func(ev cdp.RequestPausedEvent) {
 			a.onRequestPaused(sess, t, ev)
 		}),
