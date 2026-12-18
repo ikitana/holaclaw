@@ -177,6 +177,26 @@ document.getElementById("order").addEventListener("click", function (e) {
 </script>
 </body></html>`
 
+// togglesHTML holds the boxes a click ticks and nothing else changes: a native
+// checkbox, one ticked already, a checkbox built out of a div and a toggle
+// button. Their state is the whole of what a click on them does.
+const togglesHTML = `<!doctype html><html><head><title>toggles</title></head>
+<body style="margin:0">
+<input id="offers" type="checkbox" style="position:absolute;left:20px;top:20px;width:20px;height:20px">
+<label for="offers" style="position:absolute;left:50px;top:20px">Send me offers</label>
+<input id="terms" type="checkbox" checked aria-label="Accept the terms" style="position:absolute;left:20px;top:60px;width:20px;height:20px">
+<div id="news" role="checkbox" aria-checked="false" tabindex="0" style="position:absolute;left:20px;top:100px;width:200px;height:30px">Newsletter</div>
+<button id="bold" aria-pressed="false" style="position:absolute;left:20px;top:150px;width:120px;height:30px">Bold</button>
+<script>
+document.getElementById("news").addEventListener("click", function () {
+  this.setAttribute("aria-checked", String(this.getAttribute("aria-checked") !== "true"));
+});
+document.getElementById("bold").addEventListener("click", function () {
+  this.setAttribute("aria-pressed", String(this.getAttribute("aria-pressed") !== "true"));
+});
+</script>
+</body></html>`
+
 // botWallHTML is a challenge with a plain control behind it: nothing on this
 // page may be pressed, wall or not — this layer only ever detects and
 // reports one.
@@ -309,6 +329,7 @@ func testServer(t *testing.T) *httptest.Server {
 		mux.HandleFunc("/frame", func(w http.ResponseWriter, _ *http.Request) { html(w, frameHTML) })
 		mux.HandleFunc("/dialog", func(w http.ResponseWriter, _ *http.Request) { html(w, dialogHTML) })
 		mux.HandleFunc("/tick", func(w http.ResponseWriter, _ *http.Request) { html(w, tickHTML) })
+		mux.HandleFunc("/toggles", func(w http.ResponseWriter, _ *http.Request) { html(w, togglesHTML) })
 		mux.HandleFunc("/botwall", func(w http.ResponseWriter, _ *http.Request) { html(w, botWallHTML) })
 		mux.HandleFunc("/other", func(w http.ResponseWriter, _ *http.Request) {
 			html(w, `<!doctype html><html><head><title>other</title></head><body>other page</body></html>`)

@@ -618,3 +618,74 @@ func TestCostIsLeftOutWhenUnknown(t *testing.T) {
 		t.Errorf("the move's cost = %v, want none", c)
 	}
 }
+
+// TestDiffSaysWhatWasToggled: a box ticked, a box unticked, a toggle button
+// pressed and a tab no longer selected are each a change of their own, said in
+// so many words, and none of them is "nothing changed".
+func TestDiffSaysWhatWasToggled(t *testing.T) {
+	yes, no := true, false
+	state := func(c proto.Candidate, checked, pressed, selected *bool) proto.Candidate {
+		c.Checked, c.Pressed, c.Selected = checked, pressed, selected
+		return c
+	}
+	obs := func(cands ...proto.Candidate) proto.Observation {
+		return proto.Observation{URL: "u", Title: "t", Candidates: cands}
+	}
+	for _, tc := range []struct {
+		name          string
+		before, after proto.Candidate
+		want          string
+	}{
+		{"tick", state(candidate("r1", "checkbox", "Terms"), &no, nil, nil),
+			state(candidate("r1", "checkbox", "Terms"), &yes, nil, nil), `checkbox "Terms" is now checked`},
+		{"untick", state(candidate("r1", "switch", "Dark mode"), &yes, nil, nil),
+			state(candidate("r1", "switch", "Dark mode"), &no, nil, nil), `switch "Dark mode" is now unchecked`},
+		{"press", state(candidate("r1", "button", "Bold"), nil, &no, nil),
+			state(candidate("r1", "button", "Bold"), nil, &yes, nil), `button "Bold" is now pressed`},
+		{"deselect", state(candidate("r1", "tab", "Prices"), nil, nil, &yes),
+			state(candidate("r1", "tab", "Prices"), nil, nil, &no), `tab "Prices" is no longer selected`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before, after := obs(tc.before), obs(tc.after)
+			if fingerprintOf(before) == fingerprintOf(after) {
+				t.Error("the fingerprint did not move")
+			}
+			d := diffOf(before, after)
+			if d.Nothing {
+				t.Fatal("the diff says nothing changed")
+			}
+			if got := d.render(); !strings.Contains(got, tc.want) || strings.Contains(got, "hold something else") {
+				t.Errorf("the diff renders %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	// A box that came or went is said once, as that, not as a toggle.
+	box := state(candidate("r1", "checkbox", "Terms"), &yes, nil, nil)
+	if d := diffOf(obs(), obs(box)); len(d.Toggled) != 0 || len(d.Added) != 1 {
+		t.Errorf("an added box: %+v", d)
+	}
+}
+
+// TestToggleFlags: a box shows whether it is ticked either way, so "tick it"
+// can be told from "it is ticked already"; only the selected tab is marked.
+func TestToggleFlags(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		c    proto.Candidate
+		want string
+	}{
+		{proto.Candidate{Ref: "r1", Role: "checkbox", Name: "Terms", Checked: &yes, Focused: true},
+			`r1: checkbox "Terms" (focused, checked)`},
+		{proto.Candidate{Ref: "r1", Role: "radio", Name: "Card", Checked: &no}, `r1: radio "Card" (unchecked)`},
+		{proto.Candidate{Ref: "r1", Role: "button", Name: "Bold", Pressed: &yes}, `r1: button "Bold" (pressed)`},
+		{proto.Candidate{Ref: "r1", Role: "button", Name: "Bold", Pressed: &no}, `r1: button "Bold" (not pressed)`},
+		{proto.Candidate{Ref: "r1", Role: "tab", Name: "Prices", Selected: &yes}, `r1: tab "Prices" (selected)`},
+		{proto.Candidate{Ref: "r1", Role: "tab", Name: "Prices", Selected: &no}, `r1: tab "Prices"`},
+		{proto.Candidate{Ref: "r1", Role: "button", Name: "Go"}, `r1: button "Go"`},
+	} {
+		if got := renderCandidate(tc.c); got != tc.want {
+			t.Errorf("renderCandidate = %q, want %q", got, tc.want)
+		}
+	}
+}

@@ -1703,3 +1703,42 @@ func TestCostCountsEveryCall(t *testing.T) {
 		t.Errorf("stats %+v", res.Stats)
 	}
 }
+
+// TestTickingABoxIsAChange: a click that ticks a box changes nothing but the
+// box's own state, and the tool result says it is ticked now rather than that
+// the click did nothing. The box was shown unticked before it was clicked.
+func TestTickingABoxIsAChange(t *testing.T) {
+	r := newRig(t, nil)
+	off, on := false, true
+	box := candidate("r1", "checkbox", "Send me offers")
+	box.Checked = &off
+	ticked := box
+	ticked.Checked = &on
+	r.side.pages["https://search.example/"] = page{
+		title: "Sign up",
+		cands: []proto.Candidate{box, candidate("r2", "button", "Continue")},
+		text: "Sign up for the newsletter: tick the box if you want our offers, " +
+			"then press the button to carry on to the next step of the form.",
+	}
+	r.side.reshuffle["r1"] = []proto.Candidate{ticked, candidate("r2", "button", "Continue")}
+	r.chat.turns = []fakeTurn{
+		calls(clickOn(t, "r1")),
+		calls(doneWith(t, "x")),
+	}
+
+	if res := r.run(Task{Intent: "subscribe to the offers"}); res.Outcome != OutcomeDone {
+		t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
+	}
+	var first strings.Builder
+	for _, m := range r.chat.moveRequests()[0].Messages {
+		first.WriteString(m.Text())
+	}
+	if !strings.Contains(first.String(), `checkbox "Send me offers" (unchecked)`) {
+		t.Errorf("the box was not shown unticked before the click: %q", first.String())
+	}
+	got := toolResults(r.chat.moveRequests()[1])
+	if len(got) == 0 || strings.Contains(got[0], "nothing on the page changed") ||
+		!strings.Contains(got[0], `checkbox "Send me offers" is now checked`) {
+		t.Errorf("tool result %q", got)
+	}
+}

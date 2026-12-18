@@ -658,6 +658,12 @@ func axFlags(c *proto.Candidate, n *cdp.AXNode) (rel []cdp.AXRelatedNode, readon
 			if b, ok := p.Value.Value.(bool); ok {
 				c.Expanded = &b
 			}
+		case "checked":
+			c.Checked = axTristate(&p.Value)
+		case "pressed":
+			c.Pressed = axTristate(&p.Value)
+		case "selected":
+			c.Selected = axTristate(&p.Value)
 		case "hasPopup":
 			if v := strings.ToLower(p.Value.Text()); v != "" && v != "false" {
 				c.HasPopup = v
@@ -720,6 +726,16 @@ func axTruthy(v *cdp.AXValue) bool {
 	return s != "" && s != "false"
 }
 
+// axTristate reads a toggle state the tree publishes as a bool on some builds
+// and as the token itself on others ("true", "false", "mixed"). Only a plain
+// yes or no is a state: "mixed" and anything else is nil.
+func axTristate(v *cdp.AXValue) *bool {
+	if b, ok := v.Value.(bool); ok {
+		return &b
+	}
+	return tristate(v.Text())
+}
+
 // mergeFlags fills from the DOM what the accessibility tree did not say. The
 // tree wins wherever it said anything — it is the page as a person's software
 // is told it — except for Secret, which only the DOM knows and which is never
@@ -730,6 +746,15 @@ func mergeFlags(c *proto.Candidate, d *domElem) {
 	}
 	if c.HasPopup == "" {
 		c.HasPopup = d.hasPopup
+	}
+	if c.Checked == nil {
+		c.Checked = d.checked
+	}
+	if c.Pressed == nil {
+		c.Pressed = d.pressed
+	}
+	if c.Selected == nil {
+		c.Selected = d.selected
 	}
 	if !c.Invalid {
 		c.Invalid = d.invalid

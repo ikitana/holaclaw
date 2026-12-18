@@ -302,9 +302,10 @@ func candidateValue(c proto.Candidate) string {
 }
 
 // candidateFlags are the page's own statements about an element, as fixed
-// words: what it opens, whether it is open, whether the page has rejected what
-// it holds. They are facts the sidecar reads off the accessibility tree, which
-// is why a model is told them rather than asked about them.
+// words: what it opens, whether it is open or ticked, whether the page has
+// rejected what it holds. They are facts the sidecar reads off the
+// accessibility tree, which is why a model is told them rather than asked
+// about them.
 func candidateFlags(c proto.Candidate) []string {
 	var flags []string
 	if c.Disabled {
@@ -317,6 +318,7 @@ func candidateFlags(c proto.Candidate) []string {
 			flags = append(flags, "collapsed")
 		}
 	}
+	flags = append(flags, toggleFlags(c)...)
 	if notEditable(c) {
 		// The one flag that is about what may be done to the element rather
 		// than about its state: a box the page says takes no characters is a
@@ -331,6 +333,32 @@ func candidateFlags(c proto.Candidate) []string {
 	}
 	if c.Required {
 		flags = append(flags, "required")
+	}
+	return flags
+}
+
+// toggleFlags are the element's toggle states: whether a box is ticked and a
+// toggle button is down, both ways, so "tick it" can be told from "it is
+// ticked already". Only the selected tab or option is marked: "not selected"
+// on every other one would cost tokens and say nothing.
+func toggleFlags(c proto.Candidate) []string {
+	var flags []string
+	if c.Checked != nil {
+		if *c.Checked {
+			flags = append(flags, "checked")
+		} else {
+			flags = append(flags, "unchecked")
+		}
+	}
+	if c.Pressed != nil {
+		if *c.Pressed {
+			flags = append(flags, "pressed")
+		} else {
+			flags = append(flags, "not pressed")
+		}
+	}
+	if c.Selected != nil && *c.Selected {
+		flags = append(flags, "selected")
 	}
 	return flags
 }

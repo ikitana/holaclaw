@@ -85,7 +85,7 @@ func fingerprintOf(o proto.Observation) fingerprint {
 	h := fnv.New64a()
 	for _, c := range o.Candidates {
 		// Write never fails on a hash.
-		_, _ = io.WriteString(h, c.Role+"\x00"+c.Name+"\x00"+c.Value+"\x00"+invalidMark(c)+"\n")
+		_, _ = io.WriteString(h, c.Role+"\x00"+c.Name+"\x00"+c.Value+"\x00"+invalidMark(c)+"\x00"+toggleMark(c)+"\n")
 	}
 	// What the page is saying is part of what the page is: a submit the site
 	// rejected changes no address, no title and no control, and an error
@@ -109,6 +109,12 @@ func invalidMark(c proto.Candidate) string {
 	return ""
 }
 
+// toggleMark is the element's toggle states as the shortlist words them:
+// ticking a box changes no name and no value, and the state is all it did.
+func toggleMark(c proto.Candidate) string {
+	return strings.Join(toggleFlags(c), ", ")
+}
+
 // maxDiffItems caps each list of a diff. What an action did shows in the
 // first few changes; a page that replaced two hundred rows has said "it
 // changed" after ten of them.
@@ -126,6 +132,9 @@ type diff struct {
 	// hold changed. A form the site rejected changes nothing else.
 	Said, Unsaid          []string
 	Invalidated, Accepted []string
+	// Toggled are the elements whose toggle states changed, each as the line
+	// that says what they are now: `checkbox "Terms" is now checked`.
+	Toggled []string
 	// Opened and Closed are the dialogs the page put over itself and took away
 	// again, by name.
 	Opened, Closed []string
@@ -159,6 +168,17 @@ func diffOf(before, after proto.Observation) diff {
 			d.Invalidated = append(d.Invalidated, k)
 		case nowBad[k] != "invalid" && wasBad[k] == "invalid":
 			d.Accepted = append(d.Accepted, k)
+		}
+	}
+	wasOn, nowOn := toggleByName(before.Candidates), toggleByName(after.Candidates)
+	for _, k := range sortedNames(nowOn) {
+		old, had := wasOn[k]
+		switch {
+		case !had || old == nowOn[k]:
+		case nowOn[k] != "":
+			d.Toggled = append(d.Toggled, k+" is now "+nowOn[k])
+		default:
+			d.Toggled = append(d.Toggled, k+" is no longer "+old)
 		}
 	}
 	was, now := byName(before.Candidates), byName(after.Candidates)
@@ -218,6 +238,16 @@ func invalidByName(cands []proto.Candidate) map[string]string {
 	return out
 }
 
+// toggleByName keys the shortlist the way byName does, with the element's
+// toggle states as the payload.
+func toggleByName(cands []proto.Candidate) map[string]string {
+	out := make(map[string]string, len(cands))
+	for _, c := range cands {
+		out[oneLine(c.Role, 40)+" "+quote(c.Name)] = toggleMark(c)
+	}
+	return out
+}
+
 // newIn is the entries of a that are not in b, in order.
 func newIn(a, b []string) []string {
 	had := make(map[string]bool, len(b))
@@ -269,6 +299,9 @@ func (d diff) render() string {
 	}
 	for _, k := range capItems(d.Accepted) {
 		fmt.Fprintf(&b, "  the field %s is no longer marked invalid\n", k)
+	}
+	for _, t := range capItems(d.Toggled) {
+		fmt.Fprintf(&b, "  %s\n", t)
 	}
 	if d.New > 0 {
 		fmt.Fprintf(&b, "  %d new controls appeared\n", d.New)

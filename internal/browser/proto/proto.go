@@ -148,6 +148,13 @@ type Candidate struct {
 	// suggestion list is open, a disclosure that is open. nil when the element
 	// has no such state, which is most elements.
 	Expanded *bool `json:"expanded,omitempty"`
+	// Checked, Pressed and Selected are the element's own toggle states: a
+	// ticked checkbox, radio or switch, a toggle button that is down
+	// (aria-pressed), the selected tab or option. nil when the element has no
+	// such state; a "mixed" one is left nil too.
+	Checked  *bool `json:"checked,omitempty"`
+	Pressed  *bool `json:"pressed,omitempty"`
+	Selected *bool `json:"selected,omitempty"`
 	// HasPopup says what the element opens when acted on, in the page's own
 	// terms: "listbox", "menu", "dialog", "grid", "tree" or "true". "" when it
 	// opens nothing it admits to.
