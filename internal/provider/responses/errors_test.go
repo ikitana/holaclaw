@@ -59,6 +59,8 @@ func TestHTTPErrorMapping(t *testing.T) {
 		{"context by wording", 400, `{"error":{"message":"input is too long for this model"}}`, nil, provider.ErrContext, 0},
 		{"bad request", 400, `{"error":{"message":"unknown field"}}`, nil, provider.ErrBadRequest, 0},
 		{"server", 503, `{"error":{"message":"upstream down"}}`, nil, provider.ErrServer, 0},
+		{"server with a wait", 503, `{"error":{"message":"overloaded"}}`,
+			map[string]string{"Retry-After": "7"}, provider.ErrServer, 7 * time.Second},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

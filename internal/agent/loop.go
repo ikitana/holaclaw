@@ -61,6 +61,14 @@ const (
 	// maxInvalidCalls is how many consecutive rejected calls a turn tolerates
 	// before tools are taken away.
 	maxInvalidCalls = 3
+	// maxCallRetries is how many times a call that hit a rate limit or a server
+	// error is made again on the same model.
+	maxCallRetries = 3
+	// firstRetryWait is the wait before the first retry, doubled for each next
+	// one, when the provider does not say how long to wait.
+	firstRetryWait = 2 * time.Second
+	// maxRetryWait caps the wait a provider asks for.
+	maxRetryWait = time.Minute
 	// extraFinalSteps bounds the re-elicitation steps after the step limit.
 	extraFinalSteps = 4
 )
@@ -386,8 +394,9 @@ func (r *Runner) build(ctx context.Context, st *turnState) (Prompt, error) {
 	return p, nil
 }
 
-// chat performs one model call, with the dropped-stream retry and the opt-in
-// fallback model. It never counts steps; the caller does.
+// chat performs one model call, with the dropped-stream retry, the retry of a
+// rate limit or a server error and the opt-in fallback model. It never counts
+// steps; the caller does.
 func (r *Runner) chat(ctx context.Context, st *turnState, p Prompt) (*provider.Response, error) {
 	req := provider.Request{
 		Model:     st.model,
@@ -397,7 +406,7 @@ func (r *Runner) chat(ctx context.Context, st *turnState, p Prompt) (*provider.R
 		MaxTokens: p.Breakdown.ReplyReserve,
 		SessionID: string(st.in.SessionID),
 	}
-	drops := 0
+	drops, retries := 0, 0
 	for {
 		req.Model = st.model
 		st.partial.Reset()
@@ -440,6 +449,20 @@ func (r *Runner) chat(ctx context.Context, st *turnState, p Prompt) (*provider.R
 					"reset_at": pe.ResetAt.UTC().Format(time.RFC3339),
 				}))
 			}
+			if !streamed && retries < maxCallRetries && retryKind(kind) {
+				wait := retryWait(err, retries)
+				retries++
+				r.emit(ctx, r.newEvent(event.ModelError, st, st.run, map[string]any{
+					"model": st.model.Name, "kind": string(kind), "error": err.Error(),
+					"retry": retries, "wait_ms": wait.Milliseconds(),
+				}))
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(wait):
+				}
+				continue
+			}
 			if r.Fallback != nil && !st.onFallback && !streamed && fallbackKind(kind) {
 				r.emit(ctx, r.newEvent(event.ModelFallback, st, st.run, map[string]any{
 					"from": st.model.Name, "to": r.Fallback.Model.Name, "reason": string(kind),
@@ -447,6 +470,7 @@ func (r *Runner) chat(ctx context.Context, st *turnState, p Prompt) (*provider.R
 				st.onFallback = true
 				st.model = r.Fallback.Model
 				st.prov = r.Fallback.Provider
+				retries = 0 // the fallback model gets its own
 				continue
 			}
 			r.emit(ctx, r.newEvent(event.ModelError, st, st.run, map[string]any{
@@ -483,6 +507,23 @@ func (r *Runner) chat(ctx context.Context, st *turnState, p Prompt) (*provider.R
 		st.usage.Add(u)
 		return resp, nil
 	}
+}
+
+// retryKind reports whether an error kind is often over in seconds, so the same
+// model is worth asking again (docs/models.md).
+func retryKind(k provider.ErrorKind) bool {
+	return k == provider.ErrRateLimit || k == provider.ErrServer
+}
+
+// retryWait is how long to wait before calling again after err: what the
+// provider asked for, capped, else a backoff that doubles with each retry
+// already made.
+func retryWait(err error, retries int) time.Duration {
+	var pe *provider.Error
+	if errors.As(err, &pe) && pe.RetryAfter > 0 {
+		return min(pe.RetryAfter, maxRetryWait)
+	}
+	return firstRetryWait << retries
 }
 
 // fallbackKind reports whether an error kind may be retried on the fallback

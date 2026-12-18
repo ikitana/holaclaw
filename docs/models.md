@@ -150,7 +150,7 @@ Roles live in the agent's `agent.toml`, under `[models]`, each naming a
 | Role | Used for | API | When unset |
 |---|---|---|---|
 | `chat` | the agent's main model: every turn and every task run | chat | required |
-| `fallback` | a second chat model, tried when the first fails (§5) | chat | a failed call fails the run |
+| `fallback` | a second chat model, tried when the first keeps failing (§5) | chat | a failed call fails the run |
 | `summarize` | compaction: condensing the old part of a conversation ([context.md §4](context.md#4-compaction)) | chat | the `chat` model |
 | `guard` | classifies each tool call the policy doesn't settle ([security.md §6](security.md#6-the-guard-model)) | decisions or chat | the policy alone decides |
 | `decide` | the browser's per-step questions ([browser.md](browser.md)) | decisions | the `chat` model answers them, slowly |
@@ -194,11 +194,11 @@ model, so that a small local one works too.
   `<thought>` and `<reflection>` blocks are removed from the stream before
   anyone sees them, even when a tag is split across chunks. `thinking_tags`
   adds names to that list.
-- **The fallback** is opt-in. When a call fails on a timeout, a server or
-  network error, a rate limit or a spent quota, and nothing has streamed yet,
-  the run switches to the `fallback` model for the rest of the turn and says
-  so with a `model.fallback` event (`from`, `to`, `reason`). Any other error,
-  such as a refused request, fails the run.
+- **A rate limit or a server error is retried.** These are often over in a few
+  seconds, so HolaClaw waits and calls the same model again, up to 3 times.
+- **The fallback** is opt-in. When a call fails, the run switches to the
+  `fallback` model for the rest of the turn. Any error that cannot be recovered
+  by switching to a different model, such as a refused request, fails the run.
 
 What goes into each call, and how a conversation is fitted into the window,
 is in [context.md](context.md).

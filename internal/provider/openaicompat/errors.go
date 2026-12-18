@@ -30,6 +30,7 @@ func (c *Client) httpError(resp *http.Response, body []byte) *provider.Error {
 		}
 	case resp.StatusCode >= 500:
 		e.Kind = provider.ErrServer
+		e.RetryAfter = wire.ParseRetryAfter(resp.Header.Get("Retry-After"))
 	default:
 		e.Kind = provider.ErrBadRequest
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"holaclaw/internal/event"
@@ -565,70 +566,187 @@ func TestTruncatedTextGetsMarker(t *testing.T) {
 }
 
 func TestFallbackOnServerErrorAndStickiness(t *testing.T) {
-	g := newRig(t, step{err: providerError(provider.ErrServer)})
-	fb := &fakeProvider{name: "fb", steps: []step{
-		callStep(call("c1", "echo", `{}`)),
-		textStep("from fallback"),
-	}}
-	g.withTools(spec("echo", objectSchema))
-	g.r.Fallback = &ModelRef{Model: provider.Model{Name: "backup", Provider: "fb"}, Provider: fb}
+	synctest.Test(t, func(t *testing.T) {
+		g := newRig(t, failSteps(maxCallRetries+1, providerError(provider.ErrServer))...)
+		fb := &fakeProvider{name: "fb", steps: []step{
+			callStep(call("c1", "echo", `{}`)),
+			textStep("from fallback"),
+		}}
+		g.withTools(spec("echo", objectSchema))
+		g.r.Fallback = &ModelRef{Model: provider.Model{Name: "backup", Provider: "fb"}, Provider: fb}
 
-	res, err := g.turn(context.Background())
-	if err != nil {
-		t.Fatalf("Turn: %v", err)
-	}
-	if res.Reply.Text != "from fallback" {
-		t.Fatalf("reply %q", res.Reply.Text)
-	}
-	if len(g.prov.reqs) != 1 || len(fb.reqs) != 2 {
-		t.Fatalf("stickiness: main=%d fallback=%d", len(g.prov.reqs), len(fb.reqs))
-	}
-	e, ok := g.ev.first(event.ModelFallback)
-	if !ok {
-		t.Fatalf("no model.fallback event")
-	}
-	a := g.ev.attrs(t, e)
-	if a["from"] != "main" || a["to"] != "backup" || a["reason"] != "server" {
-		t.Fatalf("model.fallback attrs: %v", a)
-	}
+		res, err := g.turn(context.Background())
+		if err != nil {
+			t.Fatalf("Turn: %v", err)
+		}
+		if res.Reply.Text != "from fallback" {
+			t.Fatalf("reply %q", res.Reply.Text)
+		}
+		if len(g.prov.reqs) != maxCallRetries+1 || len(fb.reqs) != 2 {
+			t.Fatalf("stickiness: main=%d fallback=%d", len(g.prov.reqs), len(fb.reqs))
+		}
+		e, ok := g.ev.first(event.ModelFallback)
+		if !ok {
+			t.Fatalf("no model.fallback event")
+		}
+		a := g.ev.attrs(t, e)
+		if a["from"] != "main" || a["to"] != "backup" || a["reason"] != "server" {
+			t.Fatalf("model.fallback attrs: %v", a)
+		}
+	})
 }
 
 func TestFallbackKinds(t *testing.T) {
 	cases := []struct {
-		kind provider.ErrorKind
-		want bool
+		kind  provider.ErrorKind
+		want  bool
+		calls int // on the main model
 	}{
-		{provider.ErrTimeout, true},
-		{provider.ErrServer, true},
-		{provider.ErrNetwork, true},
-		{provider.ErrRateLimit, true},
-		{provider.ErrUsageLimit, true},
-		{provider.ErrAuth, false},
-		{provider.ErrBadRequest, false},
-		{provider.ErrContext, false},
+		{provider.ErrTimeout, true, 1},
+		{provider.ErrServer, true, maxCallRetries + 1},
+		{provider.ErrNetwork, true, 1},
+		{provider.ErrRateLimit, true, maxCallRetries + 1},
+		{provider.ErrUsageLimit, true, 1},
+		{provider.ErrAuth, false, 1},
+		{provider.ErrBadRequest, false, 1},
+		{provider.ErrContext, false, 1},
 	}
 	for _, c := range cases {
-		g := newRig(t, step{err: providerError(c.kind)})
-		fb := &fakeProvider{name: "fb", steps: []step{textStep("fallback reply")}}
-		g.r.Fallback = &ModelRef{Model: provider.Model{Name: "backup"}, Provider: fb}
-		res, err := g.turn(context.Background())
-		used := g.ev.count(event.ModelFallback) == 1
-		if used != c.want {
-			t.Fatalf("%s: fallback used = %v, want %v", c.kind, used, c.want)
-		}
-		if c.want {
-			if err != nil || res.Reply.Text != "fallback reply" {
-				t.Fatalf("%s: err=%v reply=%q", c.kind, err, res.Reply.Text)
-			}
-		} else {
-			if provider.KindOf(err) != c.kind || res.Stop != StopError {
-				t.Fatalf("%s: err=%v stop=%q", c.kind, err, res.Stop)
-			}
-			if g.ev.count(event.ModelError) != 1 {
-				t.Fatalf("%s: no model.error", c.kind)
-			}
-		}
+		t.Run(string(c.kind), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g := newRig(t, failSteps(c.calls, providerError(c.kind))...)
+				fb := &fakeProvider{name: "fb", steps: []step{textStep("fallback reply")}}
+				g.r.Fallback = &ModelRef{Model: provider.Model{Name: "backup"}, Provider: fb}
+				res, err := g.turn(context.Background())
+				used := g.ev.count(event.ModelFallback) == 1
+				if used != c.want {
+					t.Fatalf("fallback used = %v, want %v", used, c.want)
+				}
+				if len(g.prov.reqs) != c.calls {
+					t.Fatalf("main model called %d times, want %d", len(g.prov.reqs), c.calls)
+				}
+				if c.want {
+					if err != nil || res.Reply.Text != "fallback reply" {
+						t.Fatalf("err=%v reply=%q", err, res.Reply.Text)
+					}
+				} else {
+					if provider.KindOf(err) != c.kind || res.Stop != StopError {
+						t.Fatalf("err=%v stop=%q", err, res.Stop)
+					}
+					if g.ev.count(event.ModelError) != 1 {
+						t.Fatalf("no model.error")
+					}
+				}
+			})
+		})
 	}
+}
+
+// failSteps is n calls that fail with err.
+func failSteps(n int, err error) []step {
+	s := make([]step, n)
+	for i := range s {
+		s[i] = step{err: err}
+	}
+	return s
+}
+
+func TestRetryWaitsThenAnswers(t *testing.T) {
+	rateLimit := func(after time.Duration) error {
+		return &provider.Error{Kind: provider.ErrRateLimit, Provider: "fake", Status: 429, RetryAfter: after}
+	}
+	cases := map[string]struct {
+		errs  []error
+		waits []time.Duration
+	}{
+		"retry after": {[]error{rateLimit(7 * time.Second)}, []time.Duration{7 * time.Second}},
+		"capped":      {[]error{rateLimit(time.Hour)}, []time.Duration{time.Minute}},
+		"backoff": {
+			[]error{rateLimit(0), providerError(provider.ErrServer), rateLimit(0)},
+			[]time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second},
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g := newRig(t)
+				for _, err := range c.errs {
+					g.prov.steps = append(g.prov.steps, step{err: err})
+				}
+				g.prov.steps = append(g.prov.steps, textStep("hi"))
+				start := time.Now()
+				res, err := g.turn(context.Background())
+				if err != nil || res.Reply.Text != "hi" || res.Steps != 1 {
+					t.Fatalf("err=%v reply=%q steps=%d", err, res.Reply.Text, res.Steps)
+				}
+				var total time.Duration
+				n := 0
+				for _, e := range g.ev.evs {
+					if e.Type != event.ModelError {
+						continue
+					}
+					a := g.ev.attrs(t, e)
+					if a["retry"] != float64(n+1) || a["wait_ms"] != float64(c.waits[n].Milliseconds()) ||
+						a["kind"] != string(provider.KindOf(c.errs[n])) {
+						t.Fatalf("model.error %d: %v", n+1, a)
+					}
+					total += c.waits[n]
+					n++
+				}
+				if n != len(c.errs) {
+					t.Fatalf("%d model.error events, want %d", n, len(c.errs))
+				}
+				if got := time.Since(start); got != total {
+					t.Fatalf("waited %v, want %v", got, total)
+				}
+			})
+		})
+	}
+}
+
+func TestRetriesGiveUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newRig(t, failSteps(maxCallRetries+1, providerError(provider.ErrRateLimit))...)
+		res, err := g.turn(context.Background())
+		if provider.KindOf(err) != provider.ErrRateLimit || res.Stop != StopError {
+			t.Fatalf("err=%v stop=%q", err, res.Stop)
+		}
+		if len(g.prov.reqs) != maxCallRetries+1 || g.ev.count(event.ModelError) != maxCallRetries+1 {
+			t.Fatalf("calls=%d model.error=%d", len(g.prov.reqs), g.ev.count(event.ModelError))
+		}
+	})
+}
+
+// The fallback model is retried too, and has nothing after it.
+func TestFallbackGetsItsOwnRetries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newRig(t, failSteps(maxCallRetries+1, providerError(provider.ErrServer))...)
+		fb := &fakeProvider{name: "fb", steps: failSteps(maxCallRetries+1, providerError(provider.ErrRateLimit))}
+		g.r.Fallback = &ModelRef{Model: provider.Model{Name: "backup"}, Provider: fb}
+		_, err := g.turn(context.Background())
+		if provider.KindOf(err) != provider.ErrRateLimit {
+			t.Fatalf("err %v", err)
+		}
+		if len(g.prov.reqs) != maxCallRetries+1 || len(fb.reqs) != maxCallRetries+1 {
+			t.Fatalf("main=%d fallback=%d", len(g.prov.reqs), len(fb.reqs))
+		}
+	})
+}
+
+func TestCancelEndsRetryWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newRig(t, step{err: providerError(provider.ErrRateLimit)}, textStep("unused"))
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		start := time.Now()
+		res, err := g.turn(ctx)
+		if !errors.Is(err, context.DeadlineExceeded) || res.Stop != StopAborted {
+			t.Fatalf("err=%v stop=%q", err, res.Stop)
+		}
+		if len(g.prov.reqs) != 1 || time.Since(start) != time.Second {
+			t.Fatalf("calls=%d waited=%v", len(g.prov.reqs), time.Since(start))
+		}
+	})
 }
 
 func TestNoFallbackReturnsTypedError(t *testing.T) {
@@ -642,7 +760,7 @@ func TestNoFallbackReturnsTypedError(t *testing.T) {
 	}
 }
 
-func TestNoFallbackAfterTextStreamed(t *testing.T) {
+func TestNoRetryOrFallbackAfterTextStreamed(t *testing.T) {
 	g := newRig(t, step{deltas: []string{"partial"}, err: providerError(provider.ErrServer)})
 	fb := &fakeProvider{name: "fb", steps: []step{textStep("nope")}}
 	g.r.Fallback = &ModelRef{Model: provider.Model{Name: "backup"}, Provider: fb}
@@ -651,8 +769,8 @@ func TestNoFallbackAfterTextStreamed(t *testing.T) {
 	if provider.KindOf(err) != provider.ErrServer {
 		t.Fatalf("err %v", err)
 	}
-	if g.ev.count(event.ModelFallback) != 0 || len(fb.reqs) != 0 {
-		t.Fatalf("fell back after streaming text")
+	if g.ev.count(event.ModelFallback) != 0 || len(fb.reqs) != 0 || len(g.prov.reqs) != 1 {
+		t.Fatalf("retried or fell back after streaming text")
 	}
 }
 
