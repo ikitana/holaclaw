@@ -199,7 +199,18 @@ const (
 	ActScroll   ActionKind = "scroll"   // DeltaY in CSS pixels; Ref optional
 	ActWait     ActionKind = "wait"     // until the page is quiet; see Until
 	ActBack     ActionKind = "back"
+	// ActSelect chooses the option of a native <select> whose label is Text.
+	// The list Chromium opens for one is drawn outside the page, where no
+	// click reaches, so this is the one action that is script rather than
+	// input: the value is set in an isolated world and the page's input and
+	// change events fire, untrusted. Anything but a select fails with
+	// ErrBadAction and DetailNotSelect.
+	ActSelect ActionKind = "select" // Ref, Text
 )
+
+// DetailNotSelect is the Detail of an ActSelect aimed at an element that is
+// not a native select: a list built out of other elements, opened by a click.
+const DetailNotSelect = "not a select"
 
 // WaitUntil is the closed set of things an ActWait waits for. The browser
 // itself says when: Chromium's own lifecycle events first, then a window in
@@ -224,7 +235,7 @@ type Action struct {
 	Kind   ActionKind `json:"kind"`
 	Ref    string     `json:"ref,omitempty"`
 	URL    string     `json:"url,omitempty"`
-	Text   string     `json:"text,omitempty"`
+	Text   string     `json:"text,omitempty"` // type: the text; select: the option's label
 	Key    string     `json:"key,omitempty"`
 	Until  WaitUntil  `json:"until,omitempty"`  // wait: what to wait for; "" = WaitQuiet
 	Clear  bool       `json:"clear,omitempty"`  // type: replace what is there

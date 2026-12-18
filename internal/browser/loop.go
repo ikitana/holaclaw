@@ -675,6 +675,30 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 		out.end = end
 		return out, nil
 	}
+	// A list the page built out of other elements is no native select: it is
+	// clicked open, as a person would, and what it puts on the screen is
+	// chosen from next.
+	clickedOpen := false
+	if m.Action == MoveSelect && !res.OK && res.Code == proto.ErrBadAction && res.Detail == proto.DetailNotSelect {
+		e.log(r).Info("browser: the list is not a native select; clicking it open instead")
+		click := Move{Action: MoveClick, Ref: ref}
+		if _, end, problem, err := e.allow(ctx, r, click, before, ref); err != nil || end != nil || problem != "" {
+			out.end = end
+			if problem != "" {
+				out.text, out.stop = describeMove(m)+": "+problem, stopFailed
+			}
+			return out, err
+		}
+		res, end, err = e.send(ctx, r, proto.Action{Kind: proto.ActClick, Ref: ref})
+		if err != nil {
+			return out, fmt.Errorf("browser: act: %w", err)
+		}
+		if end != nil {
+			out.end = end
+			return out, nil
+		}
+		clickedOpen, opened = true, true
+	}
 	if !res.OK {
 		out.text, out.stop = describeMove(m)+": failed: "+actFailed(res.Code)+failedAgain(r, before, ref), stopFailed
 		// The page is read again all the same: a stale ref is replaced by the
@@ -785,7 +809,9 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	if c, ok := candidateByRef(before.Candidates, ref); ok && m.Action == MoveType {
 		secret = c.Secret
 	}
-	quiet := m.Action == MoveWait || m.Action == MoveScroll || m.Action == MoveKey
+	// A select may choose the option already chosen.
+	quiet := m.Action == MoveWait || m.Action == MoveScroll || m.Action == MoveKey ||
+		m.Action == MoveSelect && !clickedOpen
 	failed := clicked && d.Nothing || d.Nothing && len(res.Downloads) == 0 && !quiet && !secret
 	again := ""
 	if failed {
@@ -837,6 +863,9 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	}
 	if !d.Nothing {
 		extra += "\nwhat changed:\n" + fencePage(d.render())
+	}
+	if clickedOpen {
+		effect = "it is not a list to choose from, so the browser clicked it: " + effect
 	}
 	if held && !pk.worked && pk.ref == "" && !fx.picking {
 		effect += "; Enter was not pressed, since the box offers a list: press it now if the request needs it"

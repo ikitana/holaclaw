@@ -14,6 +14,7 @@ import (
 
 // Acting is input, never script (docs/browser.md): every step below ends in an
 // Input.dispatch* event, which is what makes the page see isTrusted = true.
+// The one exception is a native select, which input cannot reach (select.go).
 // Pacing — a curved pointer path, key jitter, a dwell before the press — is
 // here rather than in cdp, and scales with Options.Pacing so tests can switch
 // it off.
@@ -136,6 +137,8 @@ func (e *Engine) run(ctx context.Context, at *attachment, s *session, t *tab, se
 		return false, e.key(ctx, at, sess, a)
 	case proto.ActScroll:
 		return false, e.scroll(ctx, at, sess, a)
+	case proto.ActSelect:
+		return false, e.selectOption(ctx, at, a)
 	case proto.ActWait:
 		return false, nil // waitQuiet does the waiting, and it is not a navigation
 	case proto.ActBack:

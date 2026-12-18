@@ -1,6 +1,10 @@
 package cdp
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+)
 
 // NodeRef names a node the way DOM methods accept: exactly one of the three.
 // BackendNodeID is the one that survives across calls and domains (DOMSnapshot
@@ -142,6 +146,46 @@ func (s *Session) ResolveNode(ctx context.Context, ref NodeRef, contextID int64)
 		return "", err
 	}
 	return r.Object.ObjectID, nil
+}
+
+// CallFunctionOn calls fn — a function declaration — with the object as
+// `this` and args as its arguments, and decodes what it returns (returnByValue)
+// into result, which may be nil. objectID must come from ResolveNode into an
+// isolated world: the deny rule refuses the call without one.
+func (s *Session) CallFunctionOn(ctx context.Context, objectID, fn string, args []any, result any) error {
+	callArgs := make([]map[string]any, len(args))
+	for i, a := range args {
+		callArgs[i] = map[string]any{"value": a}
+	}
+	var reply struct {
+		Result struct {
+			Value json.RawMessage `json:"value"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text string `json:"text"`
+		} `json:"exceptionDetails"`
+	}
+	err := s.Call(ctx, "Runtime.callFunctionOn", map[string]any{
+		"functionDeclaration": fn,
+		"objectId":            objectID,
+		"arguments":           callArgs,
+		"returnByValue":       true,
+	}, &reply)
+	if err != nil {
+		return err
+	}
+	if reply.ExceptionDetails != nil {
+		// The text is Chromium's ("Uncaught"), never the exception's message,
+		// which a page's own code may have written.
+		return fmt.Errorf("cdp: callFunctionOn: %s", reply.ExceptionDetails.Text)
+	}
+	if result == nil || len(reply.Result.Value) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(reply.Result.Value, result); err != nil {
+		return fmt.Errorf("cdp: callFunctionOn result: %w", err)
+	}
+	return nil
 }
 
 // GetNodeForLocation hit-tests a viewport point: what a click there would hit.

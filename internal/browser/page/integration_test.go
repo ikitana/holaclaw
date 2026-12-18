@@ -310,6 +310,9 @@ func testServer(t *testing.T) *httptest.Server {
 		mux.HandleFunc("/dialog", func(w http.ResponseWriter, _ *http.Request) { html(w, dialogHTML) })
 		mux.HandleFunc("/tick", func(w http.ResponseWriter, _ *http.Request) { html(w, tickHTML) })
 		mux.HandleFunc("/botwall", func(w http.ResponseWriter, _ *http.Request) { html(w, botWallHTML) })
+		mux.HandleFunc("/select", func(w http.ResponseWriter, _ *http.Request) { html(w, selectHTML) })
+		mux.HandleFunc("/select-frame", func(w http.ResponseWriter, _ *http.Request) { html(w, selectFrameHTML) })
+		mux.HandleFunc("/select-in-frame", func(w http.ResponseWriter, _ *http.Request) { html(w, selectInFrameHTML) })
 		mux.HandleFunc("/other", func(w http.ResponseWriter, _ *http.Request) {
 			html(w, `<!doctype html><html><head><title>other</title></head><body>other page</body></html>`)
 		})
