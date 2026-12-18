@@ -1317,6 +1317,18 @@ func TestIntegrationObserveStates(t *testing.T) {
 	if stale.Text != top.Text {
 		t.Fatalf("an unknown ref gave %q, want the top %q", stale.Text, top.Text)
 	}
+
+	// The element the excerpt is cut around is the one the last move acted
+	// on: a shortlist too short to hold it keeps it past the cut.
+	all := observe(t, e, "alpha", proto.ObserveRequest{MaxCandidates: proto.MaxCandidates})
+	if len(all.Candidates) < 2 {
+		t.Fatalf("the form has %d candidates, want several", len(all.Candidates))
+	}
+	last := all.Candidates[len(all.Candidates)-1]
+	kept := observe(t, e, "alpha", proto.ObserveRequest{MaxCandidates: 1, TextAround: last.Ref})
+	if n := len(kept.Candidates); n != 2 || kept.Candidates[1].Role != last.Role || kept.Candidates[1].Name != last.Name {
+		t.Fatalf("a shortlist of 1 around %s %q = %+v, want it kept second", last.Role, last.Name, kept.Candidates)
+	}
 }
 
 // What a flat list of roles and names leaves out: which element takes

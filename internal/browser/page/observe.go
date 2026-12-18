@@ -229,8 +229,16 @@ func (e *Engine) observe(ctx context.Context, s *session, req proto.ObserveReque
 	// What this observation has that the previous one of the same tab did not:
 	// the elements the last move put on the screen, and the announcements the
 	// page was not already making. Both are decided before the shortlist, which
-	// ranks a new element first when it was given nothing to look for.
+	// ranks a new element first after what the hints matched.
 	all, alerts := at.remember(t.targetID, obs.URL, all, said)
+	if haveAnchor {
+		for i := range all {
+			if all[i].ref == anchorRef {
+				all[i].touched = true
+				break
+			}
+		}
+	}
 
 	refs, desc := nameRefs(all, gen)
 	at.mu.Lock()
@@ -457,6 +465,9 @@ type candidate struct {
 	// are merged and then put back into document order by it.
 	pos   int
 	score int
+	// touched marks the element the last move acted on (TextAround): it keeps
+	// a place on the shortlist, so what the move did to it can be compared.
+	touched bool
 }
 
 // collect reads one target: its accessibility tree joined with its snapshot,
@@ -929,9 +940,10 @@ func viewport(ctx context.Context, conn *cdp.Conn, sessionID string) rect {
 	}
 }
 
-// shortlist scores, orders and caps the candidates: hint matches first, then —
-// when the hints matched nothing at all — what the last move put on the screen,
-// then what can be seen, then the kind of control, and last document order.
+// shortlist scores, orders and caps the candidates: hint matches first, then
+// what the last move put on the screen, then what can be seen, then the kind of
+// control, and last document order. The element the last move acted on is
+// never cut.
 func shortlist(all []candidate, hints []string, max int) []proto.Candidate {
 	if max <= 0 {
 		max = proto.DefaultMaxCandidates
@@ -940,12 +952,8 @@ func shortlist(all []candidate, hints []string, max int) []proto.Candidate {
 		max = proto.MaxCandidates
 	}
 	words := hintWords(hints)
-	hinted := false
 	for i := range all {
 		all[i].score = score(&all[i].c, words)
-		if all[i].score > 0 {
-			hinted = true
-		}
 	}
 	ranked := make([]candidate, len(all))
 	copy(ranked, all)
@@ -954,28 +962,38 @@ func shortlist(all []candidate, hints []string, max int) []proto.Candidate {
 		if a.score != b.score {
 			return a.score > b.score
 		}
-		// Nothing was asked for by name, and something is here that was not
-		// here before: what the last move opened is what the move was for, and
-		// the calendar it opened goes on the list before the page it opened
-		// over.
-		if !hinted && a.c.New != b.c.New {
+		// Something is here that was not here before: what the last move
+		// opened is what the move was for, and the calendar it opened goes on
+		// the list before the page it opened over.
+		if a.c.New != b.c.New {
 			return a.c.New
 		}
 		if a.c.Offscreen != b.c.Offscreen {
 			return !a.c.Offscreen
 		}
-		// Nothing was asked for by name: a page is reached through its form
-		// controls far more often than through its links, and a page of links
-		// would otherwise push the one field off the list.
-		if !hinted {
-			if ra, rb := kindRank(a.c.Role), kindRank(b.c.Role); ra != rb {
-				return ra < rb
-			}
+		// A page is reached through its form controls far more often than
+		// through its links, and a page of links would otherwise push the one
+		// field off the list.
+		if ra, rb := kindRank(a.c.Role), kindRank(b.c.Role); ra != rb {
+			return ra < rb
 		}
 		return a.order < b.order
 	})
 	if len(ranked) > max {
-		ranked = ranked[:max]
+		kept := ranked[:max:max]
+		// The element the last move acted on is kept past the cut, after the
+		// rest: a field only a find listed is still there to show what typing
+		// into it did, and nothing else leaves the list for it.
+		for _, c := range ranked[max:] {
+			if c.touched {
+				if max == proto.MaxCandidates {
+					kept = kept[:max-1]
+				}
+				kept = append(kept, c)
+				break
+			}
+		}
+		ranked = kept
 	}
 	out := make([]proto.Candidate, 0, len(ranked))
 	for _, c := range ranked {

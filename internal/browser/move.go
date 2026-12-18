@@ -18,9 +18,11 @@ import (
 // fails the call. A ref must be one the run has shown the model, a key one of
 // moveKeys, a navigate http or https; the allow-list is the sidecar's.
 
-// Tool names. The action tools are the MoveActions; the other three end the
-// run.
+// Tool names. The action tools are the MoveActions; find and read look at the
+// page without touching it, and the other three end the run.
 const (
+	toolFind    = "find"
+	toolRead    = "read"
 	toolDone    = "done"
 	toolBlocked = "blocked"
 	toolGiveUp  = "give_up"
@@ -42,6 +44,10 @@ var moveTools = []provider.ToolSpec{
 	toolSpec(string(MoveBack), "Go back one page.", `{}`),
 	toolSpec(string(MoveWait), "Wait for the page to settle.", `{}`),
 	toolSpec(string(MoveNavigate), "Open an http or https address.", `{"url":{"type":"string"}}`, "url"),
+	toolSpec(toolFind, "Look for elements and text anywhere on the page, the ones it does not list included.",
+		`{"query":{"type":"string"}}`, "query"),
+	toolSpec(toolRead, "Read the page as text, 3 KB at a time, starting at from: 0, the top, when left out.",
+		`{"from":{"type":"integer","minimum":0}}`),
 	toolSpec(toolDone, "The request is carried out: give the answer, written out in full.",
 		`{"answer":{"type":"string"},"screenshot":{"type":"boolean"}}`, "answer"),
 	toolSpec(toolBlocked, "A person is needed to get past this page.",
@@ -74,6 +80,8 @@ type callArgs struct {
 	Key        string `json:"key"`
 	Direction  string `json:"direction"`
 	URL        string `json:"url"`
+	Query      string `json:"query"`
+	From       int    `json:"from"`
 	Answer     string `json:"answer"`
 	Screenshot bool   `json:"screenshot"`
 	Kind       string `json:"kind"`
@@ -218,8 +226,8 @@ func actionFor(m Move, ref string) proto.Action {
 	return proto.Action{Kind: proto.ActClick, Ref: ref}
 }
 
-// hintsOf are the words the sidecar ranks candidates by: an element's name,
-// when a stale ref is looked for on a fresh observation.
+// hintsOf are the words the sidecar ranks candidates by: a find's query, or an
+// element's name when a stale ref is looked for on a fresh observation.
 func hintsOf(name string) []string {
 	out := make([]string, 0, 8)
 	for _, w := range strings.Fields(strings.ToLower(name)) {

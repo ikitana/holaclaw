@@ -69,10 +69,11 @@ type Tab struct {
 
 // ObserveRequest asks for a compact view of the active tab.
 type ObserveRequest struct {
-	// Hints are words from the current step ("departure", "search"); candidates
-	// matching them rank first. Optional.
+	// Hints are the words of a find ("departure", "search"), or the name of an
+	// element looked for again; candidates matching them rank first. Optional.
 	Hints []string `json:"hints,omitempty"`
-	// MaxCandidates caps the shortlist; 0 means DefaultMaxCandidates.
+	// MaxCandidates caps the shortlist; 0 means DefaultMaxCandidates. The
+	// element TextAround names is kept one past it, up to MaxCandidates.
 	MaxCandidates int `json:"max_candidates,omitempty"`
 	// TextBytes caps the visible-text excerpt; 0 means none is returned.
 	TextBytes int `json:"text_bytes,omitempty"`
