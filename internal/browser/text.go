@@ -111,8 +111,8 @@ func (e *Executor) find(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	}
 	c.learn(listed)
 	for _, h := range lineHits {
-		line := strings.Join(strings.Fields(c.md[h.at:h.end]), " ")
-		fmt.Fprintf(&lines, "  [from %d] %s\n", h.at, capAnswer(line, findLineBytes))
+		start, text := excerpt(c.md[h.at:h.end], words)
+		fmt.Fprintf(&lines, "  [from %d] %s\n", h.at+start, text)
 	}
 	n, l := len(elHits), len(lineHits)
 	cut := ""
@@ -235,6 +235,42 @@ func (e *Executor) elsewhere(ctx context.Context, r *run, cur *proto.Observation
 	*cur = next
 	out.text, out.changed, out.stop = what+": the browser is on another page now", true, stopPage
 	return out, nil
+}
+
+// findLead is how much of a long line a find shows before the first of the
+// query's words in it.
+const findLead = findLineBytes / 4
+
+// excerpt is what a find shows of a matching line: all of it when it is short,
+// else findLineBytes from a little before the first of the query's words in
+// it, so the line shows why it matched. start is where the excerpt begins in
+// line, which is where read starts it from.
+func excerpt(line string, words []string) (start int, text string) {
+	// A line whose lowercase has another length has no offsets to share with
+	// it: it is shown from its start.
+	if lower := strings.ToLower(line); len(line) > findLineBytes && len(lower) == len(line) {
+		first := -1
+		for _, w := range words {
+			if i := strings.Index(lower, w); i >= 0 && (first < 0 || i < first) {
+				first = i
+			}
+		}
+		if first > findLead {
+			start = first - findLead
+		}
+		for start > 0 && !utf8.RuneStart(line[start]) {
+			start--
+		}
+		// On to the next word, where read takes it up too.
+		for start > 0 && start < first && (line[start] == ' ' || line[start] == '\t') {
+			start++
+		}
+	}
+	text = capAnswer(strings.Join(strings.Fields(line[start:]), " "), findLineBytes)
+	if start > 0 {
+		text = "…" + text
+	}
+	return start, text
 }
 
 // pageEnd says where the text read ends: the page's own end, or as far as a

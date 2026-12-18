@@ -32,15 +32,14 @@ func FromHTML(doc string, base *url.URL) (string, error) {
 }
 
 // hidden reports whether the page hides an element from whoever reads it.
+// aria-hidden is not hiding: it keeps an element from assistive technology
+// only, and a modal sets it on the whole page behind it, which a person still
+// sees.
 func hidden(n *html.Node) bool {
 	for _, a := range n.Attr {
 		switch a.Key {
 		case "hidden":
 			return true
-		case "aria-hidden":
-			if strings.EqualFold(strings.TrimSpace(a.Val), "true") {
-				return true
-			}
 		case "style":
 			s := strings.ToLower(strings.Join(strings.Fields(a.Val), ""))
 			if strings.Contains(s, "display:none") || strings.Contains(s, "visibility:hidden") {

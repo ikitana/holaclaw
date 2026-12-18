@@ -18,8 +18,12 @@ func TestFromHTML(t *testing.T) {
 		{"blockquote and rule", `<blockquote>said</blockquote><hr><div>after</div>`, "said\n\nafter"},
 		{"table without header", `<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>`, "| a | b |\n| --- | --- |\n| c |"},
 		{"ordered start", `<ol><li>a</li><li>b<ol><li>c</li></ol></li></ol>`, "1. a\n2. b\n  1. c"},
-		{"hidden by the page", `<p>shown</p><div hidden>attr</div><h2 aria-hidden="TRUE">aria</h2>` +
-			`<span style="display: none">style</span><p style="VISIBILITY:hidden">vis</p><p aria-hidden="false">kept</p>`, "shown\n\nkept"},
+		{"hidden by the page", `<p>shown</p><div hidden>attr</div>` +
+			`<span style="display: none">style</span><p style="VISIBILITY:hidden">vis</p>`, "shown"},
+		// A modal sets aria-hidden on the page behind it, which a person
+		// still sees: it is read like the rest.
+		{"behind a modal", `<div id="app" aria-hidden="true"><p>Cheap flights</p></div>` +
+			`<div role="dialog"><p>We use cookies</p></div>`, "Cheap flights\n\nWe use cookies"},
 	} {
 		got, err := FromHTML(tc.in, nil)
 		if err != nil || got != tc.want {

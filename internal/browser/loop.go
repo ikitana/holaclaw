@@ -635,7 +635,9 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	}
 	before := *cur
 	out.traced.Target = moveTarget(m, before)
-	was := unranked(r, before, ref)
+	// What the action did is read off was, the page as no hints ranked it:
+	// the element acted on, the options and the controls it had.
+	was, wasRef := unranked(r, before, ref)
 
 	// Open-and-pick. A box the page says takes no characters is opened rather
 	// than typed into, and the pick below fills it in. Enter in a box that
@@ -700,7 +702,7 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	if err != nil {
 		return out, err
 	}
-	fx := effectsOf(m, ref, before, after, opened)
+	fx := effectsOf(m, wasRef, was, after, opened)
 
 	// A box that took none of what was typed: a readonly input driven by
 	// something else. It is clicked once, and whatever that puts on the screen
@@ -709,7 +711,7 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	// was before anything was typed.
 	clicked := false
 	if !fx.busy() && !opened && !action.Submit {
-		if box, retry := retypeAsClick(m, ref, before, after, res); retry {
+		if box, retry := retypeAsClick(m, wasRef, was, after, res); retry {
 			e.log(r).Info("browser: the box did not take what was typed; clicking it instead")
 			click := Move{Action: MoveClick, Ref: box.Ref}
 			_, end, problem, err := e.allow(ctx, r, click, after, box.Ref)
@@ -740,7 +742,7 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 					return out, err
 				}
 				after = next
-				fx = effectsOf(m, ref, before, after, opened)
+				fx = effectsOf(m, wasRef, was, after, opened)
 			}
 		}
 	}
@@ -749,7 +751,7 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	// suggestions is not filled in until one of them is chosen.
 	var pk pickResult
 	if fx.picking {
-		pk, err = e.pickFrom(ctx, r, fx.box, before, after)
+		pk, err = e.pickFrom(ctx, r, fx.box, was, after)
 		if ended(err) {
 			res := r.result(OutcomeFailed, notesTime)
 			out.end = &res
@@ -958,8 +960,11 @@ func (e *Executor) resolve(ctx context.Context, r *run, c *conv, cur *proto.Obse
 // a read kept past its cap for the action before is left out, unless this
 // action is aimed at it too: the next read does not keep it, and it did not go
 // away.
-func unranked(r *run, before proto.Observation, ref string) proto.Observation {
-	was := before
+//
+// wasRef is the element's ref on was: on the latest unranked read it has a
+// ref of its own, which the options it opened name as theirs.
+func unranked(r *run, before proto.Observation, ref string) (was proto.Observation, wasRef string) {
+	was, wasRef = before, ref
 	if r.ranked {
 		was = r.plain
 	}
@@ -969,13 +974,14 @@ func unranked(r *run, before proto.Observation, ref string) proto.Observation {
 			return elementKey(c) == r.extra
 		})
 	}
-	if !r.ranked || !aimed || slices.ContainsFunc(was.Candidates, func(c proto.Candidate) bool {
-		return elementKey(c) == elementKey(target)
-	}) {
-		return was
+	if !r.ranked || !aimed {
+		return was, wasRef
+	}
+	if c, ok := sameElement(was.Candidates, target); ok {
+		return was, c.Ref
 	}
 	was.Candidates = append(slices.Clone(was.Candidates), target)
-	return was
+	return was, wasRef
 }
 
 // send sends one action. end is set when the failure ends the run: a refused

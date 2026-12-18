@@ -351,12 +351,16 @@ of text, so a long page or a long list needs a way to look past it. `find`
 and `read` do that without touching the page, and they cost no step.
 
 Both work on the same text: the page Chromium rendered, as markdown. Links
-keep their address. A `find` and a `read` in a row share one copy of the
-page, and after any other call the page is fetched again.
+keep their address. Elements the page hides, with the `hidden` attribute or
+an inline `display: none` or `visibility: hidden`, are left out. A page
+behind an open dialog is still read, as a person still sees it. A `find`
+and a `read` in a row share one copy of the page, and after any other call
+the page is fetched again.
 
 - `find` searches the whole page for the query's words. It returns up to 15
-  matching elements with their refs, and up to 8 matching lines. Each line
-  says where it starts in the text. The ones that hold the most words of the
+  matching elements with their refs, and up to 8 matching lines. A long
+  line is shown around its first match. Each line says where it starts in
+  the text. The ones that hold the most words of the
   query come first. The page the model was shown doesn't change.
 - `read` returns 3 KB of the text, cut between characters, from the place
   `from` gives: the top by default. Each part says where it starts and where
@@ -756,8 +760,9 @@ touches the browser.
 The other arguments work the same way for both:
 
 - `format: "markdown"` keeps headings, links (made absolute), lists, tables and
-  code blocks, where the default `text` flattens them. A page
-  nested too deep to convert comes back as text. With `via: "curl"`,
+  code blocks, where the default `text` flattens them. Elements the page
+  hides are left out, as for `read` (§4). A page nested too deep to convert
+  comes back as text. With `via: "curl"`,
   HolaClaw first asks the site for its own markdown version and returns that
   as it is when there is one.
 - `max_bytes` caps the result.

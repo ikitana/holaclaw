@@ -628,3 +628,81 @@ func TestAKeyAfterAFindNeedsTheFocusOnThePageShown(t *testing.T) {
 		t.Errorf("the result: %q", got)
 	}
 }
+
+// TestFindShowsALongLineAroundItsMatch: a line longer than find shows is cut
+// around the first of the query's words in it, not at its start, and the
+// place it gives is where the excerpt starts.
+func TestFindShowsALongLineAroundItsMatch(t *testing.T) {
+	r := newRig(t, nil)
+	r.searchSite()
+	doc := "<p>" + strings.Repeat("filler ", 60) + "Returns within 30 days of delivery. " + strings.Repeat("more ", 60) + "</p>"
+	r.side.html = map[string]string{"https://search.example/": doc}
+	md, err := markdown.FromHTML(doc, nil)
+	match := strings.Index(md, "Returns within")
+	if err != nil || strings.Contains(md, "\n") || match < findLineBytes {
+		t.Fatalf("the page should be one line with the match past the cut: %q (%v)", md, err)
+	}
+	// The window starts findLead before the match, on the word it falls in
+	// or the next one.
+	from := match - findLead
+	for md[from] == ' ' {
+		from++
+	}
+	r.chat.turns = []fakeTurn{
+		calls(call(t, "find", map[string]any{"query": "returns"})),
+		calls(call(t, "read", map[string]any{"from": from})),
+		calls(doneWith(t, "30 days")),
+	}
+
+	if res := r.run(Task{}); res.Outcome != OutcomeDone {
+		t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
+	}
+	results := toolResults(r.chat.moveRequests()[2])
+	want := fmt.Sprintf("[from %d] …%s", from, md[from:match])
+	if !strings.Contains(results[0], want) || !strings.Contains(results[0], "Returns within 30 days of delivery.") {
+		t.Errorf("find result %q, want the excerpt %q… around the match", results[0], want)
+	}
+	if _, body, _ := strings.Cut(results[1], ":\n"); !strings.HasPrefix(body, pageOpen+"\n"+md[from:match]+"Returns") {
+		t.Errorf("read from the excerpt's place: %q", firstLine(body))
+	}
+}
+
+// TestATypeAfterAFindIsComparedWithThePageShown: a find's read, ranked by its
+// words, leaves out options the page had all along. A type into a box with a
+// popup that opens nothing is not taken for a list of suggestions to pick
+// from, as it would be if those options counted as new.
+func TestATypeAfterAFindIsComparedWithThePageShown(t *testing.T) {
+	r := newRig(t, nil)
+	box := candidate("r1", "combobox", "City")
+	box.HasPopup = "listbox"
+	cands := []proto.Candidate{box}
+	for i := 1; i <= 20; i++ {
+		cands = append(cands, candidate(fmt.Sprintf("r%d", i+1), "link", fmt.Sprintf("Link %d", i)))
+	}
+	for i, name := range []string{"Help", "Shop", "Blog"} {
+		cands = append(cands, candidate(fmt.Sprintf("o%d", i+1), "menuitem", name))
+	}
+	for i := 1; i <= 5; i++ {
+		cands = append(cands, candidate(fmt.Sprintf("c%d", i), "button", fmt.Sprintf("Coupon %d", i)))
+	}
+	r.side.pages["https://search.example/"] = page{title: "Shop", cands: cands}
+	r.chat.turns = []fakeTurn{
+		calls(call(t, "find", map[string]any{"query": "coupon"})),
+		calls(typeIn(t, "r1", "Madrid", false)),
+		calls(doneWith(t, "x")),
+	}
+
+	if res := r.run(Task{}); res.Outcome != OutcomeDone {
+		t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
+	}
+	if found := toolResults(r.chat.moveRequests()[1])[0]; !strings.HasPrefix(found, "found 5 element(s)") {
+		t.Fatalf("the find did not rank the coupons first: the test proves nothing: %q", found)
+	}
+	typed := toolResults(r.chat.moveRequests()[2])[1]
+	if strings.Contains(typed, "suggestions") || len(r.dec.decided()) != 0 {
+		t.Errorf("the menu the page had all along was taken for suggestions: %q, questions %q", typed, r.dec.decided())
+	}
+	if acts := acted(r); len(acts) != 1 {
+		t.Errorf("actions %+v: want the type only", acts)
+	}
+}
