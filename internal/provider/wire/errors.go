@@ -16,6 +16,12 @@ var contextPhrases = []string{
 	"prompt is too long", "input is too long", "exceed the context",
 }
 
+// failedToolCallPhrases are the wordings endpoints use when they refuse the
+// tool call the model made: malformed, or off the tool's schema.
+var failedToolCallPhrases = []string{
+	"tool call validation failed", "failed to call a function", "tool_use_failed",
+}
+
 // errorEnvelope covers the OpenAI shape and the looser variants endpoints use.
 type errorEnvelope struct {
 	Error json.RawMessage `json:"error"`
@@ -74,8 +80,19 @@ func IsTimeout(err error) bool {
 
 // MentionsContext reports whether msg reads like a context-window overflow.
 func MentionsContext(msg string) bool {
+	return mentions(msg, contextPhrases)
+}
+
+// MentionsFailedToolCall reports whether msg reads like a refusal of the tool
+// call the model made, rather than of the request.
+func MentionsFailedToolCall(msg string) bool {
+	return mentions(msg, failedToolCallPhrases)
+}
+
+// mentions reports whether msg contains one of phrases, whatever its case.
+func mentions(msg string, phrases []string) bool {
 	low := strings.ToLower(msg)
-	for _, p := range contextPhrases {
+	for _, p := range phrases {
 		if strings.Contains(low, p) {
 			return true
 		}

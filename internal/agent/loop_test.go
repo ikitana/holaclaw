@@ -609,6 +609,7 @@ func TestFallbackKinds(t *testing.T) {
 		{provider.ErrUsageLimit, true, 1},
 		{provider.ErrAuth, false, 1},
 		{provider.ErrBadRequest, false, 1},
+		{provider.ErrToolCall, false, 1},
 		{provider.ErrContext, false, 1},
 	}
 	for _, c := range cases {

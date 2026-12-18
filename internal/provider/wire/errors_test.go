@@ -53,3 +53,18 @@ func TestMentionsContext(t *testing.T) {
 		}
 	}
 }
+
+func TestMentionsFailedToolCall(t *testing.T) {
+	cases := map[string]bool{
+		"Tool call validation failed: parameters for tool fetch did not match schema": true,
+		"Failed to call a function. Please adjust your prompt.":                       true,
+		`{"code":"tool_use_failed"}`:                                                  true,
+		"tools[0].parameters is invalid":                                              false,
+		"":                                                                            false,
+	}
+	for msg, want := range cases {
+		if got := MentionsFailedToolCall(msg); got != want {
+			t.Errorf("MentionsFailedToolCall(%q) = %v want %v", msg, got, want)
+		}
+	}
+}
