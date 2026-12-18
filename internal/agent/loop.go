@@ -52,7 +52,7 @@ const DefaultTaintThreshold = 0.5
 const (
 	// maxArgsAttr caps the raw arguments copied into a tool.call event.
 	maxArgsAttr = 2 << 10
-	// maxProblemAttr caps the schema problem copied into a tool.rejected
+	// maxProblemAttr caps the problem copied into a tool.rejected
 	// event; the model still sees it whole.
 	maxProblemAttr = 200
 	// loopThreshold is the number of identical calls that trips the detector;
@@ -81,6 +81,10 @@ const (
 		"Use the tool interface to call tools, or answer in plain text."
 	noteTruncated = "Your reply was cut off. Answer more briefly."
 	noteEmpty     = "Your reply was empty."
+	// noteRefusedCall takes the provider's message, which names the tool and
+	// what is wrong with its arguments.
+	noteRefusedCall = "Your last tool call was rejected: %s\n" +
+		"Call the tool again with valid arguments."
 )
 
 // Canned replies for turns the model could not finish itself.
@@ -344,6 +348,11 @@ func (r *Runner) run(ctx context.Context, st *turnState) error {
 		if err != nil {
 			if ctx.Err() != nil {
 				return r.abort(ctx, st, ctx.Err())
+			}
+			if provider.KindOf(err) == provider.ErrToolCall && !st.final {
+				st.steps++
+				r.refused(ctx, st, err)
+				continue
 			}
 			return err
 		}
@@ -631,6 +640,32 @@ func (r *Runner) promote(ctx context.Context, st *turnState, l leakedCall) (prov
 	return c, true
 }
 
+// refused handles a tool call the provider rejected before the response got
+// here. There is no call to answer, so the provider's reason goes to the model
+// as a note, and the next step can correct it.
+func (r *Runner) refused(ctx context.Context, st *turnState, err error) {
+	reason := err.Error()
+	var pe *provider.Error
+	if errors.As(err, &pe) {
+		reason = pe.Message
+	}
+	st.invalid++
+	r.emit(ctx, r.newEvent(event.ToolRejected, st, st.run, map[string]any{
+		"reason": "provider", "problem": tool.Cap(reason, maxProblemAttr),
+	}))
+	st.note(fmt.Sprintf(noteRefusedCall, reason))
+	r.limitInvalid(ctx, st)
+}
+
+// limitInvalid takes the tools away after too many rejected calls in a row.
+func (r *Runner) limitInvalid(ctx context.Context, st *turnState) {
+	if st.invalid >= maxInvalidCalls && !st.final {
+		r.enterFinal(ctx, st, StopStepLimit, event.RunStepLimit, map[string]any{
+			"steps": st.steps, "reason": "invalid_tool_calls",
+		})
+	}
+}
+
 // runTools appends the assistant message and executes its calls in order.
 func (r *Runner) runTools(ctx context.Context, st *turnState, resp *provider.Response, calls []provider.ToolCall) error {
 	for _, c := range calls {
@@ -693,11 +728,7 @@ func (r *Runner) runTools(ctx context.Context, st *turnState, resp *provider.Res
 			st.withdrawTools(StopFinal, noteSkillSaved)
 		}
 	}
-	if st.invalid >= maxInvalidCalls && !st.final {
-		r.enterFinal(ctx, st, StopStepLimit, event.RunStepLimit, map[string]any{
-			"steps": st.steps, "reason": "invalid_tool_calls",
-		})
-	}
+	r.limitInvalid(ctx, st)
 	return nil
 }
 

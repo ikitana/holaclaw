@@ -334,6 +334,75 @@ func TestThreeInvalidCallsWithdrawTools(t *testing.T) {
 	}
 }
 
+const refusal = "tool call validation failed: parameters for tool echo did not match schema: " +
+	"errors: [`/format`: value must be one of 'text', 'markdown']"
+
+func refusedStep() step {
+	return step{err: &provider.Error{Kind: provider.ErrToolCall, Provider: "fake", Status: 400, Message: refusal}}
+}
+
+func TestRefusedToolCallIsCorrected(t *testing.T) {
+	streamed := refusedStep()
+	streamed.deltas = []string{"let me look"}
+	for name, first := range map[string]step{"at once": refusedStep(), "after text": streamed} {
+		t.Run(name, func(t *testing.T) {
+			g := newRig(t, first, callStep(call("c1", "echo", `{}`)), textStep("done")).
+				withTools(spec("echo", objectSchema))
+			res, err := g.turn(context.Background())
+			if err != nil {
+				t.Fatalf("Turn: %v", err)
+			}
+			// The refused call is a step of its own.
+			if res.Reply.Text != "done" || res.Steps != 3 || len(g.tools.calls) != 1 {
+				t.Fatalf("reply=%q steps=%d calls=%d", res.Reply.Text, res.Steps, len(g.tools.calls))
+			}
+			msgs := g.prov.reqs[1].Messages
+			if last := msgs[len(msgs)-1]; last.Role != provider.RoleUser || !strings.Contains(last.Text(), refusal) {
+				t.Fatalf("the model was not told why: %+v", last)
+			}
+			for _, m := range g.tr.msgs {
+				if strings.Contains(m.Text, "was rejected") {
+					t.Fatalf("note stored: %q", m.Text)
+				}
+			}
+			// The trace has both the refused call and the valid one.
+			if a := g.ev.attrs(t, mustEvent(t, g, event.ModelError)); a["kind"] != "tool_call" {
+				t.Fatalf("model.error attrs: %v", a)
+			}
+			if a := g.ev.attrs(t, mustEvent(t, g, event.ToolRejected)); a["reason"] != "provider" || a["problem"] != refusal {
+				t.Fatalf("tool.rejected attrs: %v", a)
+			}
+			if n := g.ev.count(event.ToolCallEvent); n != 1 {
+				t.Fatalf("%d tool.call events, want 1", n)
+			}
+		})
+	}
+}
+
+func TestRefusedToolCallsWithdrawTools(t *testing.T) {
+	// A refused call and an invalid one count toward the same limit.
+	g := newRig(t, refusedStep(), callStep(call("c1", "nope", `{}`)), refusedStep(), textStep("plain answer")).
+		withTools(spec("echo", objectSchema))
+	res, err := g.turn(context.Background())
+	if err != nil || res.Reply.Text != "plain answer" {
+		t.Fatalf("err=%v reply=%q", err, res.Reply.Text)
+	}
+	if len(lastReq(g).Tools) != 0 || res.Stop != StopStepLimit || g.ev.count(event.ToolRejected) != 3 {
+		t.Fatalf("tools=%d stop=%q rejected=%d", len(lastReq(g).Tools), res.Stop, g.ev.count(event.ToolRejected))
+	}
+
+	// Without tools there is nothing left to correct: the turn fails, and the
+	// fallback is not for the model's own mistakes.
+	g = newRig(t, refusedStep(), refusedStep(), refusedStep(), refusedStep()).withTools(spec("echo", objectSchema))
+	g.r.Fallback = &ModelRef{Model: provider.Model{Name: "backup"}, Provider: &fakeProvider{name: "fb"}}
+	if _, err := g.turn(context.Background()); provider.KindOf(err) != provider.ErrToolCall {
+		t.Fatalf("err=%v", err)
+	}
+	if len(g.prov.reqs) != 4 || g.ev.count(event.ModelFallback) != 0 {
+		t.Fatalf("model calls=%d, want 4; fallbacks=%d", len(g.prov.reqs), g.ev.count(event.ModelFallback))
+	}
+}
+
 func TestRepairedCallEmitsEvent(t *testing.T) {
 	st := callStep(call("c1", "echo", `{"a":1}`))
 	st.resp.Repairs = map[string]string{"c1": "trailing-comma"}
@@ -609,7 +678,6 @@ func TestFallbackKinds(t *testing.T) {
 		{provider.ErrUsageLimit, true, 1},
 		{provider.ErrAuth, false, 1},
 		{provider.ErrBadRequest, false, 1},
-		{provider.ErrToolCall, false, 1},
 		{provider.ErrContext, false, 1},
 	}
 	for _, c := range cases {

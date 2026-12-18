@@ -196,6 +196,12 @@ model, so that a small local one works too.
   adds names to that list.
 - **A rate limit or a server error is retried.** These are often over in a few
   seconds, so HolaClaw waits and calls the same model again, up to 3 times.
+- **A tool call the provider refuses goes back to the model.** Some providers
+  check the model's tool call and reject the whole response when the call is
+  malformed or doesn't match the tool's schema. HolaClaw tells the model what
+  the provider said, so it can correct the call in its next step. The trace
+  shows a `model.error` event with the kind `tool_call`, and a `tool.rejected`
+  event with `reason: provider`.
 - **The fallback** is opt-in. When a call fails, the run switches to the
   `fallback` model for the rest of the turn. Any error that cannot be recovered
   by switching to a different model, such as a refused request, fails the run.
@@ -302,7 +308,7 @@ The events, all in the trace ([reference/events.md](reference/events.md)):
 |---|---|
 | `model.request`, `model.response` | each call, with the model, its usage and its duration |
 | `model.progress` | every 10 seconds while a model is still answering |
-| `model.error` | a call failed, with its kind (`timeout`, `rate_limit`, `server`, …) |
+| `model.error` | a call failed, with its kind (`timeout`, `rate_limit`, `tool_call`, `server`, …) |
 | `model.fallback` | the run switched to its fallback model |
 | `model.usage_limit` | a subscription's quota is spent, until `reset_at` |
 | `media.described`, `media.transcribed`, `media.refused` | an attachment was described, transcribed or refused |

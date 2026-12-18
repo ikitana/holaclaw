@@ -164,7 +164,7 @@ type skillSave struct {
 func (*skillSave) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name:        "skill.save",
-		Description: "Save a procedure the person corrected or asked to keep, as the last call of the turn.",
+		Description: "Save a procedure the person corrected (origin correction) or asked to keep (explicit) as last call of the turn.",
 		// Every field is needed, but a "required" list and string types do not
 		// fit under tool.MaxSchemaTokens: Run reports every missing or wrong
 		// field in one error instead.

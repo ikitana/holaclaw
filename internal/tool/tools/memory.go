@@ -79,8 +79,10 @@ type memorySave struct {
 
 func (*memorySave) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
-		Name:        "memory.save",
-		Description: "Remember one short fact for later conversations. One fact per note.",
+		Name: "memory.save",
+		Description: "Remember one short fact for later conversations. One fact per note. " +
+			"visibility shared is read everywhere, origin only here. " +
+			"Default: shared in an owner or admin DM, else origin.",
 		Parameters: object{
 			Properties: map[string]prop{
 				"text":       {Type: tString},
