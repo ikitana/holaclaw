@@ -58,9 +58,9 @@ subjects range="origin/main..HEAD":
     scripts/subjects.sh {{range}}
 
 # Tests scripts/release-notes.sh, scripts/subjects.sh and cliff.toml on a
-# throwaway repository.
+# throwaway repository. Lints scripts/container-images.sh.
 release-notes-test:
-    shellcheck scripts/release-notes.sh scripts/subjects.sh scripts/release-notes-test.sh
+    shellcheck scripts/release-notes.sh scripts/subjects.sh scripts/release-notes-test.sh scripts/container-images.sh
     scripts/release-notes-test.sh
 
 # Regenerate docs/reference from schema and code (ARCHITECTURE.md §7).

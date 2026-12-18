@@ -143,39 +143,27 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-      # Two images, latest (with the browser) and slim, for each architecture
-      # from the flake (nix/container.nix; all build here, no aarch64 builder
-      # needed). Each is pushed by digest only, then one multi-arch index per
-      # variant is tagged <tag> and <tag>-slim. publish tags latest and slim
-      # once sign has signed them. No tag names an architecture.
-      # crane is not in the dev shell; take it from the flake's pinned
-      # nixpkgs, like gh and cosign below.
+      # scripts/container-images.sh pushes two multi-arch images by digest:
+      # latest (with the browser) and slim. main-images.yml uses the same
+      # script. This step then adds the tags <tag> and <tag>-slim. publish
+      # adds the tags latest and slim after sign signs the images. No tag
+      # names an architecture.
+      # The dev shell does not have crane. Get it from the pinned nixpkgs of
+      # the flake, as for gh and cosign below.
       - name: Container images
         id: images
         env:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
+          digests="$RUNNER_TEMP/digests"
+          HOLACLAW_VERSION="$TAG" scripts/container-images.sh > "$digests"
+          cat "$digests" >> "$GITHUB_OUTPUT"
+          # sign and publish identify each index by its digest. A later push
+          # of the tag cannot change the digest. The script logged crane in
+          # to the registry.
           PATH="$(nix build --inputs-from . nixpkgs#crane --no-link --print-out-paths)/bin:$PATH"
-          crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
-          for variant in latest slim; do
-            case "$variant" in
-              latest) output=container tag="$TAG" ;;
-              slim) output=container-slim tag="$TAG-slim" ;;
-            esac
-            refs=()
-            for arch in amd64 arm64; do
-              out="$(HOLACLAW_VERSION="$TAG" nix build --impure --no-link --print-out-paths ".#$output-$arch")"
-              "$out" > image.tar
-              # Pushed to its own digest, the manifest's, so no tag is made;
-              # crane prints the pushed image by digest.
-              refs+=("$(crane push image.tar "$IMAGE@$(crane digest --tarball image.tar)")")
-              rm image.tar
-            done
-            crane index append -t "$IMAGE:$tag" -m "${refs[0]}" -m "${refs[1]}"
-            # sign and publish refer to the index by digest, which no later
-            # push of the tag can change.
-            echo "digest-$variant=$(crane digest "$IMAGE:$tag")" >> "$GITHUB_OUTPUT"
-          done
+          crane tag "$IMAGE@$(sed -n 's/^digest-latest=//p' "$digests")" "$TAG"
+          crane tag "$IMAGE@$(sed -n 's/^digest-slim=//p' "$digests")" "$TAG-slim"
 
   # Signs what build made, from the artifact and the registry alone: nothing
   # here builds or runs code from the repository. The checkout is for the
@@ -230,11 +218,12 @@ jobs:
           cosign sign --yes --recursive "$IMAGE@$DIGEST_LATEST"
           cosign sign --yes --recursive "$IMAGE@$DIGEST_SLIM"
 
-      # What docs/security.md tells users to run, held to this run's exact
-      # identity: every file, and each index with every image in it.
+      # Run the commands of docs/security.md, with the identity of
+      # docs/security.md. Verify each file, each index and each image in an
+      # index.
       - name: Verify the signatures
         run: |
-          id=(--certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF"
+          id=(--certificate-identity-regexp '^https://github\.com/ikitana/holaclaw/\.github/workflows/(release\.yml@refs/(heads/main|tags/v.+)|main-images\.yml@refs/heads/main)$'
               --certificate-oidc-issuer https://token.actions.githubusercontent.com)
           for f in dist/*; do
             case "$f" in *.sigstore.json) continue ;; esac

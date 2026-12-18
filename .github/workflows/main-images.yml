@@ -1,0 +1,134 @@
+# For each push to main, this workflow publishes two container images:
+# ghcr.io/ikitana/holaclaw:main (with the browser) and main-slim. These
+# images are not a release. This workflow does not move latest and slim.
+# Only release.yml moves them.
+#
+# This workflow has the same three jobs as release.yml. Thus, no job that
+# builds can sign:
+#
+#   - build builds the images and pushes them by digest. It has no OIDC
+#     token.
+#   - sign signs the images keyless with cosign, as this workflow. Then it
+#     verifies the signatures.
+#   - tag moves main and main-slim after sign. Thus, main and main-slim
+#     never name an image without a signature.
+#
+# This workflow does not set HOLACLAW_VERSION. Thus, the version in the
+# binary is the short revision of the commit.
+name: main-images
+
+on:
+  push:
+    branches: [main]
+
+# Only one run operates at a time. A newer push replaces a run that waits.
+# Thus, a run stops only before it starts, never after it signs. main never
+# names an image without a signature.
+concurrency:
+  group: main-images-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/ikitana/holaclaw
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # the container images on ghcr.io
+    outputs:
+      digest-latest: ${{ steps.images.outputs.digest-latest }}
+      digest-slim: ${{ steps.images.outputs.digest-slim }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+        with:
+          go-cache-key: main-images
+
+      - name: Container images
+        id: images
+        run: scripts/container-images.sh >> "$GITHUB_OUTPUT"
+
+  # This job does not build or run code from the repository. The checkout
+  # supplies the flake that pins cosign.
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # signatures are pushed beside the images
+      id-token: write   # keyless signing
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DIGEST_LATEST: ${{ needs.build.outputs.digest-latest }}
+      DIGEST_SLIM: ${{ needs.build.outputs.digest-slim }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+
+      # The dev shell does not have these tools. Get them from the pinned
+      # nixpkgs of the flake.
+      - name: Tools
+        run: |
+          for out in $(nix build --inputs-from . nixpkgs#cosign nixpkgs#crane nixpkgs#jq --no-link --print-out-paths); do
+            if [ -d "$out/bin" ]; then echo "$out/bin" >> "$GITHUB_PATH"; fi
+          done
+
+      # --recursive signs the index and the image of each architecture. A
+      # client finds a signature when it verifies the tag. It also finds a
+      # signature when it verifies the image that it pulled for its platform.
+      - name: Sign the images
+        run: |
+          cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          cosign sign --yes --recursive "$IMAGE@$DIGEST_LATEST"
+          cosign sign --yes --recursive "$IMAGE@$DIGEST_SLIM"
+
+      # Run the commands of docs/security.md, with the identity of
+      # docs/security.md. Verify each index and each image in an index.
+      - name: Verify the signatures
+        run: |
+          id=(--certificate-identity-regexp '^https://github\.com/ikitana/holaclaw/\.github/workflows/(release\.yml@refs/(heads/main|tags/v.+)|main-images\.yml@refs/heads/main)$'
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com)
+          set -o pipefail
+          for digest in "$DIGEST_LATEST" "$DIGEST_SLIM"; do
+            cosign verify "${id[@]}" "$IMAGE@$digest" > /dev/null
+            children="$(crane manifest "$IMAGE@$digest" | jq -re '.manifests[].digest')"
+            for child in $children; do
+              cosign verify "${id[@]}" "$IMAGE@$child" > /dev/null
+            done
+          done
+
+  tag:
+    needs: [build, sign]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # the main and main-slim tags
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DIGEST_LATEST: ${{ needs.build.outputs.digest-latest }}
+      DIGEST_SLIM: ${{ needs.build.outputs.digest-slim }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v31
+
+      # The dev shell does not have crane. Get it from the pinned nixpkgs of
+      # the flake.
+      - name: Tag main and main-slim
+        run: |
+          PATH="$(nix build --inputs-from . nixpkgs#crane --no-link --print-out-paths)/bin:$PATH"
+          crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          crane tag "$IMAGE@$DIGEST_LATEST" main
+          crane tag "$IMAGE@$DIGEST_SLIM" main-slim
