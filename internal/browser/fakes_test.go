@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -14,7 +15,8 @@ import (
 
 // The fakes every test in this package is built from: a sidecar serving
 // scripted pages, a decision model with scripted answers, a chat provider
-// with scripted text, and a Humans that records what it was asked.
+// with scripted turns of tool calls, and a Humans that records what it was
+// asked.
 
 // page is one scripted page of the fake sidecar.
 type page struct {
@@ -60,6 +62,9 @@ type behaviour struct {
 	// nowhere, the value stays what it was, and nothing is revealed: only a
 	// click on it does anything at all.
 	keeps bool
+	// writes is the page's text after this action: a counter shown as plain
+	// text, with no element changing.
+	writes string
 	// toggle is the other shortlist this action swaps the page to and back
 	// again: a menu that opens and closes, a calendar that comes and goes. Two
 	// clicks leave the page exactly as it was, which is what a run going in
@@ -107,6 +112,9 @@ type fakeSidecar struct {
 	// and says what the page is telling the user right now.
 	expanded map[string]bool
 	says     []string
+	// written is the text an action left on the current page, "" for the
+	// page's own.
+	written string
 	// opened is the dialogs actions have laid over the current page, on top of
 	// the ones the page itself came with.
 	opened []string
@@ -148,7 +156,7 @@ func (f *fakeSidecar) Open(_ context.Context, _ string, req proto.OpenRequest) (
 		// typed, opened or revealed there, is gone.
 		f.freshes++
 		f.url = f.home
-		f.typed, f.opened, f.shown, f.grown, f.says, f.fresh = nil, nil, nil, nil, nil, nil
+		f.typed, f.opened, f.shown, f.grown, f.says, f.fresh, f.written = nil, nil, nil, nil, nil, nil, ""
 		f.expanded = map[string]bool{}
 	}
 	return proto.Session{Agent: "muse"}, nil
@@ -190,7 +198,8 @@ func (f *fakeSidecar) Observe(_ context.Context, _ string, req proto.ObserveRequ
 		cands = cands[:req.MaxCandidates]
 	}
 	for i := range cands {
-		if v, ok := f.typed[f.url+"\x00"+cands[i].Ref]; ok {
+		// A secret field's value is never read, as the sidecar leaves it out.
+		if v, ok := f.typed[f.url+"\x00"+cands[i].Ref]; ok && !cands[i].Secret {
 			cands[i].Value = v
 		}
 		if open, ok := f.expanded[cands[i].Ref]; ok {
@@ -219,6 +228,9 @@ func (f *fakeSidecar) Observe(_ context.Context, _ string, req proto.ObserveRequ
 	}
 	if req.TextBytes > 0 {
 		o.Text = p.text
+		if f.written != "" {
+			o.Text = f.written
+		}
 	}
 	return o, nil
 }
@@ -257,7 +269,7 @@ func (f *fakeSidecar) Act(_ context.Context, _ string, a proto.Action) (proto.Ac
 	if b.to != "" {
 		f.url, f.opened = b.to, nil
 	}
-	return proto.ActResult{OK: true, URL: f.url, Downloads: b.downloads}, nil
+	return proto.ActResult{OK: true, URL: f.url, Downloads: b.downloads, Navigated: b.to != ""}, nil
 }
 
 // recordType remembers what was typed where. A real page shows it as the
@@ -282,6 +294,9 @@ func (f *fakeSidecar) recordType(a proto.Action) {
 		}
 		if b.says != nil {
 			f.says = b.says
+		}
+		if b.writes != "" {
+			f.written = b.writes
 		}
 		if b.expands != "" {
 			f.expanded[b.expands] = true
@@ -409,43 +424,16 @@ func (f *fakeSidecar) observations() int {
 	return f.observes
 }
 
-// answers is one scripted decision. Zero values mean "the default": pick the
-// first candidate with high confidence, nothing is risky, the move did what it
-// said it would, and the goal is not reached yet.
+// answers is one scripted decision. Zero values mean "the default": nothing is
+// risky, and a pick takes the first suggestion offered.
 type answers struct {
-	element string
-	conf    float64
-	risk    string
-	// effect and goal are the two scores of the post-move call. effect is 0.9
-	// when left at zero — the ordinary case is a move that worked — and goal is
-	// taken as given, so a test that says nothing gets a run that carries on.
-	effect float64
-	goal   float64
-	// load is the post-move call's "was the page caught mid-render" answer,
-	// asked only where nothing changed at all; pick is which of a box's own
-	// suggestions the request meant, for the one call that offers them.
-	load float64
-	pick string
-	// strategy is what a stuck run is told to do about it, for the one call
-	// the recovery branch makes. Unscripted is no answer at all, which the
-	// executor reads as the strategy that changes nothing.
-	strategy string
-	probs    map[string]float64
-	cost     provider.NanoUSD
-	usage    provider.Usage
-	set      bool
-	// The selection rung's three answers: which span holds what was asked for,
-	// whether it holds all of it, whether more than one item was asked for, and
-	// the distribution a list answer is taken from. An unscripted call chooses
-	// no span, which is the chat extraction's cue.
-	span      string
-	cover     float64
-	many      float64
-	spanProbs map[string]float64
-	// picture is the answer to "should the answer come with a picture of the
-	// page", and noPicture a reply that does not carry that answer at all.
-	picture   float64
-	noPicture bool
+	risk string
+	// pick is which of a box's own suggestions the request meant, for the
+	// one call that offers them.
+	pick  string
+	cost  provider.NanoUSD
+	usage provider.Usage
+	set   bool
 }
 
 type fakeDecider struct {
@@ -533,36 +521,14 @@ func (f *fakeDecider) callCount() int {
 // the call actually asked are answered: a fake that answers more than it was
 // asked hides a caller reading an answer it never requested.
 func buildAnswers(a answers, qs map[string]provider.Question) map[string]provider.Answer {
-	if _, asked := qs[QuestionSpan]; asked {
-		return map[string]provider.Answer{
-			QuestionSpan:  {Type: provider.QuestionChoice, Choice: a.span, Probabilities: a.spanProbs},
-			QuestionCover: {Type: provider.QuestionNoul, Noul: a.cover},
-			QuestionMany:  {Type: provider.QuestionNoul, Noul: a.many},
-		}
-	}
-	if _, asked := qs[QuestionPicture]; asked {
-		if a.noPicture {
-			return map[string]provider.Answer{}
-		}
-		return map[string]provider.Answer{
-			QuestionPicture: {Type: provider.QuestionNoul, Noul: a.picture},
-		}
-	}
-	if _, asked := qs[QuestionStrategy]; asked {
-		return map[string]provider.Answer{
-			QuestionStrategy: {Type: provider.QuestionChoice, Choice: a.strategy},
-		}
-	}
+	out := map[string]provider.Answer{}
 	if q, asked := qs[QuestionPick]; asked {
 		ref := a.pick
 		if ref == "" && !a.set {
 			ref = firstRef(q)
 		}
-		return map[string]provider.Answer{
-			QuestionPick: {Type: provider.QuestionChoice, Choice: ref},
-		}
+		out[QuestionPick] = provider.Answer{Type: provider.QuestionChoice, Choice: ref}
 	}
-	out := map[string]provider.Answer{}
 	if _, asked := qs[QuestionRisk]; asked {
 		risk := a.risk
 		if risk == "" {
@@ -570,33 +536,10 @@ func buildAnswers(a answers, qs map[string]provider.Question) map[string]provide
 		}
 		out[QuestionRisk] = provider.Answer{Type: provider.QuestionChoice, Choice: risk}
 	}
-	if _, asked := qs[QuestionEffect]; asked {
-		effect := a.effect
-		if effect == 0 && !a.set {
-			effect = 0.9
-		}
-		out[QuestionEffect] = provider.Answer{Type: provider.QuestionNoul, Noul: effect}
-		out[QuestionGoal] = provider.Answer{Type: provider.QuestionNoul, Noul: a.goal}
-	}
-	if _, asked := qs[QuestionLoad]; asked {
-		out[QuestionLoad] = provider.Answer{Type: provider.QuestionNoul, Noul: a.load}
-	}
-	if q, asked := qs[QuestionElement]; asked {
-		ref, conf := a.element, a.conf
-		if ref == "" && !a.set {
-			ref, conf = firstRef(q), 0.9
-		}
-		if conf == 0 {
-			conf = 0.9
-		}
-		out[QuestionElement] = provider.Answer{
-			Type: provider.QuestionChoice, Choice: ref, Confidence: conf, Probabilities: a.probs,
-		}
-	}
 	return out
 }
 
-// firstRef is the lowest-numbered ref the element question offers, so the
+// firstRef is the lowest-numbered ref a choice question offers, so the
 // default answer does not depend on map order.
 func firstRef(q provider.Question) string {
 	best := ""
@@ -611,17 +554,33 @@ func firstRef(q provider.Question) string {
 	return best
 }
 
-// fakeChat is a provider.Provider that answers with scripted text. A reply of
-// cutOffReply stands for the answer a reasoning model gives when its whole
-// reply budget went into thinking: finished "length", no text at all.
+// fakeChat is a provider.Provider that answers with scripted turns. A call
+// with tools — the move call — takes the next of turns; one without — the
+// risk fallback, a screen read — the next of replies. A reply of cutOffReply
+// stands for the answer a reasoning model gives when its whole reply budget
+// went into thinking: finished "length", no text at all.
 type fakeChat struct {
 	mu      sync.Mutex
+	turns   []fakeTurn
 	replies []string
 	reqs    []provider.Request
 	err     error
 	// cost is what every call reports in its usage, the way OpenRouter
-	// prices a call; zero is an upstream that reports none.
-	cost provider.NanoUSD
+	// prices a call; zero is an upstream that reports none. cached is what
+	// it reports as read from the cache.
+	cost   provider.NanoUSD
+	cached int
+	// ids numbers the tool calls, so every call in a run has its own id.
+	ids int
+}
+
+// fakeTurn is one scripted move call: the text the model wrote and the tool
+// calls it made.
+type fakeTurn struct {
+	text  string
+	calls []provider.ToolCall
+	// cut is a turn the reply limit cut off.
+	cut bool
 }
 
 // priced is a scripted cost as the transports report it: zero is an upstream
@@ -645,30 +604,58 @@ func (f *fakeChat) Chat(_ context.Context, req provider.Request) (provider.Strea
 	if f.err != nil {
 		return nil, f.err
 	}
-	text := "no script left"
-	if len(f.replies) > 0 {
-		text, f.replies = f.replies[0], f.replies[1:]
-	}
-	finish := provider.FinishStop
 	usage := provider.Usage{PromptTokens: 10, CompletionTokens: 4, Cost: priced(f.cost)}
-	if text == cutOffReply {
-		text, finish = "", provider.FinishLength
-		usage.CompletionTokens = req.MaxTokens
+	if f.cached > 0 {
+		c := f.cached
+		usage.CachedTokens = &c
 	}
-	return &fakeStream{chunks: []provider.Chunk{{
-		Kind: provider.ChunkDone,
-		Response: &provider.Response{
-			Text:   text,
-			Finish: finish,
-			Usage:  usage,
-		},
-	}}}, nil
+	resp := &provider.Response{Finish: provider.FinishStop, Usage: usage}
+	if len(req.Tools) > 0 {
+		resp.Text = "no script left"
+		if len(f.turns) > 0 {
+			var t fakeTurn
+			t, f.turns = f.turns[0], f.turns[1:]
+			resp.Text = t.text
+			for _, c := range t.calls {
+				f.ids++
+				c.ID = fmt.Sprintf("call-%d", f.ids)
+				resp.ToolCalls = append(resp.ToolCalls, c)
+			}
+			if len(resp.ToolCalls) > 0 {
+				resp.Finish = provider.FinishToolCalls
+			}
+			if t.cut {
+				resp.Finish = provider.FinishLength
+			}
+		}
+	} else {
+		resp.Text = "no script left"
+		if len(f.replies) > 0 {
+			resp.Text, f.replies = f.replies[0], f.replies[1:]
+		}
+		if resp.Text == cutOffReply {
+			resp.Text, resp.Finish = "", provider.FinishLength
+			resp.Usage.CompletionTokens = req.MaxTokens
+		}
+	}
+	return &fakeStream{chunks: []provider.Chunk{{Kind: provider.ChunkDone, Response: resp}}}, nil
 }
 
 func (f *fakeChat) requests() []provider.Request {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]provider.Request(nil), f.reqs...)
+}
+
+// moveRequests is the move calls the provider was asked, in order.
+func (f *fakeChat) moveRequests() []provider.Request {
+	var out []provider.Request
+	for _, req := range f.requests() {
+		if len(req.Tools) > 0 {
+			out = append(out, req)
+		}
+	}
+	return out
 }
 
 type fakeStream struct {
@@ -824,28 +811,29 @@ func containsFold(s, sub string) bool {
 	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
 }
 
-// moveJSON is what a move call answers with: the moves, done and blocked in the
-// shape the parser reads. A test that wants an unreadable answer sends prose.
-func moveJSON(t *testing.T, done bool, blocked string, ms ...Move) string {
+
+// calls is one scripted turn of tool calls.
+func calls(cs ...provider.ToolCall) fakeTurn { return fakeTurn{calls: cs} }
+
+// call is one tool call with its arguments as JSON.
+func call(t *testing.T, name string, args map[string]any) provider.ToolCall {
 	t.Helper()
-	body := struct {
-		Done    bool   `json:"done"`
-		Moves   []Move `json:"moves"`
-		Note    string `json:"note"`
-		Blocked string `json:"blocked"`
-	}{Done: done, Moves: ms, Blocked: blocked}
-	b, err := json.Marshal(body)
+	b, err := json.Marshal(args)
 	if err != nil {
-		t.Fatalf("marshal moves: %v", err)
+		t.Fatalf("marshal %s: %v", name, err)
 	}
-	return string(b)
+	return provider.ToolCall{Name: name, Arguments: string(b)}
 }
 
-// click and typeInto are the two moves most tests queue.
-func click(ref, expect string) Move {
-	return Move{Action: MoveClick, Ref: ref, Expect: expect}
+// The calls most tests make.
+func clickOn(t *testing.T, ref string) provider.ToolCall {
+	return call(t, "click", map[string]any{"ref": ref})
 }
 
-func typeInto(ref, value, expect string) Move {
-	return Move{Action: MoveType, Ref: ref, Value: value, Expect: expect}
+func typeIn(t *testing.T, ref, text string, submit bool) provider.ToolCall {
+	return call(t, "type", map[string]any{"ref": ref, "text": text, "submit": submit})
+}
+
+func doneWith(t *testing.T, answer string) provider.ToolCall {
+	return call(t, "done", map[string]any{"answer": answer})
 }

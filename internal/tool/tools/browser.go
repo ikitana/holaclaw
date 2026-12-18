@@ -130,8 +130,8 @@ func (*browserDo) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name: "browser.do",
 		Description: "Do one thing in a real browser: say the whole intention " +
-			"(find X on Y and read the price). Returns what it read, images and charts included, " +
-			"not the page.",
+			"(find X on Y and read the price). Returns what it read, " +
+			"pages that are only images included, not the page.",
 		Parameters: object{
 			Properties: map[string]prop{
 				"intent": {Type: tString},
@@ -220,7 +220,7 @@ func render(res browser.Result, atts []event.Attachment) string {
 	}
 	// Where the browser actually ended up, done or failed alike: the title
 	// alongside the URL, in the one place a person or the chat model reading
-	// the result is told about it (M11).
+	// the result is told about it.
 	if res.URL != "" {
 		b.WriteString("url: " + res.URL + "\n")
 		if res.Title != "" {

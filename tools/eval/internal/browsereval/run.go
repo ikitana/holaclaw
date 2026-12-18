@@ -125,9 +125,9 @@ type Metrics struct {
 	Cost         provider.NanoUSD `json:"cost_nanousd,omitempty"`
 	Took         time.Duration    `json:"took_ns"`
 	MoveTook     time.Duration    `json:"move_took_ns"`
-	// Rungs is the ladder histogram (docs/browser.md, M11): index 2 a grounded move, 3 an
-	// element the decision model bound, 5 vision, 6 person, 7 failure. The
-	// baseline has no ladder and leaves it empty.
+	// Rungs is who carried the steps: index 2 the model, 6 a person. Reports
+	// taken before the tool-call loop also have 3 (an element the decision
+	// model bound), 5 (vision) and 7 (failure). The baseline leaves it empty.
 	Rungs [8]int `json:"rungs"`
 }
 
@@ -346,7 +346,7 @@ func unavailable(msg string) bool {
 	return strings.Contains(strings.ToLower(msg), "unavailable")
 }
 
-// runExecutor is the real thing: the ladder of docs/browser.md.
+// runExecutor is the real thing: the executor of docs/browser.md.
 func runExecutor(ctx context.Context, o Options, t Target, chat provider.Provider, decide provider.Decider, plan provider.Provider, events event.Sink, h browser.Humans, task browser.Task) (browser.Result, error) {
 	opts := browser.Options{
 		Sidecar: o.Sidecar,
@@ -556,9 +556,7 @@ func (s *sink) Emit(_ context.Context, e event.Event) {
 	}
 }
 
-// peakMovePrompt is the largest prompt one move call of the run sent. A move
-// call that was retried reports its two attempts summed, so the peak of a run
-// with a retry overstates what any one prompt held.
+// peakMovePrompt is the largest prompt one move call of the run sent.
 func (s *sink) peakMovePrompt() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -285,8 +285,7 @@ calls), a row per model, the per-task medians, and tables by category and by
 difficulty, synthetic and real apart. Two columns are about context:
 
 - `peak` is the largest prompt any one move call sent, the maximum over runs:
-  it is what a model's context window has to hold. A retried move call counts
-  its two attempts together, so a peak with a retry overstates it.
+  it is what a model's context window has to hold.
 - `cached` is the median of the prompt tokens the provider read from its
   cache, for the providers that report it.
 

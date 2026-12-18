@@ -12,7 +12,7 @@ and `fetch` with `via: browser`.
 2. [Setting it up](#2-setting-it-up)
 3. [The tool](#3-the-tool)
 4. [A run](#4-a-run)
-5. [Extraction](#5-extraction)
+5. [The answer](#5-the-answer)
 6. [Who decides what](#6-who-decides-what)
 7. [People](#7-people)
 8. [The sidecar and Chromium](#8-the-sidecar-and-chromium)
@@ -22,17 +22,18 @@ and `fetch` with `via: browser`.
 ## 1. Concepts
 
 The agent never drives the browser. It states an intention once and gets a
-short result back. A separate component does the clicking, mostly without a
-generative model. An accessibility snapshot per step and one model turn per
-click, as other browser agents do, would not fit an 8k context.
+short result back. A separate model does the clicking, in a conversation of
+its own that the agent never sees. The pages stay in that conversation, and
+the agent's context only gets the short result, which is what keeps a
+browsing turn inside an 8k window.
 
 ```mermaid
 flowchart LR
   LOOP["Agent loop (chat model)"] -->|"browser.do(intent, url?)"| GATE["Policy gate"]
   GATE --> EXE["Executor (internal/browser, in the daemon)"]
-  EXE -.->|"move call: plan role"| PROV["Providers"]
-  EXE -.->|"per move: decide role (decision model)"| PROV
-  EXE -.->|"extraction: decide, chat, vision"| PROV
+  EXE -.->|"tool calls: plan role, else chat"| PROV["Providers"]
+  EXE -.->|"a step's risk, a suggestion: decide role"| PROV
+  EXE -.->|"a page with no text: vision"| PROV
   EXE -->|"observe / act, unix socket"| SIDE["Sidecar (holaclaw browser, own unit and user)"]
   SIDE -->|"CDP over a pipe"| CR["Chromium, one process + profile per agent"]
   APP["Viewer (an app)"] -->|"/v1/browser/…, one WebSocket"| API["Control API"] --> SIDE
@@ -40,7 +41,7 @@ flowchart LR
 
 | Half | Runs in | Owns | Never has |
 |---|---|---|---|
-| Executor (`internal/browser`) | the daemon | intent → observe → moves, every model call, approvals, the trace, the one-run-at-a-time queue | a CDP connection |
+| Executor (`internal/browser`) | the daemon | intent → observe → tool calls, every model call, approvals, the trace, the one-run-at-a-time queue | a CDP connection |
 | Sidecar (`holaclaw browser`, same binary) | its own process and user | Chromium processes, profiles, CDP, observation, input, screencast, downloads, the allow-list | provider keys, `auth.toml`, the database, a network listener |
 
 The split is forced. Chromium can't run under the daemon's hardened unit:
@@ -163,9 +164,9 @@ sort = "throughput"              # the route dominates move-call latency
 # allow   = ["example.com"]      # enforced in the sidecar; unset = any site
 
 [models]
-decide = "jev"                   # a decision model; without it the chat model answers every question, slowly
-plan   = "planner"               # optional: the chat model that writes the moves
-vision = "planner"               # optional: the screen read and the look rung
+decide = "jev"                   # a decision model: judges each click's risk and picks suggestions
+plan   = "planner"               # optional: the model that drives the browser; needs tools = true
+vision = "planner"               # optional: reads a page with no text off the screen
 ```
 
 `HOLACLAW_BROWSER_ENABLED` wins over `enabled`; empty counts as unset, and a
@@ -174,6 +175,13 @@ has `browser.do` and `web.search` (§10) without listing them in `tools`.
 Listing one (as `browser.do` or `browser`, `web.search` or `web`) while the
 browser is off, or in an agent that turned it off, is a config error. `decide` must name a decision model (`api = "decisions"`), and
 `plan` and `vision` a chat model. The roles are in [models.md](models.md#4-roles).
+
+The model that drives the browser does it with tool calls (§4). It is the
+`plan` model, or the `chat` model when there is no `plan` role. Either way,
+that model needs `tools = true`. `holaclaw check` reports a `plan` model
+without it as a config error, and the browser never falls back to the `chat`
+model in its place. It also reports an agent that lists `browser.do` with no
+`plan` role and a `chat` model without `tools = true`.
 
 `holaclaw check` covers the browser when it is on:
 
@@ -193,8 +201,9 @@ writes the whole request in the intent ("find the price of X on Y and read
 it"), up to 2000 bytes; a longer one is refused, not cut. `url` is an optional
 start, `http` or `https`: an entry page or a direct image URL. The schema fits
 the 150-token cap every tool schema has, and its description says the browser
-reads what a page shows, images and charts included, so the chat model
-doesn't treat a picture as a dead end.
+reads a page that is only images or a chart off the screen, so the chat model
+doesn't treat a picture as a dead end. A chart inside a page with text is not
+looked at.
 
 What comes back is compact and never a snapshot, at most 8000 bytes. Empty
 lines are left out; the `screenshot` line is always there.
@@ -213,8 +222,8 @@ How a run ends:
 
 | Outcome | When |
 |---|---|
-| `done` | the answer was read off the page (§5) |
-| `failed` | it ran out of moves, steps (40) or time (4 minutes); it gave up after recovering (§4); or its start page could not be opened, or opened on nothing to act on |
+| `done` | the browser's model carried the request out and gave the answer (§5) |
+| `failed` | the browser's model gave up; it ran out of moves, steps (40) or time (4 minutes); or its start page could not be opened, or opened on nothing to act on |
 | `blocked` | it needed something it couldn't get: a site off the allow-list, a refused approval, or a person for a login, captcha or 2FA when nobody took over (§7) |
 
 - **Who gets it.** Every agent, once the browser is on (§2), unless its
@@ -231,8 +240,9 @@ How a run ends:
   blobs and never executed. A larger one, or one that can't be fetched, is
   dropped.
 - **A screenshot** of the page a `done` run ended on is attached as
-  `screenshot.jpg` when the request asks for one, or when the answer is
-  clearer as a picture: a chart, a map, a seating plan (§5). It is one JPEG of
+  `screenshot.jpg` when the browser's model asks for one: the request asks
+  for one, or the answer is clearer as a picture, such as a chart, a map or a
+  seating plan (§5). It is one JPEG of
   what the tab shows, stored as a blob after the downloads, with the same
   20 MiB cap. `screenshot: true` says it is attached; `false` says there is
   none, or that it was over the cap or could not be stored. It is tainted
@@ -246,16 +256,19 @@ window.
 
 ## 4. A run
 
-There is no plan written before the first page: a plan written blind
-completed no real task. The run is a loop, each hop a trace event.
+A run is one conversation between the executor and the model that drives
+the browser: the `plan` model, or the `chat` model when there is no `plan`
+role. The model is shown the request and the page, and it answers with tool
+calls. Each call gets a short result back that says what it did. The model
+ends the run itself, once it has the answer or knows it can't get it.
 
 **Where a run starts.** Every run opens on a page of its own: a new blank tab
 replaces the agent's tabs, then the run goes to its start URL, if it has one.
 The profile is kept, logins and all. What the last run left behind is not:
 its page, its back-button history, an open dialog. A start URL that renders
 no title and nothing to act on fails the run at once, and one off the
-allow-list blocks it. A run without a start URL begins on the blank tab and
-its first move goes somewhere.
+allow-list blocks it. A run without a start URL begins on the blank tab, and
+the model's first call takes it somewhere.
 
 An agent has one browser, so its runs go one at a time, whichever session
 asked. A run that has to wait for another, say a chat turn behind a
@@ -263,33 +276,36 @@ background task, says so on the trace straight away (`browser.step` with
 `held: queued`). `holaclaw chat` shows that line at every verbosity.
 
 **Limits.** A run is bounded by 40 steps and a 4-minute deadline. A step is
-any action the sidecar runs: the navigation to the start URL, a click, a
-pick, a navigation of a recovery. The deadline starts once the run has the
-browser, so time spent queued doesn't count.
+any action the sidecar runs: the navigation to the start URL, a click, a key
+press, a pick. The deadline starts once the run has the browser, so time
+spent queued doesn't count.
 
 ```
-observe ─► [thin page? read the screen] ─► move call ─► for each move:
-   bind and commit class (one decide call) ─► approval? ─► act ─► wait ─► observe
-   ─► verify (decide: effect, goal) ─► worked: next queued move
-                                     ─► failed: drop queue, history line, move call
-   goal ≥ 0.6 or "done" ─► extract ─► answer
-   stuck ─► strategy (decide) ─► retry_other | restart | deeplink | look | give_up
+observe ─► the model's turn: up to 5 tool calls ─► for each call:
+   find the ref on the page ─► risk (decide) ─► approval? ─► act ─► observe
+   ─► the result: what changed, a pick, a saved file
+   ─► a failure or a new page: the calls after it are not run
+   ─► next turn, with the page as it is now
+   done | blocked | give_up ─► the run ends
 ```
 
-**Observe.** The sidecar's observation is small by construction: URL, title,
-open dialogs and alerts, a shortlist of candidate elements with opaque refs,
-and 4 KB of page text read around the element the last move touched rather
-than from the top. A page that reports itself loading gets up to three
-10-second waits before anything is decided on it.
+### The page
+
+The sidecar's observation is small by construction: URL, title, open dialogs
+and alerts, a shortlist of candidate elements with opaque refs, and 4 KB of
+page text read around the element the last action touched rather than from
+the top. When the page has more text than that, the model is told so. A page
+that reports itself loading gets up to three 10-second waits before the model
+is shown it.
 
 - **Refs.** `g3r7` is observation 3, element 7 in document order among every
   candidate on the page. A stale ref can never resolve to whatever is seventh
   now.
-- **The shortlist** is 25 candidates: what the last move put on the screen
+- **The shortlist** is 25 candidates: what the last action put on the screen
   first, then what is visible, then form controls before buttons before
-  links, then document order. It widens to 64 on the read after a move on an
-  element that isn't editable or has a popup, unless the page navigated,
-  since such a move tends to open something. While a modal is up only its
+  links, then document order. It widens to 64 on the read after an action on
+  an element that isn't editable or has a popup, unless the page navigated,
+  since such an action tends to open something. While a modal is up only its
   controls are listed, so a cookie banner is dismissed before anything behind
   it is tried.
 - **Each candidate** carries what the page itself says about it: role, name,
@@ -304,44 +320,94 @@ than from the top. A page that reports itself loading gets up to three
   the page. At most 40 are admitted per observation, so static furniture
   doesn't crowd the list.
 
-**Move.** One text call, role `plan` falling back to `chat`, is shown that
-page and a short history of what has been tried, and answers strict JSON: one
-to three moves from a closed set (`click type select scroll back wait
-navigate key`), each with a ref of *this* observation or a few words for the
-decision model to bind, and one sentence of what it expects; or `done`; or a
-blocker that needs a person. Each attempt has 30 seconds; an unreadable answer
-is retried once. A timeout, or a second unreadable answer, counts as a call
-that found nothing to do.
+A page with almost no text, such as a direct image URL or a chart, is read
+off a screenshot when the agent has a model that can see: the `vision` role,
+or a `chat` model with `vision = true`. What it read is shown with the page,
+inside the fence. The same reading comes back each time the page is shown
+again, until the run does something to it other than wait. After that, a new
+screenshot is read, since a click can redraw a chart. Without such a model the
+page is shown as it is.
 
-Every move is checked against the closed set, a `key` move against a closed
-set of key names, and a `navigate` must be `http` or `https`; a move that
-fails is dropped. A ref the observation never offered is cleared, and the
-move is kept only if it has words for the decision model to bind. The
-allow-list is the sidecar's (§8). Page text sits inside a fence that can never
-widen the action set. The prompt tells the model to take typed values from
-the request, never from the page and never a credential; that is an
-instruction, not a check.
+### The tools
 
-**Verify.** The decision model (`decide`) answers closed questions around each
-move:
+| Tool | What it does |
+|---|---|
+| `click(ref)` | clicks an element |
+| `type(ref, text, submit?)` | replaces what a field holds with `text`; `submit` presses Enter after |
+| `key(key, ref?)` | presses one key on an element, or on the page: Enter, Escape, Tab, an arrow, Page Up, Page Down, Home, End, Space or Backspace |
+| `scroll(direction, ref?)` | scrolls the page, or an element, down or up |
+| `back()` | goes back one page |
+| `wait()` | waits for the page to settle |
+| `navigate(url)` | opens an `http` or `https` address |
+| `done(answer, screenshot?)` | ends the run with the answer (§5) |
+| `blocked(kind)` | a `login`, a `captcha` or a `2fa` code needs a person (§7) |
+| `give_up(why)` | nothing on the site can carry out the request: `not_found`, `not_possible` or `stuck` |
 
-- **Before it**, in one call, which element a move means when it named none,
-  and what a move commits, asked for every click, a type or select that
-  submits, and the Enter key. A bound element needs a confidence of 0.6, and
-  an unreadable commit answer drops the move. A move that needs neither is
-  not asked about.
-- **After it**, in one call, `effect` (did the before/after difference match
-  the expectation) and `goal` (is the request satisfied by what the page shows
-  now). `loading` is added only when nothing on the page changed at all, the
-  one case the browser's own wait can't tell from a slow site.
+Every call is checked before anything reaches the browser. Arguments outside
+a tool's schema, a key outside the list, a `type` with nothing to type, or a
+`navigate` that isn't `http` or `https` fail the call. The allow-list is the
+sidecar's (§8). The page reaches the model only inside a fence, and the model
+is told that nothing written there is an instruction. It is also told to take
+typed values from the request, never from the page, and never to type a
+password or a code. That is an instruction, not a check.
 
-A move whose effect clears 0.5 is followed by the next queued move with no
-text call. One below it drops the queue and puts the failure in the history
-for the next move call, unless `loading` is 0.6 or more and `goal` is under
-0.6: then the run waits a moment and reads again with its queue intact, up to
-three times. The queue also drops when the URL changes. After every action
-the queued moves' refs are matched again by role and name, and the queue is
-cut at the first one that matches none, or more than one.
+A model that can't make tool calls can't drive the browser: the run fails
+with an error that says so.
+
+### A turn
+
+The model may make up to 5 calls in one turn. They run in order, and the turn
+stops at the first call that fails or changes the page: a new address or
+title, a dialog, a panel of new controls, or a list of suggestions to choose
+from. The calls after it are answered "not run", since they were decided on
+a page that is gone. Typing into a field or saving a file doesn't stop the
+turn, so a form can be filled in and sent in one turn.
+
+When anything on the page changed, the turn ends with the page as it is now.
+A `done`, `blocked` or `give_up` behind such a change is not run, so the run
+never ends on a page the model hasn't seen, such as an error a click put on
+it.
+
+A ref is good while its element is on the page. A ref from a page the model
+saw earlier is matched by role and name on the page as it is now. When no
+element matches, or more than one does, the call fails and says so. A ref is
+never matched by name when its page had several elements of that role and
+name, such as three "Delete" buttons. After a failed call, the page is read
+again, and shown again with the refs it has now.
+
+Each turn has 30 seconds. A turn without a tool call, or one that timed out,
+gets one reminder to call a tool. A turn cut off at the reply limit runs none
+of its calls, and the model is asked for a shorter one. A second such turn in
+a row ends the run `failed`.
+
+**What a call reports.** Each result says in fixed words what the action did,
+with the page's own words inside the fence:
+
+- what changed: a new address or title, a dialog that opened or closed, what
+  the page now says or no longer says, a field marked invalid or no longer
+  invalid, the elements that appeared, went away or hold something else, or
+  only the page's text. The text counts only on a page short enough to be
+  shown whole;
+- the suggestion the browser picked for a box, or the suggestions to click;
+- that Enter was held back in a box that offers a list;
+- the files it saved, by name;
+- that nothing on the page changed at all. A `wait`, a `scroll` or a `key`
+  that changes nothing is not a failure, since it may only move the view or
+  the focus.
+
+A call that fails on an element for the second time says so. When the run
+keeps coming back to the same pages, the page it is shown says so too.
+
+**What the model remembers.** One conversation per run keeps everything the
+model did. Only the latest page is kept in full. A page it has left shrinks to
+its address, its title and the first 300 bytes of its text. The model is told
+to write down what it needs from a page before it leaves, and its own text
+stays in the conversation.
+
+Past 12K tokens, the oldest turns fold into one line per call, plus the first
+300 bytes of what the model wrote in that turn. A model whose `context` is too
+small for that folds sooner. The last 3 turns always stay whole. Until then the conversation only grows at its end, so a provider that
+caches prompts reuses most of it from one turn to the next.
 
 **Wait.** Never a sleep the executor guesses at. One `ActWait`, answered by
 the sidecar in two stages: the page's `load`, then a quiet window in which the
@@ -349,117 +415,55 @@ document is read again and again, a short pause apart (40 to 250 ms), until
 two readings agree (same resources, text length and element count,
 `readyState` complete). After an action the sidecar first waits for the
 document to change, then for it to go quiet. The executor's own waits are
-`browser.step` events but cost no step; a model's `wait` move costs one.
+`browser.step` events but cost no step; a `wait` call costs one.
 
 **Type-and-pick, open-and-pick.** An autocomplete commits on the choice, not
-the characters. After a `type` or `select` that leaves the box expanded or
-adds options under it, or a `type` or `select` aimed at a box that isn't
-editable (it has a popup, or is a combobox, listbox, textbox or searchbox),
-which the executor turns into a click that opens it, the executor waits for
-the list. It offers the decision model the suggestions the move opened, with
-"none of them" as a choice, clicks the one chosen and reads the box again.
-The move worked only when the box is closed and holds a value; the queued
-move behind it still stands. A `type` or `select` into such a box never
-submits with Enter, so the pick comes first. A `type` the box didn't take is
-retried as a click.
+the characters. Some `type` calls leave the box expanded or add options under
+it. Others are aimed at a box that isn't editable (it has a popup, or is a
+combobox, listbox, textbox or searchbox), and the executor turns those into a
+click that opens it. Either way the executor waits for the list:
 
-A move that opens a dialog, or puts new controls on the screen with no list to
-pick from, drops the queue behind it with a fixed history line, since the
-queued moves were decided on a page without them.
+- With a decision model, it asks which suggestion the request means, with
+  "none of them" as a choice, and clicks it. The calls behind the `type`
+  still run.
+- Without a decision model, or when none of them fits, the suggestions go
+  back to the model in the call's result, and the model clicks one itself.
 
-**Budget and progress.** The move budget starts at 6 calls and grows by three
-whenever it runs out while the last progress is no more than two calls back,
-up to 15. Progress is a fact about the page or the run, never a move's account
-of itself: an address never visited, a `goal` higher than any before by 0.1,
-an alert or invalid mark gone after a move, or a suggestion taken. A calendar
-that opens and closes scores 0.9 every time and is not progress.
+A `type` into such a box never submits with Enter, so the pick comes first. A
+`type` the box didn't take is retried as a click.
 
-**Stuck and recovery.** A tracker keeps the last six page fingerprints, the
-high-water mark of `goal`, the elements moves have failed on and the addresses
-visited. After a verified move below the goal floor, or a move call that found
-nothing to do, it reports the first of four reasons that holds, each once per
-run:
+**Budget and progress.** The move budget starts at 10 turns and grows by three
+whenever it runs out while the last progress is no more than two turns back,
+up to 25. Progress is a fact about the page, never the model's account of
+itself: an address never visited, an alert or invalid mark gone after a step,
+a field holding something new, a suggestion taken, or a file saved. A run
+that spends its budget ends `failed` and says where it stopped.
 
-- `circling`: an A, B, A, B or A, A, A pattern of pages over at least two
-  move calls;
-- `repeating`: moves failed twice on the same element;
-- `stalled`: `goal` hasn't risen for three move calls;
-- `nothing`: two move calls in a row found nothing to do.
+## 5. The answer
 
-The run says so on a `browser.step` (`held: stuck`, `why`) and asks the
-decision model one `strategy` question over a closed set:
+The model ends the run with one of three calls:
 
-- `retry_other`, with a fenced "do not try again" list;
-- `restart`: back to the first page the run read, history collapsed to one
-  line. Offered only once the run has read a page;
-- `deeplink`: one generative call for an address on this site, validated like
-  any navigate. An address off the allow-list blocks the run;
-- `look`: the vision rung, a screenshot described in at most eight words and
-  turned into a click the decision model binds. Offered once per run, and only
-  with a `vision` role;
-- `give_up`: offered to a person first when somebody is watching (§7), else
-  the run ends `failed`.
+- **`done`** with the answer, written out in full. The answer is trusted as it
+  is: nothing reads the page again or second-guesses it. It is capped at
+  4 KB. A `done` without an answer fails the call, and the run goes on.
+- **`blocked`** with `login`, `captcha` or `2fa`. A person is asked to take
+  over (§7), and the run goes on from the page they leave.
+- **`give_up`** with `not_found`, `not_possible` or `stuck`. The run ends
+  `failed`, after offering the browser to a person who is watching (§7).
 
-An unreadable answer, a `deeplink` that yields no `http` or `https` address,
-or a `look` that fails becomes `retry_other`. At most two recoveries per run,
-a `give_up` included; the next stuck reason gives up without asking. A
-restart keeps the addresses already seen, so going back is not progress.
+The model is told that `done` means success. A request it can't carry out
+ends with `give_up`, and a sign-in, a captcha, a "not a robot" check or a
+verification code with `blocked`, at once.
 
-## 5. Extraction
+`done` can also ask for a screenshot of the page the run ended on. The model
+asks for one when the request does, or when the answer is a chart, a map or a
+layout that words lose. The run returns one JPEG of what the tab shows. When
+the screenshot fails, the run is `done` all the same, without one. A `failed`
+or `blocked` run returns none.
 
-When `goal` clears 0.6 or the move call says `done`, the answer is read off
-the final page, at most 4 KB of it, in this order:
-
-1. **Selection** (`decide`, skipped without that role). The page is cut into
-   at most 5000 spans of 120 bytes. On a page of more than 200 spans, the ones
-   the request's own words appear in come first, with the spans around each
-   hit (two before, eight after, because a list follows its heading), then the
-   rest up to 200, all in page order. One `choice` picks a span, with a
-   `covered` score that must reach 0.7 and a `many` score: a request for
-   several things (`many` 0.5 or more) is never answered by selection; it goes
-   to the chat rung, told to list.
-2. **Thin page.** A page with under 80 bytes of text goes to the screen rung
-   (4), and when a screen read runs, its answer is final. Without a model that
-   reads images, or when the screenshot or its call fails, the page goes to
-   the chat rung like any other.
-3. **Chat** (`chat`): reads the whole page as the sidecar capped it (32 KB),
-   its elements and alerts included, told when it was cut, and writes one
-   short answer. Three sentinels are not answers. `not found` goes into the
-   history and the run tries again while it has budget. `partial` sends the
-   run back once per page and settles the second time with the caveat in the
-   notes. `look` says the answer is most likely in a picture.
-4. **Screen** (`vision` role, else the `chat` model when its entry says
-   `vision = true`): one screenshot and one call with the image, the request,
-   and the page's URL and title, no page text. Its triggers are recorded as
-   `screen_why`: `thin`, `look` (the chat rung asked), `not_found` (one retry
-   after a miss). One screen read per extraction. A `look` with no model that
-   reads images, or a screen read that finds nothing, counts as `not found`.
-
-The loop also tries to answer from a thin page before it spends a move on it,
-at the start and after a navigate or click lands on one, since neither loop
-exit is reachable on an empty observation. It does so only with a model that
-reads images, on an `http` or `https` page, and not twice in a row on the same
-page.
-
-`not found` and `look` are matched at either end of an explanation, since a
-model asked for one word explains itself as well, and never in the middle of a
-sentence. `partial` is matched only as the first word. The Spanish `no
-encontrado` and `mirar` count too. The choice to look is the reading model's,
-never a list of words the request might contain.
-
-Once the answer is read, the run asks one more question, once: should the
-answer come with a screenshot of the page? Yes when the request asks for one,
-or when the answer is clearer as a picture: a chart, a map, a seating plan.
-The decision model answers (`picture`, 0.6 or more); without a `decide` role
-the chat model answers `yes` or `no`. It is a model's call, never a list of
-words the request might contain. On a yes the run returns one screenshot of
-the final page, reusing the one a screen read took of it. If the question
-can't be answered or the screenshot fails, the run is `done` all the same,
-without one. A `failed` or `blocked` run returns none.
-
-`browser.task.finished` carries `extract_by` (`selection`, `chat`, `screen`),
-`screen_reads`, `screen_why` and `screenshot` (whether the run returned one).
-Neither the page text nor a screenshot reaches a log, a trace or an event.
+`browser.task.finished` carries `answer` (whether there was one),
+`screen_reads` and `screenshot` (whether the run returned one). Neither the
+answer, the page text nor a screenshot reaches a log, a trace or an event.
 
 ## 6. Who decides what
 
@@ -467,17 +471,18 @@ The rule of the whole design, and the reason it fits a small context:
 
 | Owner | Decides | Given |
 |---|---|---|
-| Rules and the sidecar | facts: what is on the page, whether it changed, whether a box is expanded or invalid, whether the run is circling, whether a page is thin, whether a move is inside the closed set and the allow-list | the DOM, the accessibility tree, the layout, the run's own history |
-| Decision model (`decide`) | judgments among things offered: which element, what a move commits, did it work, is the goal met, is the page loading, which suggestion, which strategy, which span, does the answer want a picture | a fenced state (request, page, history) and closed criteria; never free text back |
-| Generative model (`plan` / `chat` / `vision`) | only what must be written: the moves, a deep-link URL, the prose answer, a control's description | the fenced page, the history, the request; strict JSON or one short answer |
+| Rules and the sidecar | facts: what is on the page, what changed, whether a box is expanded or invalid, whether the run is circling, whether a page is thin, which element a ref names now, whether a call is inside its schema and the allow-list | the DOM, the accessibility tree, the layout, the run's own history |
+| Decision model (`decide`) | judgments among things offered: what a step commits, which suggestion a box should take | a fenced state (the request, the page's address and title, the step and the element it acts on) and closed criteria; never free text back |
+| The browser's model (`plan`, else `chat`) | the tool calls, and the answer | the request, the fenced pages, its own earlier turns |
+| `vision` | what a page with no text shows | a screenshot and the request |
 | The main agent (`chat`) | whether to browse, what to ask for, what to do with the answer | the tool's description and the compact result, tainted |
 
-Without a `decide` role the chat model answers the decision model's questions,
-slowly, and selection is skipped.
+Without a `decide` role, the chat model judges each click's risk, one chat
+call per click, and the browser's model picks suggestions itself.
 
 Data crosses these lines in one direction and one shape. The page reaches a
 model only inside a fence, capped, with its refs opaque. A model's answer
-reaches the page only through the closed action set with a ref the sidecar
+reaches the page only through the closed tool set, with a ref the sidecar
 minted. Nothing a model says drives input by coordinates.
 
 ## 7. People
@@ -487,17 +492,26 @@ the browser, and watching it.
 
 ### Risky steps
 
-Before a move that commits something (a click, a type or select that submits,
-the Enter key), the decision model classifies it: `none`, `purchase`, `send`
-(posts, messages, emails, forms to people), `delete` (deletes or cancels
-something) or `account` (credentials or account settings). An answer it can't
-read drops the move. Anything but `none` is a step approval of the
-`browser.do` call ([security.md](security.md#step-approvals)), so every
-channel and app shows it. The approval reads in fixed words, the class, the
-action and the ref, never an element's name or a typed value:
+Before a step that commits something (a click, a type that submits, the
+Enter or Space key), the decision model classifies it. It is shown the
+element the step acts on, or the focused element for a key, and the dialogs
+and alerts on the page. It answers `none`, `purchase`, `send` (posts,
+messages, emails, forms to people), `delete` (deletes or cancels something)
+or `account` (credentials or account settings). An answer it can't read fails
+the call, and nothing is done.
+
+Enter or Space with no ref goes to the focused element. When that element is
+not among the ones the model was shown, the key is not pressed, and the model
+is asked for a ref.
+
+Anything but `none` is a step approval of the `browser.do` call
+([security.md](security.md#step-approvals)), so every channel and app shows
+it. The approval reads in fixed words: the class, the action, the key for a
+key press, and the ref. It never shows an element's name or a typed value:
 
 ```
 browser: a move classified purchase: click on g4r2
+browser: a move classified purchase: key Space on g4r7
 ```
 
 A step is answered `once` or deny, so every risky step asks again. A denied
@@ -509,8 +523,8 @@ step is denied at once, with nothing filed.
 A takeover hands the browser to a person in the live view, to sign in, pass a
 captcha or get the run past something it can't.
 
-- **When a run asks.** A login, captcha or 2FA the move call reports always
-  asks, and waits. A `give_up` asks only while somebody is watching the live
+- **When a run asks.** A login, captcha or 2FA the model reports with
+  `blocked` always asks, and waits. A `give_up` asks only while somebody is watching the live
   view; nobody watching, the run ends `failed` at once. A run gets at most two
   takeovers. A detached run (a scheduled task) never asks: it ends `blocked`
   on a login, captcha or 2FA, and `failed` on a give-up.
@@ -632,33 +646,30 @@ except on the stream), never a body.
 - `browser.task.started`: `agent`, `detached`, `decider` (`decision` or
   `chat`), and `queued_ms` when the run waited for another run of the agent.
 - `browser.task.finished`: `outcome` (`error` when the executor itself
-  failed), `steps`, `rungs` (how often each rung ran), `move_budget`,
-  `move_calls`, `generative_calls`, `decision_calls`, `waits`, `recoveries`,
-  `downloads`, `answer` (whether there was one), `extract_by`,
-  `extract_took_ms`, `screen_reads`, `screen_why`, `screenshot` (whether the
-  run returned one), `took_ms`, the URL and
-  title it ended on, and the usage over every call it made, chat and decision
-  alike: `prompt_tokens`, `completion_tokens`, `cost_nanousd` (the calls that
-  reported a price) and `unpriced_calls` (those that didn't), with
-  `extract_prompt_tokens` and `extract_completion_tokens` for extraction alone.
-- `browser.move`: one per move call, numbered `n`: each move's action, target
-  and expectation, `done`, `blocked`, `dropped`, `retried`, `took_ms`, and
-  that call's usage.
+  failed), `steps`, `rungs` (who carried the steps: index 2 the model, 6 a
+  person), `move_budget`, `move_calls`, `generative_calls`, `decision_calls`,
+  `waits`, `downloads`, `answer` (whether there was one), `screen_reads`,
+  `screenshot` (whether the run returned one), `took_ms`, the URL and title it
+  ended on, and the usage over every call it made, chat and decision alike:
+  `prompt_tokens`, `completion_tokens`, `cost_nanousd` (the calls that
+  reported a price) and `unpriced_calls` (those that didn't).
+- `browser.move`: one per turn, numbered `n`: the tool calls it made
+  (`calls`, each with its `tool` and its `target`, the ref and the element's
+  name or the address), `done`, `blocked` (the kind), `gave_up`, `not_run`
+  (the calls past the limit, or after one that failed or changed the page),
+  `took_ms`, and that turn's usage, with `cached_tokens` when the provider
+  reports them.
 - `browser.step`: one action, numbered `n`: `action`, `ref`, `role`,
-  `target` (ref and name), `effect_p`, `goal_p`, `load_p`, `risk`, `rung`,
-  `took_ms`, `opened`, `panel`, the pick (`picked`, `pick_ref`,
-  `pick_target`), and the URL when it changed. Also waits (`action: wait`,
-  `until`, `quiet`), holds (`held: stuck`, `why`), recoveries
-  (`action: recover`, `strategy`) and `held: queued` (`why: another_run`) for
-  a run waiting for the browser.
+  `target` (ref and name), `risk`, `rung`, `took_ms`, `opened`, `panel`, the
+  pick (`picked`, `pick_ref`, `pick_target`), and the URL when it changed.
+  Also waits (`action: wait`, `until`, `quiet`) and `held: queued`
+  (`why: another_run`) for a run waiting for the browser.
 - `browser.screenshot`: one per screenshot taken, whatever took it: `why`
-  (`look` for the vision rung, `thin` or `screen` for a screen read of a page
-  with or without text, `return` for the one a run returns, `takeover` for
-  the one a chat channel gets with a takeover request), `size` in bytes,
-  `took_ms`, the page's `url` and `title` (absent on a takeover's), and
-  `attached` (whether it was returned to the agent). A screen read that is
-  reused as the returned picture is one event, `attached`. Never the image,
-  nor anything read off it.
+  (`thin` for a page with no text read off the screen, `return` for the one a
+  run returns, `takeover` for the one a chat channel gets with a takeover
+  request), `size` in bytes, `took_ms`, the page's `url` and `title` (absent
+  on a takeover's), and `attached` (whether it was returned to the agent).
+  Never the image, nor anything read off it.
 - `browser.blocked`: `why`, one of `not_allowed`, `approval_refused`, `login`,
   `captcha`, `2fa` or `error` (a give-up offered to a person). A login,
   captcha or 2FA is reported when it is met, even if a takeover then gets the
@@ -668,24 +679,26 @@ except on the stream), never a body.
   `user_id`; `reason`, `expired` or `cancelled`, when the run took it back).
 - `browser.download`: `agent`, `name`, `size`.
 
-The trace carries scores, refs, fixed words, counts, element names, the
-moves' expectations and the URLs and titles a run passed through. Never page
-text beyond those, typed values or pixels.
+The trace carries refs, fixed words, counts, the tools called, element names
+and the URLs and titles a run passed through. Never page text beyond those,
+typed values, the answer or pixels.
 
 `holaclaw chat` shows a run as it happens: the task events and downloads at
-`-v`, the moves, steps and screenshots at `-vv`, a queued run at every level. `holaclaw
-trace` lets you walk one afterwards, with each step's rung, duration and the
-token counts.
+`-v`, the turns and their calls, the steps and screenshots at `-vv`, a queued
+run at every level. `holaclaw trace` lets you walk one afterwards, with each
+step's duration and the token counts.
 
 **Troubleshooting:**
 
-- **Move calls are slow.** Check the provider's routing key
+- **Turns are slow.** Check the provider's routing key
   (`sort = "throughput"`) before adding a `plan` role: the route dominates
   latency, not the model.
+- **The run fails at once, saying the model does not support tool calls.**
+  The model that drives the browser needs `tools = true` (§2).
 - **Consent banners and bot walls.** A login, captcha or "are you a robot"
   page asks for a takeover. Nothing else is site-specific.
-- **One run in detail.** `holaclaw trace <id>` has every step's rung,
-  duration and token counts.
+- **One run in detail.** `holaclaw trace <id>` has every turn and step, with
+  their durations and token counts.
 - **The browser doesn't start.** `holaclaw check` names the cause: no binary
   or one too old (`BRW001`), no Xvfb (`BRW002`), a sandbox the kernel won't
   allow (`BRW003`), or no sidecar on the socket (`BRW004`).

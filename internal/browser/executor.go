@@ -14,34 +14,28 @@ import (
 	"holaclaw/internal/provider"
 )
 
-// The executor is the daemon half of docs/browser.md. M11's shape: one text
-// call per turn, made on a page it has already read, asking for up to three
-// moves; the decision model binds an element when the move only described one,
-// classifies what a move commits, and scores what each move did against what it
-// said it would do and against the request. There is no plan written before the
-// first page, and no re-plan — a move call *is* the re-plan, with the page and
-// the failures in front of it.
+// The executor is the daemon half of docs/browser.md: one conversation per
+// run with the move model, which calls tools on the page it has read and gets
+// back what each call did (loop.go). The decision model answers two narrow
+// questions when they come up: what a move would commit, and which of a box's
+// own suggestions the request means. It never ends a run, and never
+// second-guesses the answer the model gives with done.
 //
-// Nothing a page says reaches a log line. The trace carries the model's own
-// account of what it is doing (the moves, the final title and URL), opaque
-// refs, closed-set labels, scores, counts and durations — and never a value
-// typed into a field.
+// Nothing a page says reaches a log line. The trace carries the tool calls and
+// the elements they named, the final title and URL, opaque refs, closed-set
+// labels, counts and durations — and never a value typed into a field.
 
 // Defaults for Options.
 const (
 	DefaultMaxSteps        = 40
-	DefaultMaxMoveCalls    = 6
-	DefaultMoveCallCeiling = 15
+	DefaultMaxMoveCalls    = 10
+	DefaultMoveCallCeiling = 25
 	DefaultDeadline        = 4 * time.Minute
-	DefaultConfidenceFloor = 0.6
 	DefaultMaxAnswerBytes  = 4096
 	DefaultPlanTimeout     = 30 * time.Second
 )
 
-// Floors and reserves that are not worth a knob. effectFloor and goalFloor are
-// the two gates of the loop: below effectFloor a move did not do what it was
-// for and the queue behind it goes; at or above goalFloor the run reads its
-// answer off the page and stops.
+// Reserves and bounds that are not worth a knob.
 //
 // The reserves are generous, not tight. Every answer this package asks for is a
 // few lines long, but a reasoning model spends its reply budget on thinking
@@ -50,69 +44,42 @@ const (
 // which is not a bad answer but no answer. Output tokens are only billed for
 // what is generated, so a reserve that is never reached costs nothing.
 const (
-	effectFloor    = 0.5
-	goalFloor      = 0.6
-	moveReserve    = 4096
-	decideReserve  = 2048
-	extractReserve = 1024
-	visionReserve  = 512
-	// extractTextBytes is the whole of what proto allows: the final read is
-	// one call per run, and a page cut short is the one failure the rung
-	// cannot recover from — a list whose tail was never collected cannot be
-	// selected or summarised back. The move loop keeps its smaller budget,
-	// since it is billed once per step and only needs enough to steer.
-	extractTextBytes = proto.MaxTextBytes
-	moveTextBytes    = 4 << 10
-	maxTakeovers     = 2
-	// maxNoMove is how often the move call may find nothing to do on a page
-	// before the late rungs are offered: once is a page that may still be
-	// settling, twice is one the text model cannot read.
-	maxNoMove   = 2
-	scrollDelta = 600
-	heldPoll    = time.Second
+	moveReserve   = 4096
+	decideReserve = 2048
+	screenReserve = 1024
+	moveTextBytes = 4 << 10
+	maxTakeovers  = 2
+	scrollDelta   = 600
+	heldPoll      = time.Second
 
 	// The move budget is earned rather than fixed: a task nobody can size in
 	// advance is sized by what it is doing. moveCallExtension is what a run
 	// that is still getting somewhere is granted when its budget runs out, and
-	// progressWindow how recently the last move that worked has to have been —
-	// past that the run is going in circles and the budget ends. MoveCallCeiling,
+	// progressWindow how recently its last progress has to have been — past
+	// that the run is going in circles and the budget ends. MoveCallCeiling,
 	// MaxSteps and Deadline are the hard stops either way.
 	moveCallExtension = 3
 	progressWindow    = 2
 
-	// The load gate. loadFloor is the probability at or above which the
-	// decision model's "is this page still loading" answer is believed, and
-	// maxLoadWaits how many times in a row one step may be held back.
-	//
-	// The waiting itself is the browser's, not ours: the executor asks the
-	// sidecar for a proto.ActWait and Chromium's lifecycle events and the
-	// document's own quiescence decide when it returns (page/quiet.go). The two
-	// bounds below are only the points at which a page that never stops is
-	// decided on as it stands.
-	//
-	// They are deliberately far apart. loadWait is for a page that says it is
-	// still loading — a navigation is worth waiting out. settleWait is for a
-	// page that has arrived and is merely catching up with a move: a form
-	// applying a value, a suggestion list drawing itself. That one is bounded
-	// hard, because the loop can simply look again — three settles cost less
-	// than a second between them, and a page still not ready after that wants
-	// the move call, not more waiting.
-	loadFloor    = 0.6
+	// The load gate. The waiting itself is the browser's, not ours: the
+	// executor asks the sidecar for a proto.ActWait and Chromium's lifecycle
+	// events and the document's own quiescence decide when it returns
+	// (page/quiet.go). maxLoadWaits is how often a page that says it is still
+	// loading is waited for before it is decided on as it stands, loadWait the
+	// bound of one wait. settleWait is for a page that has arrived and is
+	// merely catching up with a move, a suggestion list drawing itself: it is
+	// bounded hard, because the model can simply look again.
 	maxLoadWaits = 3
 	loadWait     = 10 * time.Second
 	settleWait   = 250 * time.Millisecond
 )
 
-// Rungs of the ladder, as they appear in a browser.step event and in
-// Stats.Rungs. The shape is M10's, so a trace and the eval histogram still
-// read: 2 is a move the model grounded itself, 3 one the decision model bound
-// from a description, 5 vision, 6 a person, 7 an honest failure.
+// Who carried a step, as Stats.Rungs counts it and a browser.step event says.
+// The indexes are the old ladder's, so a trace and the eval histogram still
+// read.
 const (
-	rungMove    = 2
-	rungChoice  = 3
-	rungVision  = 5
-	rungPerson  = 6
-	rungFailure = 7
+	rungMove   = 2
+	rungPerson = 6
 )
 
 // Fixed reasons and notes. Every one of them is a constant of this package: a
@@ -127,6 +94,8 @@ const (
 	notesSteps           = "ran out of steps"
 	notesTime            = "ran out of time"
 	notesOpenFailed      = "the starting page could not be opened"
+	notesNoTool          = "the model answered without calling a tool"
+	notesNoAnswer        = "the model did not answer in time"
 )
 
 // emptyPageFmt is the fail-fast on a start URL — often one an agent invented as
@@ -150,25 +119,26 @@ var errRunEnded = errors.New("browser: the run ended while a person was driving"
 func ended(err error) bool { return errors.Is(err, errRunEnded) }
 
 // Options is the executor's wiring. Sidecar, Humans, Chat and ChatModel are
-// required; everything else has a default or is a rung that is skipped.
+// required; everything else has a default or is skipped.
 type Options struct {
 	Sidecar Sidecar
 	Humans  Humans
 
-	// Chat is the agent's `chat` role: the extractor, the move call when there
-	// is no `plan` role, and — with no Decider — the narrow questions too.
+	// Chat is the agent's `chat` role: the move call when there is no `plan`
+	// role, and — with no Decider — the risk question too.
 	Chat      provider.Provider
 	ChatModel provider.Model
 	// Decider is the `decide` role. Without it the chat model answers the
-	// narrow questions through a strict JSON prompt: slower, works.
+	// risk question through a strict JSON prompt, and a box's suggestions go
+	// to the move model to pick from.
 	Decider     provider.Decider
 	DecideModel provider.Model
-	// Vision is the `vision` role, rung 5. nil skips the rung.
+	// Vision is the `vision` role, which reads a page with no text off a
+	// screenshot. nil falls back to the chat model when it takes images.
 	Vision      provider.Provider
 	VisionModel provider.Model
-	// Plan is the `plan` role: the model that chooses the moves (M11 — the role
-	// no longer plans anything in advance). nil falls back to Chat/ChatModel;
-	// the route matters more than the model (docs/models.md "Planner latency").
+	// Plan is the `plan` role: the model that calls the tools. nil falls back
+	// to Chat/ChatModel. Either way the model must support tool calls.
 	Plan      provider.Provider
 	PlanModel provider.Model
 
@@ -176,22 +146,19 @@ type Options struct {
 	Logger *slog.Logger
 	Now    func() time.Time
 
-	// MaxSteps bounds the actions one task may take, MaxMoveCalls the text
-	// calls it may spend deciding them, Deadline the wall time of the run.
+	// MaxSteps bounds the actions one task may take, MaxMoveCalls the turns
+	// it may spend deciding them, Deadline the wall time of the run.
 	MaxSteps     int
 	MaxMoveCalls int
 	// MoveCallCeiling is how far MaxMoveCalls may be extended for a run that
 	// keeps getting somewhere: the budget starts at MaxMoveCalls and is only
-	// ever raised by moves that did what they said they would.
+	// ever raised by progress.
 	MoveCallCeiling int
 	Deadline        time.Duration
-	// ConfidenceFloor is the lowest element confidence a move the decision
-	// model bound may be carried out with.
-	ConfidenceFloor float64
-	// MaxAnswerBytes caps the extracted answer.
+	// MaxAnswerBytes caps the answer.
 	MaxAnswerBytes int
 	// PlanTimeout bounds each move call's own context: a route that hangs costs
-	// that attempt rather than the whole task.
+	// that turn rather than the whole task.
 	PlanTimeout time.Duration
 }
 
@@ -239,9 +206,6 @@ func NewExecutor(o Options) (*Executor, error) {
 	if o.Deadline <= 0 {
 		o.Deadline = DefaultDeadline
 	}
-	if o.ConfidenceFloor <= 0 {
-		o.ConfidenceFloor = DefaultConfidenceFloor
-	}
 	if o.MaxAnswerBytes <= 0 {
 		o.MaxAnswerBytes = DefaultMaxAnswerBytes
 	}
@@ -263,76 +227,45 @@ type run struct {
 	started time.Time
 	// moveCalls is the budget spent and moveBudget the budget itself, which
 	// starts at Options.MaxMoveCalls and grows with progress; progressAt is
-	// the move call the last move that worked belonged to. history is what has
-	// been tried, oldest first, and lastNote the one line the move call left
-	// itself.
+	// the move call of the last progress.
 	moveCalls  int
 	moveBudget int
 	progressAt int
-	history    []tried
-	lastNote   string
-	vision     bool // the vision rung has been spent
 	// track is what the run has actually done — the pages it has been on, the
-	// goal it has reached, the elements that keep failing — and the whole of
-	// what says it is getting somewhere or stuck (track.go).
+	// elements that keep failing (track.go).
 	track *track
-	// firstURL is the address of the first web page the run ever read, which
-	// is where a restart goes back to. "" until the run has been on one: a
-	// task without a start URL begins on a blank page, which is nowhere to go
-	// back to.
-	firstURL string
-	// avoid is what a recovery tells the next move call to leave alone: the
-	// elements a move has failed on twice, as `role "name"`. Page-derived, so
-	// it goes into the move request inside the fence.
-	avoid []string
 	// lastStepURL is the URL the last-emitted browser.step event carried: the
 	// attribute is only worth repeating when it changed.
 	lastStepURL string
 	// emptyCheckURL is the start URL the run opened, kept only long enough for
 	// the fail-fast on the first observation; "" once that check has run.
 	emptyCheckURL string
-	// extract is what the extraction call cost, for the finished event, and
-	// which rung produced the answer.
-	extractPrompt, extractOutput int
-	// partialAt is the page an extraction last called partial on, and
-	// partialNotes what a result carries when the run settled for the part a
-	// page had (extract.go).
-	partialAt    fingerprint
-	partialNotes string
-	extractBy    string
-	// screenWhy is which of the extraction's three triggers asked for the
-	// screenshot, in fixed words: "thin", "look" or "not_found".
-	screenWhy string
-	// screenedAt is the page the loop last offered to the screen read before
-	// making a move on it: one read per page, so a click that comes back to
-	// the same picture does not pay for a second screenshot.
+	// screenedAt is the last page read off the screen, until the next action
+	// other than a wait: the same page shown again does not pay for a second
+	// screenshot, and one that something was done to does.
 	screenedAt fingerprint
-	// read is the screenshot the extraction in flight read the page off, held
-	// until the run knows whether it is also what it returns (screenshot.go).
-	read *shot
+	// screened is what that read found, shown again with the same page.
+	screened string
 }
 
 // progress books the run getting somewhere, which is the only thing that buys
-// it more move calls. What counts is a fact about the page or about the run —
-// an address it had never been at, a goal score higher than any before it, an
-// alert or an invalid mark a move cleared, a suggestion taken — and never a
-// move's own effect score: a calendar that opens and closes scores well every
-// time and gets no closer to anything (track.go).
+// it more move calls. What counts is a fact about the page or the run — an
+// address it had never been at, an alert or an invalid mark a move cleared, a
+// field holding something new, a suggestion taken, a file saved — never the
+// model's own account of itself.
 func (r *run) progress() { r.progressAt = r.moveCalls }
 
 // spent reports whether the run has no move call left, extending the budget
-// first when it is still getting somewhere. A task's complexity is not
-// knowable before the first page — M11 removed the plan that pretended it was
-// — so the budget is earned from what the run has actually done: another
-// moveCallExtension calls while a move that worked is no further back than
-// progressWindow, up to MoveCallCeiling. A run going in circles still stops on
-// the original MaxMoveCalls.
+// first when it is still getting somewhere: another moveCallExtension calls
+// while the last progress is no further back than progressWindow, up to
+// MoveCallCeiling. A run going in circles still stops on the original
+// MaxMoveCalls.
 func (e *Executor) spent(r *run) bool {
 	if r.moveCalls < r.moveBudget {
 		return false
 	}
-	// progressAt is zero for a run that has not yet made a move that worked:
-	// nothing to extend for.
+	// progressAt is zero for a run that has not yet got anywhere: nothing to
+	// extend for.
 	if r.moveBudget >= e.o.MoveCallCeiling || r.progressAt == 0 || r.moveCalls-r.progressAt > progressWindow {
 		return true
 	}
@@ -396,39 +329,21 @@ type finishedAttrs struct {
 	MoveCalls       int    `json:"move_calls"`
 	// MoveBudget is what the budget had grown to by the end: MaxMoveCalls for
 	// a run that never earned an extension, more for one that kept working.
-	// Waits is how often a step was held back for a page that had not
-	// finished loading.
+	// Waits is how often the run waited for a page that said it was loading.
 	MoveBudget int `json:"move_budget,omitempty"`
 	Waits      int `json:"waits,omitempty"`
-	// Recoveries is how often the run was pulled out of a dead end: a stuck
-	// reason fired and a strategy was carried out.
-	Recoveries int `json:"recoveries,omitempty"`
-	// The task's usage: every call it made, generative and decision alike
-	// (the extraction's included — the extract_* numbers are its share, not
-	// an addition), which is why this event and not browser.move counts
-	// towards a trace's total (event.UsageTypes). None when no call was made.
+	// The task's usage: every call it made, generative and decision alike,
+	// which is why this event and not browser.move counts towards a trace's
+	// total (event.UsageTypes). None when no call was made.
 	*event.UsageAttrs
 	Downloads int   `json:"downloads,omitempty"`
 	Answer    bool  `json:"answer"`
 	TookMS    int64 `json:"took_ms"`
-	// Rungs is the ladder histogram (docs/browser.md): index 2 a grounded move, 3 an
-	// element the decision model bound, 5 vision, 6 a person, 7 failure.
+	// Rungs is who carried the steps: index 2 the model, 6 a person.
 	Rungs [8]int `json:"rungs"`
-	// The extraction rung's own measurement. ExtractBy is which rung answered:
-	// "selection" when the decision model picked the span off the page, "chat"
-	// when a generative call read it, "screen" when one looked at a
-	// screenshot of it. ScreenReads says a screenshot was read; neither the
-	// image nor what it showed is ever traced. The spans are page text and
-	// are never traced either.
-	ExtractBy               string `json:"extract_by,omitempty"`
-	ExtractTookMS           int64  `json:"extract_took_ms,omitempty"`
-	ExtractPromptTokens     int    `json:"extract_prompt_tokens,omitempty"`
-	ExtractCompletionTokens int    `json:"extract_completion_tokens,omitempty"`
-	ScreenReads             int    `json:"screen_reads,omitempty"`
-	// ScreenWhy is what asked for the screenshot: "thin" (the page had no
-	// text to read), "look" (the text rung said the answer is in a picture)
-	// or "not_found" (the text rung did not find it).
-	ScreenWhy string `json:"screen_why,omitempty"`
+	// ScreenReads says a page with no text was read off a screenshot; neither
+	// the image nor what it showed is ever traced.
+	ScreenReads int `json:"screen_reads,omitempty"`
 	// URL and Title are where the browser ended up: the same two page-derived
 	// values Result carries to the agent, kept on the trace too so a person
 	// reading it sees where a run stopped without having to replay it.
@@ -444,8 +359,9 @@ type blockedAttrs struct {
 }
 
 // Run carries out one task. A Go error means the executor itself failed (the
-// sidecar is unreachable, a provider call failed); everything the agent should
-// see — blocked, failed, done — comes back as a Result.
+// sidecar is unreachable, a provider call failed, the move model cannot call
+// tools); everything the agent should see — blocked, failed, done — comes back
+// as a Result.
 func (e *Executor) Run(ctx context.Context, t Task) (Result, error) {
 	switch {
 	case t.Agent == "":
@@ -454,6 +370,10 @@ func (e *Executor) Run(ctx context.Context, t Task) (Result, error) {
 		return Result{}, errors.New("browser: task without an intent")
 	case t.URL != "" && !isHTTPURL(t.URL):
 		return Result{}, errors.New("browser: task URL is not http(s)")
+	}
+	if m, _ := e.movePair(); !m.Tools {
+		return Result{}, fmt.Errorf("browser: the model %q that drives the browser does not support tool calls; "+
+			"set tools = true on it, or use one that does", m.Name)
 	}
 
 	r := &run{task: t, moveBudget: e.o.MaxMoveCalls, track: newTrack()}
@@ -502,14 +422,11 @@ func (e *Executor) Run(ctx context.Context, t Task) (Result, error) {
 	e.emit(ctx, r, event.BrowserTaskFinished, finishedAttrs{
 		Outcome: outcome, Steps: r.stats.Steps, GenerativeCalls: r.stats.GenerativeCall,
 		DecisionCalls: r.stats.DecisionCalls, MoveCalls: r.stats.MoveCalls,
-		MoveBudget: r.moveBudget, Waits: r.stats.Waits, Recoveries: r.stats.Recoveries,
+		MoveBudget: r.moveBudget, Waits: r.stats.Waits,
 		UsageAttrs: r.stats.Usage.Attrs(), Downloads: len(r.downloads), Answer: res.Answer != "",
 		TookMS: r.stats.Took.Milliseconds(), Rungs: r.stats.Rungs,
-		ExtractBy:           r.extractBy,
-		ExtractTookMS:       r.stats.ExtractTook.Milliseconds(),
-		ExtractPromptTokens: r.extractPrompt, ExtractCompletionTokens: r.extractOutput,
-		ScreenReads: r.stats.ScreenReads, ScreenWhy: r.screenWhy,
-		URL: res.URL, Title: res.Title,
+		ScreenReads: r.stats.ScreenReads,
+		URL:         res.URL, Title: res.Title,
 		Screenshot: len(res.Screenshot) > 0,
 	})
 	if err != nil {
@@ -590,13 +507,11 @@ func (e *Executor) acquire(ctx context.Context, agent string, waiting func()) (f
 	}
 }
 
-// chat is one non-streaming model call: every generative rung goes through it.
-// Every rung says how much thinking it needs: a move call a little, everything
-// else none — measured: a reasoning model spent ~2k tokens (88 s) thinking
-// before a two-step plan.
-func (e *Executor) chat(ctx context.Context, m provider.Model, p provider.Provider, system string, reserve int, reasoning provider.Reasoning, msgs ...provider.Message) (*provider.Response, error) {
+// chat is one non-streaming model call without tools: the risk question's
+// fallback and the screen read go through it. Neither needs any thinking.
+func (e *Executor) chat(ctx context.Context, m provider.Model, p provider.Provider, system string, reserve int, msgs ...provider.Message) (*provider.Response, error) {
 	stream, err := p.Chat(ctx, provider.Request{
-		Model: m, System: system, Messages: msgs, MaxTokens: reserve, Reasoning: reasoning,
+		Model: m, System: system, Messages: msgs, MaxTokens: reserve, Reasoning: provider.ReasoningNone,
 	})
 	if err != nil {
 		return nil, err

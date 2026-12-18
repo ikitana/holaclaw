@@ -93,12 +93,12 @@ validates against, so this table can never disagree with `holaclaw check`.
 | `limits.reply_reserve` | integer |  |  |  | tokens reserved for the reply |
 | `models` | table |  |  |  | model roles (docs/models.md) |
 | `models.chat` | string |  |  | yes | the agent's main model |
-| `models.decide` | string |  |  |  | decision model that binds elements and verifies each browser move |
+| `models.decide` | string |  |  |  | decision model that judges a browser step's risk and picks a box's suggestion |
 | `models.embed` | string |  |  |  | vectors for recall and notes |
 | `models.fallback` | string |  |  |  | opt-in second model; every use is traced |
 | `models.guard` | string |  |  |  | classifier for tool calls |
 | `models.image` | string |  |  |  | image generation for the image.generate tool |
-| `models.plan` | string |  |  |  | chat model that chooses the browser's moves on the page it has read; unset = the chat role (a fast small model is enough) |
+| `models.plan` | string |  |  |  | chat model with tools = true that drives the browser with tool calls; unset = the chat role (a fast small model is enough) |
 | `models.summarize` | string |  |  |  | compaction and recall condensing |
 | `models.transcribe` | string |  |  |  | audio to text |
 | `models.vision` | string |  |  |  | describes images for a blind chat model |

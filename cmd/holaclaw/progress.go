@@ -423,15 +423,15 @@ func progressLine(ev gen.Event, verbosity int) string {
 		return s
 
 	case event.BrowserMove:
-		// The one text call of a browser turn (M11): what the model decided to
-		// do on the page it had just read. The moves themselves are the block
-		// under the line.
+		// One turn of a browser run: the tool calls the model made on the
+		// page it had just read. The calls themselves are the block under the
+		// line.
 		s := "browser: move"
 		if n, ok := evNum(ev, "n"); ok {
 			s += fmt.Sprintf(" %d", int(n))
 		}
 		if n := len(moveList(ev)); n > 0 {
-			s += fmt.Sprintf(", %d queued", n)
+			s += fmt.Sprintf(", %d calls", n)
 		}
 		if evBool(ev, "done") {
 			s += ", done"
@@ -439,8 +439,11 @@ func progressLine(ev gen.Event, verbosity int) string {
 		if b := evAttr(ev, "blocked"); b != "" {
 			s += ", needs a person: " + b
 		}
-		if n, ok := evNum(ev, "dropped"); ok && n > 0 {
-			s += fmt.Sprintf(", %d dropped", int(n))
+		if evBool(ev, "gave_up") {
+			s += ", gave up"
+		}
+		if n, ok := evNum(ev, "not_run"); ok && n > 0 {
+			s += fmt.Sprintf(", %d not run", int(n))
 		}
 		s += moveCost(ev)
 		return s
@@ -480,9 +483,9 @@ func progressLine(ev gen.Event, verbosity int) string {
 				s += " · gave up"
 			}
 		}
-		// The two gate events of the recovery branch: the run admitting it is
-		// going nowhere, and what it decided to do about it. Both are fixed
-		// words of internal/browser.
+		// A held run, in fixed words of internal/browser: queued behind
+		// another run. A trace stored before the tool-call loop also holds
+		// the recovery branch's stuck steps and their strategy.
 		if h := evAttr(ev, "held"); h != "" {
 			s += " held: " + h
 			if why := evAttr(ev, "why"); why != "" {
@@ -593,7 +596,8 @@ func progressLine(ev gen.Event, verbosity int) string {
 		if n, ok := evNum(ev, "waits"); ok && n > 0 {
 			tail = append(tail, fmt.Sprintf("%d waits", int(n)))
 		}
-		// How often the run noticed it was stuck and did something about it.
+		// Recoveries and the extraction's time are in traces stored before the
+		// tool-call loop.
 		if n, ok := evNum(ev, "recoveries"); ok && n > 0 {
 			tail = append(tail, fmt.Sprintf("%d recoveries", int(n)))
 		}
@@ -633,9 +637,8 @@ func moveCost(ev gen.Event) string {
 	return s
 }
 
-// rungHistogram is the ladder's non-zero entries (M11: index 2 a move the
-// model grounded itself, 3 an element the decision model bound, 5 vision,
-// 6 a person, 7 failure), as "2:5 3:1".
+// rungHistogram is the non-zero entries of who carried a run's steps (index 2
+// the model, 6 a person; an older trace also has 3, 5 and 7), as "2:5 6:1".
 func rungHistogram(ev gen.Event) string {
 	if ev.Attrs == nil {
 		return ""
@@ -714,21 +717,26 @@ func endedAtLine(ev gen.Event) string {
 	return s + clipURLCLI(url)
 }
 
-// move is one queued move as internal/browser traces it: what it does, what it
-// acts on, and what it expects. A typed value is never among them.
+// move is one tool call of a turn as internal/browser traces it: the tool and
+// what it acts on. A typed value is never among them. A trace stored before
+// the tool calls has moves instead, with an action and what it expected.
 type move struct {
+	Tool   string `json:"tool"`
 	Action string `json:"action"`
 	Target string `json:"target"`
 	Expect string `json:"expect"`
 }
 
-// moveList reads the moves attribute back. Anything that is not the shape this
-// expects is simply not shown.
+// moveList reads the calls attribute back, or an older trace's moves.
+// Anything that is not the shape this expects is simply not shown.
 func moveList(ev gen.Event) []move {
 	if ev.Attrs == nil {
 		return nil
 	}
-	raw, ok := (*ev.Attrs)["moves"]
+	raw, ok := (*ev.Attrs)["calls"]
+	if !ok {
+		raw, ok = (*ev.Attrs)["moves"]
+	}
 	if !ok {
 		return nil
 	}
@@ -743,10 +751,13 @@ func moveList(ev gen.Event) []move {
 	return out
 }
 
-// moveLine is one move in words: what it does, to what, and what it should
-// produce.
+// moveLine is one call in words: the tool and what it acts on, and for an
+// older trace's move what it should produce.
 func moveLine(m move) string {
-	body := m.Action
+	body := m.Tool
+	if body == "" {
+		body = m.Action
+	}
 	if body == "" {
 		body = "move"
 	}

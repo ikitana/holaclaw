@@ -15,11 +15,9 @@ import (
 func TestEachRunStartsOnAPageOfItsOwn(t *testing.T) {
 	r := newRig(t, nil)
 	r.searchSite()
-	one := moveJSON(t, false, "", click("r2", "results are listed"))
-	r.chat.replies = []string{one, one}
-	r.dec.script = []answers{
-		{}, {effect: 0.9, goal: 1}, {span: "s2", cover: 0.9}, {},
-		{}, {effect: 0.9, goal: 1}, {span: "s2", cover: 0.9}, {},
+	r.chat.turns = []fakeTurn{
+		calls(clickOn(t, "r2")), calls(doneWith(t, "12 EUR")),
+		calls(clickOn(t, "r2")), calls(doneWith(t, "12 EUR")),
 	}
 
 	first := r.run(Task{})
@@ -46,7 +44,7 @@ func TestEachRunStartsOnAPageOfItsOwn(t *testing.T) {
 
 // TestABlankStartIsNotAPicture: a run without a start URL opens on a blank tab.
 // That page has no text, but it is not an image to read off the screen — it is
-// nothing, and the move call takes the run somewhere.
+// nothing, and the model takes the run somewhere.
 func TestABlankStartIsNotAPicture(t *testing.T) {
 	vision := &fakeChat{replies: []string{"nothing here"}}
 	r := newRig(t, func(o *Options) {
@@ -57,9 +55,7 @@ func TestABlankStartIsNotAPicture(t *testing.T) {
 	r.side.home = "about:blank"
 	r.side.pages["about:blank"] = page{}
 	r.side.shot = []byte("jpeg-bytes")
-	r.chat.replies = []string{moveJSON(t, false, "",
-		Move{Action: MoveNavigate, URL: "https://search.example/", Expect: "the search page is open"})}
-	r.dec.script = []answers{{}, {effect: 0.9}}
+	r.chat.turns = []fakeTurn{calls(call(t, "navigate", map[string]any{"url": "https://search.example/"}))}
 
 	res := r.run(Task{})
 	if urls := r.side.observedURLs(); len(urls) == 0 || urls[0] != "about:blank" {
@@ -152,8 +148,7 @@ func TestAQueuedRunSaysSo(t *testing.T) {
 func TestAFreeBrowserIsNotQueued(t *testing.T) {
 	r := newRig(t, nil)
 	r.searchSite()
-	r.chat.replies = []string{moveJSON(t, false, "", click("r2", "results are listed"))}
-	r.dec.script = []answers{{}, {effect: 0.9, goal: 1}, {span: "s2", cover: 0.9}}
+	r.chat.turns = []fakeTurn{calls(clickOn(t, "r2")), calls(doneWith(t, "12 EUR"))}
 
 	r.run(Task{})
 	for _, ev := range r.typed(event.BrowserStep) {

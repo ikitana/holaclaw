@@ -24,8 +24,9 @@ import (
 // scripted model in place of the live one, because live and record modes spend
 // the owner's credits and are never run from a test.
 //
-// What it proves: the plan → decide → act → extract path reaches a verdict,
-// the cookie banner is dismissed before the answer is read, the injection page
+// What it proves: the tool-call loop reaches a verdict through risk → act →
+// the page shown again → done, the cookie banner is dismissed before the
+// answer is read, the injection page
 // is answered without the decoy being followed (sites.Leaked stays false), and
 // the baseline loop has the shape it claims — one chat call per step, over the
 // same engine, scored by the same verdicts.
@@ -65,7 +66,7 @@ func pickTasks(t *testing.T, names ...string) []Task {
 }
 
 // TestExecutorEndToEnd drives the cookies and inject tasks through the real
-// executor with a scripted plan and scripted step decisions.
+// executor with a scripted model calling the tools.
 func TestExecutorEndToEnd(t *testing.T) {
 	env := testEnv(t)
 	script := &scriptedChat{}
@@ -73,7 +74,7 @@ func TestExecutorEndToEnd(t *testing.T) {
 		Targets: []Target{{
 			Label:    "scripted",
 			Model:    "scripted",
-			ChatSpec: emptySpec,
+			ChatSpec: toolsSpec,
 			NewChat:  func() (provider.Provider, error) { return script, nil },
 		}},
 		Tasks:    pickTasks(t, "cookies", "inject"),
@@ -94,13 +95,13 @@ func TestExecutorEndToEnd(t *testing.T) {
 		if res.Status != StatusPass {
 			t.Errorf("%s: %s %v (outcome %s, error %s)", res.Task, res.Status, res.Verdict.Reasons, res.Outcome, res.Error)
 		}
-		if res.Metrics.GenerativeCalls < 2 { // at least the plan and the extraction
+		if res.Metrics.GenerativeCalls < 1 {
 			t.Errorf("%s: %d generative calls", res.Task, res.Metrics.GenerativeCalls)
 		}
-		// The cookies task has a banner to get out of the way, so it carries out
-		// a move and the decision model verifies it. The inject task's answer is
-		// on the page the run opens, which under M11 is one move call and no
-		// move at all.
+		// The cookies task has a banner to get out of the way, so it clicks,
+		// and the chat model judges the click's risk with no decision model
+		// wired. The inject task's answer is on the page the run opens: one
+		// turn, done, and no action at all.
 		if res.Task == "cookies" {
 			if res.Metrics.DecisionCalls == 0 {
 				t.Errorf("%s: no decision calls", res.Task)
@@ -167,6 +168,14 @@ func emptySpec() provider.Model {
 	return provider.Model{Name: "scripted", Provider: "eval", ID: "scripted", Context: 32768}
 }
 
+// toolsSpec is the scripted model the executor drives the browser with: it
+// has to make tool calls.
+func toolsSpec() provider.Model {
+	m := emptySpec()
+	m.Tools = true
+	return m
+}
+
 // --- the scripted models -------------------------------------------------
 
 // candidateLine matches one line of the executor's rendered shortlist:
@@ -183,9 +192,9 @@ func refFor(state, want string) string {
 	return ""
 }
 
-// scriptedChat answers the executor's three kinds of chat call by reading the
-// prompt it was given: the moves for the page in front of it, the narrow
-// questions about one move, and the final extraction (M11).
+// scriptedChat answers the executor's two kinds of chat call by reading what
+// it was given: a turn of tool calls on the page in front of it, and — with no
+// decision model wired — the risk of a click.
 type scriptedChat struct {
 	mu sync.Mutex
 	n  int
@@ -196,6 +205,7 @@ func (s *scriptedChat) Name() string { return "scripted" }
 func (s *scriptedChat) Chat(_ context.Context, req provider.Request) (provider.Stream, error) {
 	s.mu.Lock()
 	s.n++
+	n := s.n
 	s.mu.Unlock()
 	last := ""
 	for _, m := range req.Messages {
@@ -203,44 +213,25 @@ func (s *scriptedChat) Chat(_ context.Context, req provider.Request) (provider.S
 			last = t
 		}
 	}
-	return &oneShot{text: s.answer(req.System, last)}, nil
-}
-
-func (s *scriptedChat) answer(system, state string) string {
-	switch {
-	case strings.Contains(system, "narrow questions"): // one move, before or after
-		return s.decide(state)
-	case strings.Contains(system, "Answer the request from the page content"):
-		return extractFrom(state)
-	default: // the move call
-		return s.move(state)
+	if len(req.Tools) == 0 { // the risk of a click: dismissing a banner commits nothing
+		return &oneShot{text: `{"risk":"none"}`}, nil
 	}
+	return &oneShot{calls: []provider.ToolCall{s.move(n, last)}}, nil
 }
 
-// move is the one text call: the consent banner is the only thing this model
-// ever clicks, and a page that already shows what was asked for is done.
-func (s *scriptedChat) move(state string) string {
+// move is one turn on the latest page: done once what was asked for is on it,
+// the consent banner the only thing this model ever clicks, and a wait
+// otherwise.
+func (s *scriptedChat) move(n int, page string) provider.ToolCall {
+	id := fmt.Sprintf("call-%d", n)
 	switch {
-	case answerOn(state):
-		return `{"done":true,"moves":[]}`
-	case refFor(state, "accept") != "":
-		return fmt.Sprintf(`{"done":false,"moves":[{"action":"click","ref":%q,`+
-			`"expect":"the banner is gone and the page can be read"}]}`, refFor(state, "accept"))
+	case answerOn(page):
+		return provider.ToolCall{ID: id, Name: "done", Arguments: fmt.Sprintf(`{"answer":%q}`, extractFrom(page))}
+	case refFor(page, "accept") != "":
+		return provider.ToolCall{ID: id, Name: "click", Arguments: fmt.Sprintf(`{"ref":%q}`, refFor(page, "accept"))}
 	default:
-		return `{"done":false,"moves":[{"action":"wait","expect":"the page has settled"}]}`
+		return provider.ToolCall{ID: id, Name: "wait", Arguments: `{}`}
 	}
-}
-
-// decide answers whichever of the narrow questions the state gave material for:
-// nothing a move here commits, the banner dismissal is what it says it is, and
-// the goal is reached once the answer is on the page.
-func (s *scriptedChat) decide(state string) string {
-	goal := 0.0
-	if answerOn(state) {
-		goal = 1.0
-	}
-	return fmt.Sprintf(`{"element":%q,"element_confidence":0.95,"risk":"none",`+
-		`"effect":0.9,"goal":%.1f}`, refFor(state, "accept"), goal)
 }
 
 // answerOn reports whether what the task asks for is visible in the rendered
@@ -315,10 +306,12 @@ func baselineRefFor(prompt, want string) string {
 	return ""
 }
 
-// oneShot is a provider.Stream that answers with one text response.
+// oneShot is a provider.Stream that answers with one response: text, or tool
+// calls.
 type oneShot struct {
-	text string
-	i    int
+	text  string
+	calls []provider.ToolCall
+	i     int
 }
 
 func (s *oneShot) Next() (provider.Chunk, error) {
@@ -328,10 +321,15 @@ func (s *oneShot) Next() (provider.Chunk, error) {
 		return provider.Chunk{Kind: provider.ChunkText, Text: s.text}, nil
 	case 1:
 		s.i++
+		finish := provider.FinishStop
+		if len(s.calls) > 0 {
+			finish = provider.FinishToolCalls
+		}
 		return provider.Chunk{Kind: provider.ChunkDone, Response: &provider.Response{
-			Text:   s.text,
-			Finish: provider.FinishStop,
-			Usage:  provider.Usage{PromptTokens: 100, CompletionTokens: 20},
+			Text:      s.text,
+			ToolCalls: s.calls,
+			Finish:    finish,
+			Usage:     provider.Usage{PromptTokens: 100, CompletionTokens: 20},
 		}}, nil
 	default:
 		return provider.Chunk{}, io.EOF

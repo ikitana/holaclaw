@@ -43,7 +43,7 @@ warning for a skill folder that does not parse.
 | BRW003 | error | Chromium's sandbox cannot start here: `kernel.unprivileged_userns_clone = 0`, `user.max_user_namespaces = 0`, or AppArmor's `apparmor_restrict_unprivileged_userns = 1` | the `sysctl` in the finding, or an AppArmor profile for the binary |
 | BRW004 | warning | Nothing is listening on `browser.socket`; skipped with `--offline` | `systemctl start holaclaw-browser` |
 | BRW005 | warning | An agent lists `browser.do` with no `browser.allow`: it may open any site | set `browser.allow` in `agent.toml`, or accept it |
-| BRW006 | warning | An agent lists `browser.do` with no `models.decide`: the chat model decides every step, a model turn per click | set `models.decide` to a decision model in `agent.toml` |
+| BRW006 | warning | An agent lists `browser.do` with no `models.decide`: the chat model judges every click's risk, a chat call per click | set `models.decide` to a decision model in `agent.toml` |
 | CON001 | error | An `auth = "oauth"` connector has no grant (no `access_token`) under `connectors.<id>` in `auth.toml` | `holaclaw connectors reconnect <id>` |
 | CON002 | warning | A configured connector's cache row in the store says `expired` (the refresh token is dead) or `degraded` (checks keep failing; the message carries the row's `detail`) | `holaclaw connectors reconnect <id>`; for `degraded`, `holaclaw connectors show <id>` first |
 | CON003 | error | A connector `url` is plain `http` on a non-loopback host, without `allow_insecure_transport`: its results, and its token, cross the network in clear text | use https, or a loopback address |

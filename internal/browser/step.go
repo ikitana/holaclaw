@@ -12,56 +12,44 @@ import (
 
 	"holaclaw/internal/browser/proto"
 	"holaclaw/internal/event"
-	"holaclaw/internal/provider"
 )
 
-// The loop (docs/browser.md, M11): observe, ask the text model for up to three
-// moves on the page in front of it, then carry them out one at a time — each
-// verified by the decision model against what the move said it would do, and
-// against the request. A queued move that worked costs no text call at all; one
-// that did not sends the run back to the move call with the failure in its
-// history.
+// One step: an action carried out on the page and what it did to it, as facts
+// read off the pages either side of it — what changed, a dialog or a panel it
+// opened, a box that answered with a list of its own suggestions. The loop
+// (loop.go) turns those facts into the tool result the model reads.
 //
-// Nothing a page says reaches a log line, and nothing but the model's own
-// account of what it is doing — the moves, the final title and URL — reaches a
-// trace event. A typed value reaches neither.
+// Nothing a page says reaches a log line, and nothing but the element the
+// action named and the final title and URL reaches a trace event. A typed
+// value reaches neither.
 
-// stepAttrs is the browser.step event: one move carried out, as numbers and
+// stepAttrs is the browser.step event: one action carried out, as numbers and
 // closed-set words. Ref is the sidecar's opaque handle and Role is checked
 // against the set below, so no page text rides along.
 type stepAttrs struct {
-	N       int        `json:"n"`
-	Action  MoveAction `json:"action"`
-	Ref     string     `json:"ref,omitempty"`
-	Role    string     `json:"role,omitempty"`
-	EffectP float64    `json:"effect_p"`
-	GoalP   float64    `json:"goal_p"`
-	// LoadP is how sure the decision model was that the page was still coming
-	// up when it judged the move; absent on a page that plainly was not.
-	LoadP float64  `json:"load_p,omitempty"`
-	Risk  RiskKind `json:"risk,omitempty"`
-	Rung  int      `json:"rung"`
-	// Target is the element the move acted on as the browser.move event names
-	// it: the ref and the element's own accessible name. A ref alone says
-	// nothing to a person reading a trace; the name is page-derived on
-	// purpose, the same way the move's target is — the trace has to say what
-	// the browser clicked.
+	N      int        `json:"n"`
+	Action MoveAction `json:"action"`
+	Ref    string     `json:"ref,omitempty"`
+	Role   string     `json:"role,omitempty"`
+	Risk   RiskKind   `json:"risk,omitempty"`
+	Rung   int        `json:"rung"`
+	// Target is the element the action named: the ref and the element's own
+	// accessible name. A ref alone says nothing to a person reading a trace;
+	// the name is page-derived on purpose — the trace has to say what the
+	// browser clicked.
 	Target string `json:"target,omitempty"`
-	// Picked says the box this move typed into answered with a list of its own
-	// suggestions and the executor picked one; PickRef is the option it
+	// Picked says the box this action typed into answered with a list of its
+	// own suggestions and the executor picked one; PickRef is the option it
 	// clicked and PickTarget names it the way Target does.
 	Picked     bool   `json:"picked,omitempty"`
 	PickRef    string `json:"pick_ref,omitempty"`
 	PickTarget string `json:"pick_target,omitempty"`
-	// Opened says the move was carried out as a click because the element it
-	// named takes no characters: a box that only opens a list. The action stays
-	// what the move asked for — what a person reading the trace wants to see is
-	// the move the run made and the one thing the browser did differently.
+	// Opened says the action was carried out as a click because the element
+	// it named takes no characters: a box that only opens a list.
 	Opened bool `json:"opened,omitempty"`
-	// Panel says the move left controls on the screen the page had not shown
-	// before and called nothing at all — a calendar of day cells, a filter
-	// drawer. Like a dialog it is a page the rest of the queue was not decided
-	// on, and a person reading the trace needs to see where the queue went.
+	// Panel says the action left controls on the screen the page had not
+	// shown before and called nothing at all — a calendar of day cells, a
+	// filter drawer.
 	Panel bool `json:"panel,omitempty"`
 	// URL is the page's own address, carried only when it changed since the
 	// previous browser.step event: repeating it on every step of one page would
@@ -70,38 +58,18 @@ type stepAttrs struct {
 	TookMS int64  `json:"took_ms"`
 }
 
-// waitAttrs is the browser.step event of a wait. A wait is the one step that
-// does nothing to the page, so it carries no scores and no rung — there was no
-// move to score — and says instead what was waited for and whether the page got
-// there before the bound. It is deliberately the same event type as a move:
-// what a person reading a trace wants is one timeline of what the browser did,
-// and a wait that took four seconds is the most interesting line on it.
+// waitAttrs is the browser.step event of a wait the executor made for a page
+// that said it was still loading. It carries no target, and says instead what
+// was waited for and whether the page got there before the bound. It is the
+// same event type as an action: what a person reading a trace wants is one
+// timeline of what the browser did, and a wait that took four seconds is the
+// most interesting line on it.
 type waitAttrs struct {
 	N      int    `json:"n"`
 	Action string `json:"action"`
 	Until  string `json:"until"`
 	Quiet  bool   `json:"quiet"`
 	TookMS int64  `json:"took_ms"`
-}
-
-// commits reports whether a move is one that hands something over: the point
-// past which what was filled in cannot be taken back. A click is included
-// wholesale — the button a run is about to press is a submit far more often
-// than not, and the risk question is what stands between that and an approval
-// nobody was asked for. Everything else — a scroll, a read, characters going
-// into a box — commits nothing by definition and is not worth a round trip.
-func commits(m Move) bool {
-	switch m.Action {
-	case MoveClick:
-		return true
-	case MoveType, MoveSelect:
-		return m.Submit
-	case MoveKey:
-		// Enter is a submit by another name: the one key that hands a form
-		// over, and the only way a key move can commit anything.
-		return m.Value == "Enter"
-	}
-	return false
 }
 
 // fingerprint is the page as the loop sees it: where the browser is, what the
@@ -121,8 +89,7 @@ func fingerprintOf(o proto.Observation) fingerprint {
 	}
 	// What the page is saying is part of what the page is: a submit the site
 	// rejected changes no address, no title and no control, and an error
-	// message beside the field is the whole of what it did produce. Without
-	// this it was a move that changed nothing at all.
+	// message beside the field is the whole of what it did produce.
 	for _, a := range o.Alerts {
 		_, _ = io.WriteString(h, "alert\x00"+a+"\n")
 	}
@@ -142,13 +109,13 @@ func invalidMark(c proto.Candidate) string {
 	return ""
 }
 
-// maxDiffItems caps each list of a diff. What a move did shows in the first
-// few changes; a page that replaced two hundred rows has said "it changed"
-// after ten of them, and the rest is state a decision call is billed for.
+// maxDiffItems caps each list of a diff. What an action did shows in the
+// first few changes; a page that replaced two hundred rows has said "it
+// changed" after ten of them.
 const maxDiffItems = 10
 
-// diff is what changed between the page a move was taken from and the page
-// after it: the whole of what an expectation is judged against.
+// diff is what changed between the page an action was taken on and the page
+// after it.
 type diff struct {
 	URLFrom, URLTo     string
 	TitleFrom, TitleTo string
@@ -160,15 +127,16 @@ type diff struct {
 	Said, Unsaid          []string
 	Invalidated, Accepted []string
 	// Opened and Closed are the dialogs the page put over itself and took away
-	// again, by name. A dialog that appeared is the one change that makes the
-	// rest of a queue moot: it was decided on a page without it.
+	// again, by name.
 	Opened, Closed []string
-	// New is how many controls the page put on the screen with this move, as
-	// the sidecar marks them. The count is the whole of what says a panel
-	// appeared on a page that named no dialog; the names are in Added already.
+	// New is how many controls the page put on the screen with this action,
+	// as the sidecar marks them. The names are in Added already.
 	New int
-	// Nothing is true when url, title and shortlist are all identical: the page
-	// did not move, whatever the move's own result said.
+	// Text says the page's text is not what it was: a counter a stepper shows
+	// as plain text, a message that only appears as text.
+	Text bool
+	// Nothing is true when url, title, shortlist and text are all identical:
+	// the page did not move, whatever the action's own result said.
 	Nothing bool
 }
 
@@ -209,7 +177,11 @@ func diffOf(before, after proto.Observation) diff {
 		}
 	}
 	d.New = countNew(after.Candidates)
-	d.Nothing = fingerprintOf(before) == fingerprintOf(after)
+	// The text counts only when both observations hold the whole of it: a
+	// cut one is a window that moves with the element acted on, and two
+	// windows of the same page differ though nothing changed.
+	d.Text = !before.Truncated && !after.Truncated && before.Text != after.Text
+	d.Nothing = fingerprintOf(before) == fingerprintOf(after) && !d.Text
 	return d
 }
 
@@ -270,7 +242,7 @@ func sortedNames(m map[string]string) []string {
 	return out
 }
 
-// render is the diff as the verify call reads it: page-derived throughout, so
+// render is the diff as the tool result shows it: page-derived throughout, so
 // the caller fences it.
 func (d diff) render() string {
 	var b strings.Builder
@@ -299,14 +271,14 @@ func (d diff) render() string {
 		fmt.Fprintf(&b, "  the field %s is no longer marked invalid\n", k)
 	}
 	if d.New > 0 {
-		// What the move put on the screen, counted: a page that opened a
-		// month of day cells has said "a panel appeared" with the number
-		// alone, and each of those cells is already named in Added.
 		fmt.Fprintf(&b, "  %d new controls appeared\n", d.New)
 	}
 	writeList(&b, "appeared", d.Added)
 	writeList(&b, "went away", d.Removed)
 	writeList(&b, "hold something else now", d.Changed)
+	if b.Len() == 0 && d.Text {
+		b.WriteString("  only the page's text changed\n")
+	}
 	if b.Len() == 0 {
 		return "  nothing: the address, the title and every element are as they were.\n"
 	}
@@ -326,10 +298,7 @@ func writeList(b *strings.Builder, what string, items []string) {
 	if len(items) == 0 {
 		return
 	}
-	shown := items
-	if len(shown) > maxDiffItems {
-		shown = shown[:maxDiffItems]
-	}
+	shown := capItems(items)
 	fmt.Fprintf(b, "  %d elements %s: %s", len(items), what, strings.Join(shown, ", "))
 	if len(items) > len(shown) {
 		fmt.Fprintf(b, ", and %d more", len(items)-len(shown))
@@ -337,479 +306,9 @@ func writeList(b *strings.Builder, what string, items []string) {
 	b.WriteString("\n")
 }
 
-// loop is the whole of the executor's decision-making. It returns the Result
-// the task ends with; done is true when the run reached the goal and its
-// answer (when there was one to read) came back.
-func (e *Executor) loop(ctx context.Context, r *run) (Result, error) {
-	var (
-		queue     []Move
-		takeovers int
-		// waits is how many times in a row a step has been held back for a
-		// page that had not finished coming up; any settled page clears it.
-		waits int
-	)
-	obs, err := e.observe(ctx, r, Move{}, moveTextBytes, "", 0)
-	if ended(err) {
-		return r.result(OutcomeFailed, notesTime), nil
-	}
-	if err != nil {
-		return Result{}, fmt.Errorf("browser: observe: %w", err)
-	}
-	// A start URL — one the agent may well have constructed — that rendered
-	// nothing at all is a fail-fast, not a page to spend a budget on.
-	if r.emptyCheckURL != "" && obs.Total == 0 && strings.TrimSpace(obs.Title) == "" {
-		return r.result(OutcomeFailed, fmt.Sprintf(emptyPageFmt, r.emptyCheckURL)), nil
-	}
-	r.emptyCheckURL = ""
-
-	// A page with no text is not a page to make moves on: it is a picture, and
-	// the answer is either in it or nowhere. This is before the first move
-	// call, so a direct image URL costs one screenshot and no move budget.
-	if res, finished, err := e.screenIfThin(ctx, r, obs); err != nil {
-		return Result{}, err
-	} else if finished {
-		return res, nil
-	}
-
-	for {
-		if err := ctx.Err(); err != nil {
-			if errors.Is(err, context.DeadlineExceeded) {
-				return r.result(OutcomeFailed, notesTime), nil
-			}
-			return Result{}, err
-		}
-		if r.stats.Steps >= e.o.MaxSteps {
-			return r.result(OutcomeFailed, notesSteps), nil
-		}
-
-		if len(queue) == 0 {
-			if e.spent(r) {
-				return r.result(OutcomeFailed, outOfBudgetNotes(r)), nil
-			}
-			mc, err := e.move(ctx, r, obs)
-			if err != nil {
-				return Result{}, fmt.Errorf("browser: move: %w", err)
-			}
-			if mc.needsPerson() {
-				res, cont := e.person(ctx, r, mc.Blocked, &takeovers)
-				if !cont {
-					return res, nil
-				}
-				obs, err = e.reobserve(ctx, r, "", 0)
-				if ended(err) {
-					return r.result(OutcomeFailed, notesTime), nil
-				}
-				if err != nil {
-					return Result{}, err
-				}
-				continue
-			}
-			if mc.Done {
-				res, finished, err := e.reach(ctx, r)
-				if err != nil {
-					return Result{}, err
-				}
-				if finished {
-					return res, nil
-				}
-				continue
-			}
-			if len(mc.Moves) == 0 {
-				// A page the text model found nothing to do on. Once is a page
-				// that may still be settling; twice is a reason to be stuck
-				// like any other, answered in the recovery branch.
-				r.track.noMove++
-				r.note(tried{what: "looked at this page for something to do", effect: effectNoMove})
-				if why, held := r.track.stuck(r.moveCalls); held {
-					res, cont, err := e.recoverFrom(ctx, r, why, obs, &queue, &takeovers)
-					if err != nil {
-						return Result{}, err
-					}
-					if !cont {
-						return res, nil
-					}
-				}
-				if len(queue) == 0 {
-					obs, err = e.reobserve(ctx, r, "", 0)
-					if ended(err) {
-						return r.result(OutcomeFailed, notesTime), nil
-					}
-					if err != nil {
-						return Result{}, err
-					}
-					continue
-				}
-			} else {
-				r.track.noMove = 0
-				queue = mc.Moves
-			}
-		}
-
-		m := queue[0]
-		queue = queue[1:]
-		start := e.now()
-		rung := rungMove
-
-		// The element. A move that named a ref of this observation is already
-		// bound; one that only described an element is bound by the decision
-		// model, over the candidates of this same observation.
-		cands := []proto.Candidate(nil)
-		if needsElement(m) && m.Ref == "" {
-			cands = obs.Candidates
-			rung = rungChoice
-		}
-		b, err := e.bind(ctx, r, m, obs, cands)
-		if err != nil {
-			return Result{}, fmt.Errorf("browser: decide: %w", err)
-		}
-		ref := m.Ref
-		if len(cands) > 0 {
-			ref = b.Ref
-		}
-		if b.Invalid || (needsElement(m) && (ref == "" || (len(cands) > 0 && b.Element < e.o.ConfidenceFloor))) {
-			// No readable risk answer, or no element to act on: the move is
-			// dropped and the rest of the queue with it, because a queue is a
-			// sequence and its second move assumed the first.
-			e.log(r).Info("browser: a move could not be bound to the page", "action", string(m.Action))
-			r.note(tried{what: describeMove(m), expect: m.Expect, effect: effectNoAct})
-			queue = nil
-			continue
-		}
-
-		// Approvals, before anything is committed.
-		if b.Risk != RiskNone {
-			ok, err := e.o.Humans.Approve(ctx, r.task, b.Risk, riskSummary(m, b.Risk, ref))
-			if err != nil || !ok {
-				e.emitBlocked(ctx, r, whyApproval)
-				return r.result(OutcomeBlocked, notesApprovalRefused), nil
-			}
-		}
-
-		before := obs
-		// Open-and-pick. A box the page says takes no characters — a div the
-		// site calls a combobox, which only puts a list on the screen — is
-		// opened rather than typed into: what a type move means on one of those
-		// is "put the request's value in it", and the way to do that is to open
-		// the list and take the option. The value the move carried is dropped
-		// here; the pick below is what fills the box in.
-		action := actionFor(m, ref)
-		opened := opensRatherThanTakes(m, ref, before)
-		if opened {
-			action = proto.Action{Kind: proto.ActClick, Ref: ref}
-			e.log(r).Info("browser: a box that only opens a list is clicked, not typed into")
-		} else if action.Submit && answersWithAList(m, ref, before) {
-			// Enter in a box that answers what is typed with a list of its
-			// own is not a submit but a guess: it takes whatever the site
-			// does with raw text, which on a flight search is a page about
-			// somewhere else. The pick comes first; a move queued behind
-			// this one can still submit once the box holds the page's own
-			// value.
-			action.Submit = false
-			m.Submit = false
-			e.log(r).Info("browser: Enter is not pressed in a box that opens a list; the pick comes first")
-		}
-		res, err := e.act(ctx, r, action)
-		if ended(err) {
-			return r.result(OutcomeFailed, notesTime), nil
-		}
-		if err != nil {
-			return Result{}, fmt.Errorf("browser: act: %w", err)
-		}
-		if !res.OK {
-			switch res.Code {
-			case proto.ErrNotAllowed:
-				e.emitBlocked(ctx, r, whyNotAllowed)
-				return r.result(OutcomeBlocked, notesNotAllowed), nil
-			case proto.ErrHeld:
-				// Somebody is driving. Wait for the browser back and try the
-				// same move again; nothing is observed meanwhile.
-				queue = append([]Move{m}, queue...)
-				if err := e.sleep(ctx, heldPoll); err != nil {
-					return r.result(OutcomeFailed, notesTime), nil
-				}
-				continue
-			default:
-				r.note(tried{what: describeMove(m), expect: m.Expect, effect: effectNoAct})
-				queue = nil
-			}
-		}
-
-		after, err := e.reobserve(ctx, r, ref, wideAfter(ref, before, res))
-		if ended(err) {
-			return r.result(OutcomeFailed, notesTime), nil
-		}
-		if err != nil {
-			return Result{}, err
-		}
-		// Whatever is still queued was decided on the page before this move:
-		// its refs belong to that observation and not to this one.
-		queue = rebind(queue, before, after)
-		obs = after
-		if !res.OK {
-			continue
-		}
-
-		// Type-and-pick. A box that answers what is typed with its own list of
-		// suggestions is not filled in until one of them is chosen: the
-		// characters are in it, but the site takes the value on the choice.
-		// The page says so itself — the box reports that it is expanded, or
-		// that it opens a list and options have appeared under it — so the
-		// executor finishes the job here rather than handing a half-filled
-		// form back to the move call.
-		// A dialog the move put over the page: a date picker, a passengers
-		// panel, a cookie banner. What it asks for has to be answered in it
-		// before anything else, so nothing that was queued behind the move
-		// stands — and the pick step is not attempted either, because a
-		// calendar's days are buttons and gridcells and not a list of options
-		// to choose the request's value from. The move call sees the dialog's
-		// own controls next turn and decides.
-		// A panel the move put up without the page calling it anything is read
-		// the same way: a calendar of day cells announces nothing at all, and
-		// the queue behind the move was decided on a page without it.
-		fx := effectsOf(m, ref, before, after, opened)
-
-		// A box that took none of what was typed. The page says it is a field
-		// and Chromium says characters may go into it, and yet the value is
-		// exactly what it was: a readonly input driven by something else. It
-		// is clicked once, and whatever that puts on the screen is what the
-		// move call decides on next — the same treatment a box the page
-		// admits takes no characters gets up front.
-		clicked := false
-		if !fx.busy() && !opened {
-			if box, retry := retypeAsClick(m, ref, before, after, res); retry {
-				e.log(r).Info("browser: the box did not take what was typed; clicking it instead")
-				cres, err := e.act(ctx, r, proto.Action{Kind: proto.ActClick, Ref: box.Ref})
-				if ended(err) {
-					return r.result(OutcomeFailed, notesTime), nil
-				}
-				if err != nil {
-					return Result{}, fmt.Errorf("browser: act: %w", err)
-				}
-				if cres.OK {
-					clicked, opened = true, true
-					next, err := e.reobserve(ctx, r, box.Ref, proto.MaxCandidates)
-					if ended(err) {
-						return r.result(OutcomeFailed, notesTime), nil
-					}
-					if err != nil {
-						return Result{}, err
-					}
-					queue = rebind(queue, after, next)
-					after, obs = next, next
-					fx = effectsOf(m, ref, before, after, opened)
-				}
-			}
-		}
-
-		picked, pickRef, pickTarget := false, "", ""
-		if fx.picking {
-			next, q, opt, optTarget, worked, err := e.pickFrom(ctx, r, fx.box, before, after, queue)
-			if ended(err) {
-				return r.result(OutcomeFailed, notesTime), nil
-			}
-			if err != nil {
-				return Result{}, err
-			}
-			obs, queue = next, q
-			if !worked {
-				r.note(tried{what: describeMove(m), expect: m.Expect, effect: effectNoPick})
-				queue = nil
-				continue
-			}
-			// The box holds one of the page's own values now, which is what the
-			// move was for: the rest of the queue was decided on a page where
-			// that was about to be true, and it still stands.
-			after, picked, pickRef, pickTarget = next, true, opt, optTarget
-			r.progress()
-		}
-
-		// One round trip, two questions: did the page change the way the move
-		// said it would, and is the request satisfied now.
-		d := diffOf(before, after)
-		v, err := e.verify(ctx, r, m, d, after)
-		if err != nil {
-			return Result{}, fmt.Errorf("browser: verify: %w", err)
-		}
-		// A type the box took nothing of and a click that opened nothing
-		// either: the field is as empty as it was and the value is nowhere.
-		notTyped := clicked && d.Nothing
-		if fx.dialog || fx.panel || notTyped {
-			// Judged first, dropped afterwards: the verify call is what says
-			// whether the move itself did what it was for, and only then is
-			// the rest of the queue — decided on a page without this dialog,
-			// or behind a field that was never filled in — thrown away.
-			queue = nil
-		}
-		if rung >= 0 && rung < len(r.stats.Rungs) {
-			r.stats.Rungs[rung]++
-		}
-		e.emit(ctx, r, event.BrowserStep, stepAttrs{
-			N: r.stats.Steps, Action: m.Action, Ref: ref, Role: safeRole(b.Role),
-			EffectP: v.Effect, GoalP: v.Goal, LoadP: v.Load, Risk: b.Risk, Rung: rung,
-			Target: moveTarget(Move{Action: m.Action, Ref: ref, URL: m.URL}, before),
-			Picked: picked, PickRef: pickRef, PickTarget: pickTarget, Opened: opened, Panel: fx.panel,
-			URL: r.stepURL(after.URL), TookMS: e.now().Sub(start).Milliseconds(),
-		})
-
-		// A page caught mid-render is not a move that failed: the site is
-		// simply slower than the loop. The queue stands, nothing goes into the
-		// history as a failure, and the page is read again once it has settled
-		// — the same gate the observation itself applies to a page that admits
-		// it is loading, for the spinners and skeletons it cannot see.
-		if v.Effect < effectFloor && v.Goal < goalFloor && v.Load >= loadFloor && waits < maxLoadWaits {
-			waits++
-			e.log(r).Info("browser: waiting for a page that had not finished coming up")
-			next, err := e.settle(ctx, r, after, ref)
-			if err != nil {
-				return Result{}, err
-			}
-			queue = rebind(queue, after, next)
-			obs = next
-			continue
-		}
-		waits = 0
-
-		// What the move did to the run's trajectory, as facts: the goal the
-		// page now scores against anything it scored before, and whatever the
-		// move took off the page that the site was saying. Both are progress;
-		// the move's own effect score is not, because a control that opens and
-		// closes scores well every time and gets nowhere.
-		if r.track.scored(v, r.moveCalls) {
-			r.progress()
-		}
-		if r.track.cleared(d) {
-			r.progress()
-		}
-		if v.Effect < effectFloor && ref != "" {
-			if c, ok := candidateByRef(before.Candidates, ref); ok {
-				r.track.failedOn(c)
-			}
-		}
-
-		effect := effectWorked
-		switch {
-		case picked:
-			// The suggestion was taken, which is the move's own post-condition
-			// whatever else the page did with it.
-			effect = effectPicked
-		case notTyped:
-			// Said outright rather than as "nothing changed": what the move
-			// call has to know is that this field does not take characters.
-			effect = effectNotTyped
-		case v.Effect < effectFloor:
-			effect = effectNoChange
-			if !d.Nothing {
-				effect = effectNoEffect
-			}
-		case fx.dialog:
-			// It worked, and it put something in front of the page that has to
-			// be dealt with before anything else.
-			effect = effectOpenedDialog
-		case fx.panel:
-			// The same, for a page that put its controls up and named none of
-			// them: what it asks for is among them and nowhere else.
-			effect = effectOpenedPanel
-		}
-		r.note(tried{what: describeMove(m), expect: m.Expect, effect: effect})
-
-		// A move that went somewhere and landed on a page with no text: the
-		// same picture the loop cannot work on, arrived at rather than started
-		// from — a thumbnail clicked, a "view the full chart" link followed.
-		if m.Action == MoveNavigate || m.Action == MoveClick {
-			res, finished, err := e.screenIfThin(ctx, r, obs)
-			if err != nil {
-				return Result{}, err
-			}
-			if finished {
-				return res, nil
-			}
-		}
-
-		if v.Goal >= goalFloor {
-			res, finished, err := e.reach(ctx, r)
-			if err != nil {
-				return Result{}, err
-			}
-			if finished {
-				return res, nil
-			}
-			queue = nil
-			continue
-		}
-
-		// A dead end, as a fact rather than as a model's opinion of itself:
-		// the page keeps coming back, an element keeps failing, the goal has
-		// not moved in three turns. The next move call on the same page with
-		// the same history would answer the same way, so the run is asked
-		// instead what else there is to do (recover.go).
-		if why, held := r.track.stuck(r.moveCalls); held {
-			res, cont, err := e.recoverFrom(ctx, r, why, obs, &queue, &takeovers)
-			if err != nil {
-				return Result{}, err
-			}
-			if !cont {
-				return res, nil
-			}
-			obs, err = e.reobserve(ctx, r, "", 0)
-			if ended(err) {
-				return r.result(OutcomeFailed, notesTime), nil
-			}
-			if err != nil {
-				return Result{}, err
-			}
-			continue
-		}
-
-		if v.Effect < effectFloor {
-			// The move did not do what it was for: the queue behind it assumed
-			// that it had, so it goes, and the move call is asked again with
-			// the failure in its history.
-			queue = nil
-			continue
-		}
-		if d.URLTo != "" {
-			// A new page: every ref the rest of the queue holds belongs to the
-			// page before it.
-			queue = nil
-		}
-	}
-}
-
-// rebind carries a queue from the page it was decided on to the page as it is
-// now. A queued move holds a ref of the observation the move call was shown,
-// and every action produces a new observation with new refs: the element the
-// ref named may have moved in document order, or gone.
-//
-// So the element is found again by what it is — its role and its accessible
-// name — rather than by the handle it had. A move whose element cannot be found
-// again, or that now matches more than one, ends the queue there: the moves
-// behind it assumed it, and clicking the wrong thing is worse than asking the
-// move call again. A move with no ref is left alone — the decision model binds
-// it against the current page when its turn comes.
-func rebind(queue []Move, before, after proto.Observation) []Move {
-	out := make([]Move, 0, len(queue))
-	for _, m := range queue {
-		if m.Ref == "" {
-			out = append(out, m)
-			continue
-		}
-		was, ok := candidateByRef(before.Candidates, m.Ref)
-		if !ok {
-			return out
-		}
-		now, ok := sameElement(after.Candidates, was)
-		if !ok {
-			return out
-		}
-		m.Ref = now.Ref
-		out = append(out, m)
-	}
-	return out
-}
-
 // sameElement finds the one candidate of a fresh observation that is the
-// element an older one named. Exactly one: a page with two buttons of the same
-// name is a page whose queue is not worth guessing at.
+// element an older one named, by role and name. Exactly one: a page with two
+// buttons of the same name is a page whose stale ref is not worth guessing at.
 func sameElement(cands []proto.Candidate, want proto.Candidate) (proto.Candidate, bool) {
 	var hit proto.Candidate
 	n := 0
@@ -821,18 +320,18 @@ func sameElement(cands []proto.Candidate, want proto.Candidate) (proto.Candidate
 	return hit, n == 1
 }
 
-// listBox is the trigger of the type-and-pick step: the box a type or select
-// move just went into, as the page reports it afterwards, when the page is
-// waiting for one of its own suggestions to be chosen. The page's own words
-// are what decides — the box says it is expanded, or it says it opens a list
-// and options have appeared under it. Nothing here guesses from the shape of
-// the shortlist alone: a page that grew a list of its own accord is not a box
-// that has to be picked from.
+// listBox is the trigger of the type-and-pick step: the box a type just went
+// into, as the page reports it afterwards, when the page is waiting for one of
+// its own suggestions to be chosen. The page's own words are what decides —
+// the box says it is expanded, or it says it opens a list and options have
+// appeared under it. Nothing here guesses from the shape of the shortlist
+// alone: a page that grew a list of its own accord is not a box that has to be
+// picked from.
 //
 // A native <select> never reports itself expanded after being typed into, so
 // the step does not trigger for one: typing already committed the option.
 func listBox(m Move, ref string, before, after proto.Observation) (proto.Candidate, bool) {
-	if ref == "" || (m.Action != MoveType && m.Action != MoveSelect) {
+	if ref == "" || m.Action != MoveType {
 		return proto.Candidate{}, false
 	}
 	was, ok := candidateByRef(before.Candidates, ref)
@@ -859,13 +358,14 @@ func listBox(m Move, ref string, before, after proto.Observation) (proto.Candida
 	return proto.Candidate{}, false
 }
 
-// opensRatherThanTakes reports whether a type or select move named a box that
-// takes no characters at all: the page says it is not editable, and that it
-// opens something or is one of the roles a site builds out of a div and a list.
+// opensRatherThanTakes reports whether a type named a box that takes no
+// characters at all: the page says it is not editable, and that it opens
+// something or is one of the roles a site builds out of a div and a list.
 // Typing into one of those puts the characters nowhere and leaves the form
-// empty; clicking it is what a person does, and the pick step finishes the job.
+// empty; clicking it is what a person does, and the pick step finishes the
+// job.
 func opensRatherThanTakes(m Move, ref string, obs proto.Observation) bool {
-	if ref == "" || (m.Action != MoveType && m.Action != MoveSelect) {
+	if ref == "" || m.Action != MoveType {
 		return false
 	}
 	c, ok := candidateByRef(obs.Candidates, ref)
@@ -875,10 +375,10 @@ func opensRatherThanTakes(m Move, ref string, obs proto.Observation) bool {
 	if c.HasPopup != "" {
 		return true
 	}
-	// The roles a site builds a value out of a div and a list with, and the
-	// one the renfe date field is: a readonly input the accessibility tree
-	// still calls a textbox. Characters go nowhere in any of them — which is
-	// exactly what the rendering already tells the model as `click to open`.
+	// The roles a site builds a value out of a div and a list with, and a
+	// readonly input the accessibility tree still calls a textbox.
+	// Characters go nowhere in any of them — which is exactly what the
+	// rendering already tells the model as `click to open`.
 	switch strings.ToLower(strings.TrimSpace(c.Role)) {
 	case "combobox", "listbox", "textbox", "searchbox":
 		return true
@@ -886,10 +386,9 @@ func opensRatherThanTakes(m Move, ref string, obs proto.Observation) bool {
 	return false
 }
 
-// afterEffects is what a page did with a move beyond the move's own result: a
-// dialog it named, a list it opened to be picked from, a panel of controls it
-// put up without calling it anything. Each of them is a page the rest of a
-// queue was not decided on.
+// afterEffects is what a page did with an action beyond the action's own
+// result: a dialog it named, a list it opened to be picked from, a panel of
+// controls it put up without calling it anything.
 type afterEffects struct {
 	dialog bool
 	panel  bool
@@ -898,14 +397,14 @@ type afterEffects struct {
 	picking bool
 }
 
-// busy reports whether the page put something in front of the move. Nothing
+// busy reports whether the page put something in front of the action. Nothing
 // else is worth trying until it has been dealt with.
 func (fx afterEffects) busy() bool { return fx.dialog || fx.panel || fx.picking }
 
-// effectsOf reads the three off the pages either side of a move. opened says
-// the executor carried the move out as a click that opens — an open-and-pick,
-// or a type the box took nothing of — which is what makes a panel behind it
-// the move's own doing.
+// effectsOf reads the three off the pages either side of an action. opened
+// says the executor carried a type out as a click that opens — an
+// open-and-pick, or a type the box took nothing of — which is what makes a
+// panel behind it the action's own doing.
 func effectsOf(m Move, ref string, before, after proto.Observation, opened bool) afterEffects {
 	fx := afterEffects{dialog: len(newIn(after.Dialogs, before.Dialogs)) > 0}
 	if box, ok := listBox(m, ref, before, after); ok && !fx.dialog {
@@ -916,17 +415,16 @@ func effectsOf(m Move, ref string, before, after proto.Observation, opened bool)
 }
 
 // openedAPanel is the dialog guard for what a page opens without admitting to
-// a dialog at all. renfe's calendar is a div of day cells with no role and no
-// name: nothing is announced, no list of options appears, the address does not
-// change, and the whole of what happened is that controls the page did not
+// a dialog at all: a calendar that is a div of day cells with no role and no
+// name. Nothing is announced, no list of options appears, the address does
+// not change, and the whole of what happened is that controls the page did not
 // have are on it now.
 //
-// It fires on a move that worked, left the address alone and was aimed at
+// It fires on an action that left the address alone and was aimed at
 // something that opens rather than takes — an element the page says is not
-// editable, one that admits to a popup, a click on a control, or a move the
+// editable, one that admits to a popup, a click on a control, or a type the
 // executor itself turned into a click — after which the page grew controls
-// that are not a list to pick from and named no dialog. Like a dialog, what
-// the panel asks for comes before whatever was queued behind the move.
+// that are not a list to pick from and named no dialog.
 func openedAPanel(m Move, ref string, before, after proto.Observation, opened bool, fx afterEffects) bool {
 	if fx.dialog || fx.picking || ref == "" || before.URL != after.URL {
 		return false
@@ -953,15 +451,14 @@ func openedAPanel(m Move, ref string, before, after proto.Observation, opened bo
 	return false
 }
 
-// wideAfter is the shortlist bound the observation right after a move asks
-// for. A move on something that opens rather than takes — an element the page
-// says is not editable, one that admits to a popup — is the one whose result
-// is a screenful of controls that were not there before, and a month of day
-// cells is forty of them: the default 25 would cut it in half and the move
-// call that follows would be shown half a calendar. Everywhere else the
-// default stands, because every question is billed for the candidates it is
-// answered over — a navigation included, where the page that arrives is all
-// new and none of it was opened.
+// wideAfter is the shortlist bound the observation right after an action asks
+// for. An action on something that opens rather than takes — an element the
+// page says is not editable, one that admits to a popup — is the one whose
+// result is a screenful of controls that were not there before, and a month
+// of day cells is forty of them: the default 25 would cut it in half.
+// Everywhere else the default stands, because the model is billed for every
+// candidate it is shown — a navigation included, where the page that arrives
+// is all new and none of it was opened.
 func wideAfter(ref string, before proto.Observation, res proto.ActResult) int {
 	if ref == "" || res.Navigated {
 		return 0
@@ -982,9 +479,9 @@ func wideAfter(ref string, before proto.Observation, res proto.ActResult) int {
 // case it was written for: the value does not move, the form stays empty, and
 // what a person does is click the field and use what it puts on the screen.
 //
-// A select is not one of these: typing committed the option. Nor is a secret
-// field, whose value is never populated, so "unchanged" says nothing about it.
-// Nor is a move that navigated — the box is on another page now.
+// A secret field is not one of these: its value is never populated, so
+// "unchanged" says nothing about it. Nor is a type that navigated — the box is
+// on another page now.
 func retypeAsClick(m Move, ref string, before, after proto.Observation, res proto.ActResult) (proto.Candidate, bool) {
 	if m.Action != MoveType || ref == "" || res.Navigated {
 		return proto.Candidate{}, false
@@ -1000,11 +497,11 @@ func retypeAsClick(m Move, ref string, before, after proto.Observation, res prot
 	return now, true
 }
 
-// answersWithAList reports whether a type or select move is aimed at a box the
-// page says opens a list — the autocomplete whose value is one of its own
-// suggestions and not the characters typed.
+// answersWithAList reports whether a type is aimed at a box the page says
+// opens a list — the autocomplete whose value is one of its own suggestions
+// and not the characters typed.
 func answersWithAList(m Move, ref string, obs proto.Observation) bool {
-	if ref == "" || (m.Action != MoveType && m.Action != MoveSelect) {
+	if ref == "" || m.Action != MoveType {
 		return false
 	}
 	c, ok := candidateByRef(obs.Candidates, ref)
@@ -1078,32 +575,45 @@ func newOptions(before, after []proto.Candidate) []proto.Candidate {
 	return out
 }
 
+// pickResult is what the type-and-pick step came to.
+type pickResult struct {
+	// obs is the page to carry on from.
+	obs proto.Observation
+	// opts is the suggestions the box offered, for the model to choose from
+	// when nothing was picked for it.
+	opts []proto.Candidate
+	// ref and target are the option clicked, for the trace; worked says the
+	// box took its value.
+	ref, target string
+	worked      bool
+	// end is set when the click ended the run: an address off the
+	// allow-list, or the run out of time.
+	end *Result
+}
+
 // pickFrom carries out the pick: let the list finish drawing itself, ask the
 // decision model which of the page's own suggestions the request means, click
-// it, and read the page again. It returns the page to carry on from, the queue
-// carried across everything it did, the option's ref and its name for the
-// trace, and whether the box took the value.
+// it, and read the page again. Without a decision model nothing is picked: the
+// suggestions go back to the move model, which clicks one itself.
 //
 // before is the page the box was typed into, obs the page as it stands with
 // the list open, and box the box on it. Every observation it makes is read
 // around the box, so what the site says about the field arrives next to the
 // field.
-func (e *Executor) pickFrom(ctx context.Context, r *run, box proto.Candidate, before, obs proto.Observation, queue []Move) (proto.Observation, []Move, string, string, bool, error) {
+func (e *Executor) pickFrom(ctx context.Context, r *run, box proto.Candidate, before, obs proto.Observation) (pickResult, error) {
 	next, err := e.settle(ctx, r, obs, box.Ref)
 	if err != nil {
-		return obs, queue, "", "", false, err
+		return pickResult{obs: obs}, err
 	}
-	queue = rebind(queue, obs, next)
 	if b, ok := sameElement(next.Candidates, box); ok {
 		box = b
 	}
 	// What is offered is the list this box opened, not every menu item on the
-	// page: a site's navigation is made of options too, and a model offered the
-	// whole page can pick a department instead of a station. Best of all is the page saying which box each option came out of: two
-	// lists can be open at once — a trip type and a cabin class — and only one
-	// of them is the box this move was about. Failing that the suggestions are
-	// the option-like elements that were not there before; a page whose list was
-	// already drawn — empty, waiting — is offered them all.
+	// page: a site's navigation is made of options too. Best of all is the
+	// page saying which box each option came out of; failing that the
+	// suggestions are the option-like elements that were not there before; a
+	// page whose list was already drawn — empty, waiting — is offered them
+	// all.
 	opts := optionsIn(next.Candidates, box.Ref)
 	if len(opts) == 0 {
 		opts = newOptions(before.Candidates, next.Candidates)
@@ -1111,33 +621,40 @@ func (e *Executor) pickFrom(ctx context.Context, r *run, box proto.Candidate, be
 	if len(opts) == 0 {
 		opts = optionsOf(next.Candidates)
 	}
-	if len(opts) == 0 {
-		// The list went away while it was being waited for: nothing to pick,
-		// and the box holds characters the site has not taken.
-		return next, queue, "", "", false, nil
+	out := pickResult{obs: next, opts: opts}
+	if len(opts) == 0 || e.o.Decider == nil {
+		// The list went away while it was being waited for, or there is no
+		// decision model to choose: the model is told, and chooses itself.
+		return out, nil
 	}
 
 	choice, err := e.pick(ctx, r, next, box, opts)
 	if err != nil {
-		return next, queue, "", "", false, fmt.Errorf("browser: decide: %w", err)
+		return out, fmt.Errorf("browser: decide: %w", err)
 	}
 	opt, ok := candidateByRef(opts, choice)
 	if !ok {
-		return next, queue, "", "", false, nil
+		return out, nil
 	}
-	res, err := e.act(ctx, r, proto.Action{Kind: proto.ActClick, Ref: opt.Ref})
+	res, end, err := e.send(ctx, r, proto.Action{Kind: proto.ActClick, Ref: opt.Ref})
 	if err != nil {
-		return next, queue, "", "", false, err
+		return out, err
+	}
+	if end != nil {
+		out.end = end
+		return out, nil
 	}
 	if !res.OK {
-		return next, queue, "", "", false, nil
+		return out, nil
 	}
 	after, err := e.reobserve(ctx, r, box.Ref, 0)
 	if err != nil {
-		return next, queue, "", "", false, err
+		return out, err
 	}
-	queue = rebind(queue, next, after)
-	return after, queue, opt.Ref, moveTarget(Move{Action: MoveClick, Ref: opt.Ref}, next), tookTheValue(box, next, after), nil
+	return pickResult{
+		obs: after, ref: opt.Ref, target: moveTarget(Move{Action: MoveClick, Ref: opt.Ref}, next),
+		worked: tookTheValue(box, next, after),
+	}, nil
 }
 
 // tookTheValue reports whether the box ended up holding one of the page's own
@@ -1153,87 +670,9 @@ func tookTheValue(box proto.Candidate, before, after proto.Observation) bool {
 	return len(optionsOf(after.Candidates)) == 0 && after.URL == before.URL
 }
 
-// reach is the end of a run that believes it is there: the answer read off the
-// page, done reported. An extraction that came back empty is not a done task
-// with nothing to say — it is the goal not having been reached, so it goes into
-// the history and the loop carries on while there is budget for it.
-func (e *Executor) reach(ctx context.Context, r *run) (Result, bool, error) {
-	return e.reachAs(ctx, r, "read the answer off this page")
-}
-
-// reachAs is reach with the history line it leaves when the page did not
-// answer: what was tried is not the same thing when the run went to the page's
-// pixels before it ever made a move.
-func (e *Executor) reachAs(ctx context.Context, r *run, what string) (Result, bool, error) {
-	answer, err := e.extract(ctx, r)
-	// The screenshot the extraction read, if it read one, is reported once the
-	// run knows whether it is also the picture it returns.
-	read, use := r.read, shotKept
-	r.read = nil
-	defer func() { e.emitShot(ctx, r, read, use) }()
-	if ended(err) {
-		return r.result(OutcomeFailed, notesTime), true, nil
-	}
-	if errors.Is(err, errPartial) {
-		// Part of the answer is on the page: the move call is told so, and
-		// what it does about it — scroll, "show more", another tab — is its
-		// call. The move budget bounds it like anything else.
-		r.note(tried{what: what, effect: effectPartial})
-		if e.spent(r) {
-			return r.result(OutcomeFailed, outOfBudgetNotes(r)), true, nil
-		}
-		return Result{}, false, nil
-	}
-	if err != nil {
-		return Result{}, false, err
-	}
-	if strings.TrimSpace(answer) == "" {
-		r.note(tried{what: what, effect: effectNoAnswer})
-		if e.spent(r) {
-			return r.result(OutcomeFailed, outOfBudgetNotes(r)), true, nil
-		}
-		return Result{}, false, nil
-	}
-	res := r.result(OutcomeDone, r.partialNotes)
-	res.Answer = answer
-	res.Screenshot, use = e.picture(ctx, r, answer, read)
-	return res, true, nil
-}
-
-// screenIfThin is the extraction offered a page the move loop cannot work
-// on at all. A direct image URL — a chart, a scanned menu, a photograph — is
-// observed as no text and one nameless control, and the loop's only exits are
-// a move call saying "done" and a goal score: neither can happen on a page
-// with nothing on it, so the run spends its budget clicking at a picture and
-// dies stuck. So the page is read off the screen before any move, and if what
-// is on it answers the request the run is over.
-//
-// Nothing happens without a model that can look at a page, which is what keeps
-// this off every run that has no reader. One read per page: a zoom click that
-// comes back to the same picture does not pay for a second screenshot.
-func (e *Executor) screenIfThin(ctx context.Context, r *run, obs proto.Observation) (Result, bool, error) {
-	// A page that is not a web page — the blank tab a run without a start URL
-	// opens on — has nothing to read off the screen either.
-	if _, _, ok := e.reader(); !ok || !isHTTPURL(obs.URL) || !thinPage(obs) {
-		return Result{}, false, nil
-	}
-	fp := fingerprintOf(obs)
-	if r.screenedAt == fp {
-		return Result{}, false, nil
-	}
-	r.screenedAt = fp
-	e.log(r).Info("browser: the page has no text to act on; reading it off the screen")
-	return e.reachAs(ctx, r, notesTriedScreen)
-}
-
-// notesTriedScreen is what the history says when the screen was read before
-// any move and did not hold the answer: fixed words, like every other line the
-// move call is shown about itself.
-const notesTriedScreen = "read this page off the screen"
-
-// person is the takeover a move call asked for: a page that cannot be passed
-// without somebody signing in, answering a captcha or reading a code. Detached
-// runs fail fast — the Humans semantics of docs/browser.md: nobody watching, no waiting.
+// person is the takeover a blocked call asked for: a page that cannot be
+// passed without somebody signing in, answering a captcha or reading a code.
+// Detached runs fail fast: nobody watching, no waiting.
 func (e *Executor) person(ctx context.Context, r *run, why Blocker, takeovers *int) (Result, bool) {
 	e.emitBlocked(ctx, r, string(why))
 	if r.task.Detached {
@@ -1254,38 +693,22 @@ func (e *Executor) person(ctx context.Context, r *run, why Blocker, takeovers *i
 	return Result{}, true
 }
 
-// look is rung 5: one vision call for a description of what can be clicked —
-// never coordinates, because nothing a model says may drive input — turned
-// into a move whose element the decision model binds like any other.
-func (e *Executor) look(ctx context.Context, r *run, obs proto.Observation) (Move, bool) {
-	shot := e.shoot(ctx, r, ShotLook, obs)
-	if shot == nil {
-		return Move{}, false
+// offerGiveUp is what a give_up call does before the run ends: a run that
+// somebody is watching offers them the keyboard, once a takeover is left.
+// The daemon asks only while somebody watches the live view. A detached run
+// has nobody to offer it to.
+func (e *Executor) offerGiveUp(ctx context.Context, r *run, takeovers *int) bool {
+	if r.task.Detached || *takeovers >= maxTakeovers {
+		return false
 	}
-	e.emitShot(ctx, r, shot, shotKept)
-	resp, err := e.chat(ctx, e.o.VisionModel, e.o.Vision,
-		fmt.Sprintf(visionSystemFmt, oneLine(r.task.Intent, 200)), visionReserve, provider.ReasoningNone,
-		provider.Message{Role: provider.RoleUser, Parts: []provider.Part{
-			{Image: &provider.Image{MIME: "image/jpeg", Data: shot.data}},
-			{Text: "which control is it?"},
-		}})
-	if err != nil {
-		e.log(r).Info("browser: the vision rung could not look at the page")
-		return Move{}, false
+	*takeovers++
+	e.emitBlocked(ctx, r, string(BlockError))
+	if ok, err := e.o.Humans.Takeover(ctx, r.task, BlockError); err != nil || !ok {
+		return false
 	}
-	r.stats.GenerativeCall++
-	r.count(resp.Usage)
-	desc := oneLine(resp.Text, 200)
-	if desc == "" || len(obs.Candidates) == 0 {
-		return Move{}, false
-	}
-	return Move{Action: MoveClick, Describe: desc, Expect: visionExpect}, true
+	r.stats.Rungs[rungPerson]++
+	return true
 }
-
-// visionExpect is what a move the vision rung invented is judged against. The
-// description came off a screenshot, so it is page-derived and is not reused as
-// an expectation; what is expected of it is fixed words.
-const visionExpect = "the page moves on from what it was showing"
 
 // waitReleased suspends the run while a person holds the agent's takeover lock
 // (docs/browser.md: the executor makes no observation while a person is driving). It guards
@@ -1299,31 +722,27 @@ func (e *Executor) waitReleased(ctx context.Context, r *run) error {
 	return nil
 }
 
-// reobserve is the observation after an action: the same shape as the one the
-// move call was made on, because it is what the next one is made on. around is
-// the ref of the element the action was done to, so a page too long to read
-// whole is read where the action happened rather than from the top; "" when
-// there was no element.
-// max is the shortlist bound, 0 for the default: the one observation that asks
-// for more is the one right after a move that opened something.
+// reobserve is the observation after an action. around is the ref of the
+// element the action was done to, so a page too long to read whole is read
+// where the action happened rather than from the top; "" when there was no
+// element. max is the shortlist bound, 0 for the default: the one observation
+// that asks for more is the one right after an action that opened something.
 func (e *Executor) reobserve(ctx context.Context, r *run, around string, max int) (proto.Observation, error) {
-	obs, err := e.observe(ctx, r, Move{}, moveTextBytes, around, max)
+	obs, err := e.observe(ctx, r, nil, around, max)
 	if err != nil && !ended(err) {
 		return proto.Observation{}, fmt.Errorf("browser: observe: %w", err)
 	}
 	return obs, err
 }
 
-// settle is what the run does when the decision model says the page was caught
-// mid-render although Chromium considers it loaded — an XHR still out, a list
-// still filling in. It asks the browser to wait for the page to change and then
-// go quiet (proto.WaitChange), and reads it again. A page that never changes
-// costs loadWait once and is then decided on as it stands.
+// settle lets a page that has arrived catch up with an action — a list still
+// filling in — and reads it again. A page that never changes costs settleWait
+// once and is then decided on as it stands.
 func (e *Executor) settle(ctx context.Context, r *run, obs proto.Observation, around string) (proto.Observation, error) {
 	if _, err := e.waitQuiet(ctx, r, proto.WaitChange, settleWait); err != nil {
 		return obs, nil // the run is over; the caller's ctx check ends it
 	}
-	next, err := e.observeOnce(ctx, r, Move{}, moveTextBytes, around, 0)
+	next, err := e.observeOnce(ctx, r, nil, around, 0)
 	if ended(err) {
 		return obs, nil
 	}
@@ -1335,11 +754,10 @@ func (e *Executor) settle(ctx context.Context, r *run, obs proto.Observation, ar
 
 // waitQuiet hands the waiting to the browser: one proto.ActWait, which returns
 // when Chromium's lifecycle events and the document's own quiescence say the
-// page has stopped, or when loadWait has passed.
+// page has stopped, or when the bound has passed.
 //
-// It does not count against MaxSteps — nothing was done to the page, and a run
-// that waited three times has not used up three of the actions it is allowed —
-// but it is on the timeline like any other step, because a wait is the thing a
+// It does not count against MaxSteps — nothing was done to the page — but it
+// is on the timeline like any other step, because a wait is the thing a
 // person reading a slow run most needs to see.
 func (e *Executor) waitQuiet(ctx context.Context, r *run, until proto.WaitUntil, bound time.Duration) (bool, error) {
 	if err := e.waitReleased(ctx, r); err != nil {
@@ -1366,21 +784,17 @@ func (e *Executor) waitQuiet(ctx context.Context, r *run, until proto.WaitUntil,
 	return res.Quiet, nil
 }
 
-// observe asks the sidecar for the page: the shortlist a move is chosen from
-// (25 candidates, where recall stops improving — measured on real pages) and an
-// excerpt of the text, because the move call reads the page and not only its
-// controls.
+// observe asks the sidecar for the page: the shortlist (25 candidates, where
+// recall stops improving — measured on real pages) and 4 KB of the text,
+// because the model reads the page and not only its controls. hints rank the
+// shortlist; nil for none.
 //
-// A page that says it is still loading is given until maxLoadWaits × loadPoll
-// to finish before it is handed to anything that decides on it: a half-rendered
-// page is where a move is chosen from controls that are about to move and where
-// an answer is read off text that has not arrived. This is the cheap half of
-// the gate — the sidecar's own lifecycle flag, no model involved; the load
-// question of the post-move call is the half that catches what the flag cannot
-// see.
-func (e *Executor) observe(ctx context.Context, r *run, m Move, textBytes int, around string, max int) (proto.Observation, error) {
+// A page that says it is still loading is given up to maxLoadWaits waits to
+// finish before it is handed to the model: a half-rendered page is where a
+// move is chosen from controls that are about to move.
+func (e *Executor) observe(ctx context.Context, r *run, hints []string, around string, max int) (proto.Observation, error) {
 	for waits := 0; ; waits++ {
-		obs, err := e.observeOnce(ctx, r, m, textBytes, around, max)
+		obs, err := e.observeOnce(ctx, r, hints, around, max)
 		if err != nil || !obs.Loading || waits == maxLoadWaits {
 			return obs, err
 		}
@@ -1396,7 +810,7 @@ func (e *Executor) observe(ctx context.Context, r *run, m Move, textBytes int, a
 }
 
 // observeOnce is one read of the page, with no waiting of its own.
-func (e *Executor) observeOnce(ctx context.Context, r *run, m Move, textBytes int, around string, max int) (proto.Observation, error) {
+func (e *Executor) observeOnce(ctx context.Context, r *run, hints []string, around string, max int) (proto.Observation, error) {
 	if err := e.waitReleased(ctx, r); err != nil {
 		return proto.Observation{}, err
 	}
@@ -1404,9 +818,9 @@ func (e *Executor) observeOnce(ctx context.Context, r *run, m Move, textBytes in
 		max = proto.DefaultMaxCandidates
 	}
 	obs, err := e.o.Sidecar.Observe(ctx, r.task.Agent, proto.ObserveRequest{
-		Hints:         moveHints(m),
+		Hints:         hints,
 		MaxCandidates: max,
-		TextBytes:     textBytes,
+		TextBytes:     moveTextBytes,
 		TextAround:    around,
 	})
 	if err != nil {
@@ -1420,12 +834,6 @@ func (e *Executor) observeOnce(ctx context.Context, r *run, m Move, textBytes in
 	}
 	if len(obs.Candidates) > proto.MaxCandidates {
 		obs.Candidates = obs.Candidates[:proto.MaxCandidates]
-	}
-	if r.firstURL == "" && isHTTPURL(obs.URL) {
-		// Where a restart goes back to: the first web page this run ever
-		// read, which is the start URL when the task gave one and the first
-		// site it went to when it did not.
-		r.firstURL = obs.URL
 	}
 	// Every read of the page goes through here, so this is where the run's own
 	// trajectory is booked: a page it has never been at is progress, and the
@@ -1449,6 +857,12 @@ func (e *Executor) act(ctx context.Context, r *run, a proto.Action) (proto.ActRe
 	}
 	if res.URL != "" {
 		r.url = res.URL
+	}
+	if a.Kind != proto.ActWait {
+		// The fingerprint does not see the picture: a click may redraw a
+		// chart and leave everything else as it was. What was read off the
+		// screen holds only until the next thing done to the page.
+		r.screenedAt = fingerprint{}
 	}
 	r.downloads = append(r.downloads, res.Downloads...)
 	return res, nil
@@ -1476,7 +890,7 @@ func safeRole(role string) string {
 	return "other"
 }
 
-// How a run that needed a person ended, for notesNeedsPerson.
+// How a run that needed a person ended, for the notes.
 const (
 	endDetached = "this run has nobody watching"
 	endNobody   = "nobody took over in time"

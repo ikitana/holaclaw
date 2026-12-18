@@ -66,7 +66,7 @@ that report each call exactly once (`internal/event.UsageTypes`):
 | Counted | The calls |
 |---|---|
 | `model.response`, `model.error` | the agent loop's chat calls |
-| `browser.task.finished` | a whole browser run: moves, extraction, vision, recovery and its decision questions |
+| `browser.task.finished` | a whole browser run: its turns, screen reads and decision questions |
 | `guard.decision` | the guard's call |
 | `tool.result` | the taint scorer's questions about that result |
 | `context.compacted` | the summarize call |

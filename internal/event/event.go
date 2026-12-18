@@ -26,9 +26,9 @@ const (
 	BackupRestored         Type = "backup.restored" // the daemon started on the data of a backup
 	BrowserBlocked         Type = "browser.blocked" // a run hit a blocker: site not allowed, approval refused, a login, captcha or 2FA, or a give-up offered to a person
 	BrowserDownload        Type = "browser.download"
-	BrowserMove            Type = "browser.move" // one move call (plan or chat role) and the moves it proposed
+	BrowserMove            Type = "browser.move" // one turn of the browser's model (plan or chat role) and its tool calls
 	BrowserScreenshot      Type = "browser.screenshot" // one screenshot of the page was taken; never the image
-	BrowserStep            Type = "browser.step"       // one action run on the page; also waits, holds and recoveries
+	BrowserStep            Type = "browser.step"       // one action run on the page; also waits and a run held in the queue
 	BrowserTakeoverEnded   Type = "browser.takeover.ended"
 	BrowserTakeoverRequest Type = "browser.takeover.requested" // the run asks a person to drive the browser
 	BrowserTakeoverStarted Type = "browser.takeover.started"
