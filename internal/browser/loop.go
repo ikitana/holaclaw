@@ -766,6 +766,16 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 // anything but nothing. end is set when a refused approval ends the run, and
 // problem, in fixed words, when the step is not carried out.
 func (e *Executor) allow(ctx context.Context, r *run, m Move, obs proto.Observation, ref string) (RiskKind, *Result, string, error) {
+	if commits(m) && ref == "" {
+		// Enter or Space with no ref goes to whatever has the focus. When
+		// that is not on the shortlist, nothing says what the key would
+		// commit: a few Tabs may have reached a "Pay" button.
+		c, ok := target(m, obs)
+		if !ok {
+			return RiskNone, nil, "not carried out: the element with the focus is not on the page as you were shown it; give the ref of the element to press", nil
+		}
+		ref = c.Ref
+	}
 	b, err := e.bind(ctx, r, m, obs)
 	if err != nil {
 		return RiskNone, nil, "", fmt.Errorf("browser: decide: %w", err)

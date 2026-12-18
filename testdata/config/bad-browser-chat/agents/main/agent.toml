@@ -1,0 +1,6 @@
+version = 1
+tools = ["memory", "browser"]
+
+# No plan role: the chat model drives the browser, and it needs tool calls.
+[models]
+chat = "gemma"

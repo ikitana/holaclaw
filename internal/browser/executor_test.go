@@ -1506,6 +1506,29 @@ func TestTheRiskQuestionSeesTheElement(t *testing.T) {
 	}
 }
 
+// TestAKeyForAnUnseenFocusIsRefused: Enter or Space with no ref, when the
+// element with the focus is not on the shortlist, is not pressed: nothing
+// says what it would commit.
+func TestAKeyForAnUnseenFocusIsRefused(t *testing.T) {
+	r := newRig(t, nil)
+	r.searchSite()
+	r.chat.turns = []fakeTurn{
+		calls(call(t, "key", map[string]any{"key": "Enter"})),
+		calls(doneWith(t, "x")),
+	}
+
+	_ = r.run(Task{})
+	if acts := r.side.actions(); len(acts) != 0 {
+		t.Fatalf("the key was pressed: %+v", acts)
+	}
+	if n := len(r.dec.decided()); n != 0 {
+		t.Errorf("%d risk questions, want none", n)
+	}
+	if got := toolResults(r.chat.moveRequests()[1]); !strings.HasPrefix(got[0], "key Enter: not carried out") || !strings.Contains(got[0], "ref") {
+		t.Errorf("the result: %q", got[0])
+	}
+}
+
 // TestASecretFieldTakesWhatIsTyped: a type into a card field changes nothing
 // the page shows, and is not a failure for it.
 func TestASecretFieldTakesWhatIsTyped(t *testing.T) {

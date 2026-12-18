@@ -177,7 +177,10 @@ func diffOf(before, after proto.Observation) diff {
 		}
 	}
 	d.New = countNew(after.Candidates)
-	d.Text = before.Text != after.Text
+	// The text counts only when both observations hold the whole of it: a
+	// cut one is a window that moves with the element acted on, and two
+	// windows of the same page differ though nothing changed.
+	d.Text = !before.Truncated && !after.Truncated && before.Text != after.Text
 	d.Nothing = fingerprintOf(before) == fingerprintOf(after) && !d.Text
 	return d
 }
@@ -854,6 +857,12 @@ func (e *Executor) act(ctx context.Context, r *run, a proto.Action) (proto.ActRe
 	}
 	if res.URL != "" {
 		r.url = res.URL
+	}
+	if a.Kind != proto.ActWait {
+		// The fingerprint does not see the picture: a click may redraw a
+		// chart and leave everything else as it was. What was read off the
+		// screen holds only until the next thing done to the page.
+		r.screenedAt = fingerprint{}
 	}
 	r.downloads = append(r.downloads, res.Downloads...)
 	return res, nil

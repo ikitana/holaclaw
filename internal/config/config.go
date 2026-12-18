@@ -956,6 +956,15 @@ func checkBrowserTool(cfg *Config, ps *Problems) {
 				at(path.Join("agents", name, FileAgent), ps).add(CodeMissingRequired, "tools",
 					fmt.Sprintf("agent %q lists tool %q but the browser is off", name, t),
 					"add a [browser] table to config.toml, or set $HOLACLAW_BROWSER_ENABLED=true")
+			case tool == "browser.do" && a.Models.Plan == "":
+				// With no plan role the chat model drives the browser, and its
+				// moves are tool calls (docs/browser.md). A plan model without
+				// them is checkRoles' to report.
+				if m, ok := cfg.Models[a.Models.Chat]; ok && !m.Tools {
+					at(path.Join("agents", name, FileAgent), ps).add(CodeBadValue, "models.chat",
+						fmt.Sprintf("agent %q lists tool %q but its chat model %q does not support tool calls", name, t, m.Name),
+						"set tools = true on the model, or set a plan role with a model that has it")
+				}
 			}
 		}
 	}

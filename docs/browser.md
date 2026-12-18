@@ -177,11 +177,11 @@ browser is off, or in an agent that turned it off, is a config error. `decide` m
 `plan` and `vision` a chat model. The roles are in [models.md](models.md#4-roles).
 
 The model that drives the browser does it with tool calls (§4). It is the
-`plan` model, or the `chat` model when there is no `plan` role. The `chat`
-model already needs `tools = true` to call `browser.do`, so nothing changes
-for it. A `plan` model needs `tools = true` too: `holaclaw check` reports one
+`plan` model, or the `chat` model when there is no `plan` role. Either way,
+that model needs `tools = true`. `holaclaw check` reports a `plan` model
 without it as a config error, and the browser never falls back to the `chat`
-model in its place.
+model in its place. It also reports an agent that lists `browser.do` with no
+`plan` role and a `chat` model without `tools = true`.
 
 `holaclaw check` covers the browser when it is on:
 
@@ -323,9 +323,10 @@ is shown it.
 A page with almost no text, such as a direct image URL or a chart, is read
 off a screenshot when the agent has a model that can see: the `vision` role,
 or a `chat` model with `vision = true`. What it read is shown with the page,
-inside the fence. The screenshot is taken once per page, and the same reading
-comes back each time the page is shown again. Without such a model the page is
-shown as it is.
+inside the fence. The same reading comes back each time the page is shown
+again, until the run does something to it other than wait. After that, a new
+screenshot is read, since a click can redraw a chart. Without such a model the
+page is shown as it is.
 
 ### The tools
 
@@ -385,7 +386,8 @@ with the page's own words inside the fence:
 - what changed: a new address or title, a dialog that opened or closed, what
   the page now says or no longer says, a field marked invalid or no longer
   invalid, the elements that appeared, went away or hold something else, or
-  only the page's text;
+  only the page's text. The text counts only on a page short enough to be
+  shown whole;
 - the suggestion the browser picked for a box, or the suggestions to click;
 - that Enter was held back in a box that offers a list;
 - the files it saved, by name;
@@ -496,13 +498,20 @@ element the step acts on, or the focused element for a key, and the dialogs
 and alerts on the page. It answers `none`, `purchase`, `send` (posts,
 messages, emails, forms to people), `delete` (deletes or cancels something)
 or `account` (credentials or account settings). An answer it can't read fails
-the call, and nothing is done. Anything but `none` is a step approval of the
-`browser.do` call ([security.md](security.md#step-approvals)), so every
-channel and app shows it. The approval reads in fixed words, the class, the
-action and the ref, never an element's name or a typed value:
+the call, and nothing is done.
+
+Enter or Space with no ref goes to the focused element. When that element is
+not among the ones the model was shown, the key is not pressed, and the model
+is asked for a ref.
+
+Anything but `none` is a step approval of the `browser.do` call
+([security.md](security.md#step-approvals)), so every channel and app shows
+it. The approval reads in fixed words: the class, the action, the key for a
+key press, and the ref. It never shows an element's name or a typed value:
 
 ```
 browser: a move classified purchase: click on g4r2
+browser: a move classified purchase: key Space on g4r7
 ```
 
 A step is answered `once` or deny, so every risky step asks again. A denied

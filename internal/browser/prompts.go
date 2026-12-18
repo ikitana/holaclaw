@@ -396,10 +396,15 @@ func describeMove(m Move) string {
 }
 
 // riskSummary is the sentence an approval shows: this package's fixed words
-// plus the move's action and the ref — never a candidate's name and never a
-// typed value.
+// plus the move's action, the key it presses and the ref — never a
+// candidate's name and never a typed value. A key's ref is the element with
+// the focus when the move named none.
 func riskSummary(m Move, kind RiskKind, ref string) string {
 	s := "browser: a move classified " + string(kind) + ": " + string(m.Action)
+	if m.Action == MoveKey && m.Value != "" {
+		// A key's value is the name of a key, checked against moveKeys.
+		s += " " + m.Value
+	}
 	if ref != "" {
 		s += " on " + ref
 	}

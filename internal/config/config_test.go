@@ -883,6 +883,25 @@ func TestBrowserToolWithoutTable(t *testing.T) {
 	}
 }
 
+// TestBrowserToolChatWithoutTools: with no plan role the chat model drives the
+// browser with tool calls, so an agent that lists browser.do needs one that
+// makes them.
+func TestBrowserToolChatWithoutTools(t *testing.T) {
+	ps, _ := codes(t, "bad-browser-chat")
+	if len(ps) != 1 {
+		t.Fatalf("problems = %v, want exactly 1", ps)
+	}
+	p := ps[0]
+	if p.Code != CodeBadValue || p.File != "agents/main/agent.toml" || p.Key != "models.chat" {
+		t.Fatalf("problem = %s", p)
+	}
+	for _, want := range []string{"browser", "gemma", "tools = true", "plan"} {
+		if !strings.Contains(p.Message+p.Hint, want) {
+			t.Errorf("message/hint = %q / %q, want it to mention %q", p.Message, p.Hint, want)
+		}
+	}
+}
+
 func TestResolveEnv(t *testing.T) {
 	t.Setenv("HOLACLAW_TEST_KEY", "s3cret")
 	got, err := ResolveEnv("env:HOLACLAW_TEST_KEY")

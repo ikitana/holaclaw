@@ -240,9 +240,9 @@ type run struct {
 	// emptyCheckURL is the start URL the run opened, kept only long enough for
 	// the fail-fast on the first observation; "" once that check has run.
 	emptyCheckURL string
-	// screenedAt is the last page read off the screen: one read per page, so
-	// a click that comes back to the same picture does not pay for a second
-	// screenshot.
+	// screenedAt is the last page read off the screen, until the next action
+	// other than a wait: the same page shown again does not pay for a second
+	// screenshot, and one that something was done to does.
 	screenedAt fingerprint
 	// screened is what that read found, shown again with the same page.
 	screened string

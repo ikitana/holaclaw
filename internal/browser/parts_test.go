@@ -151,6 +151,19 @@ func TestDiffIsWhatChanged(t *testing.T) {
 	if !same.Nothing || !containsFold(same.render(), "nothing") {
 		t.Errorf("an unchanged page renders as %q", same.render())
 	}
+
+	// The whole text of a short page counts; two windows of a long one,
+	// which move with the element acted on, do not.
+	short, edited := before, before
+	short.Text, edited.Text = "Total: 3", "Total: 4"
+	if d := diffOf(short, edited); d.Nothing || !d.Text {
+		t.Errorf("a changed short page: Nothing=%t Text=%t", d.Nothing, d.Text)
+	}
+	top, around := short, edited
+	top.Truncated, around.Truncated = true, true
+	if d := diffOf(top, around); !d.Nothing || d.Text {
+		t.Errorf("two windows of a long page: Nothing=%t Text=%t", d.Nothing, d.Text)
+	}
 }
 
 // TestDiffIsCapped: a page that replaced two hundred rows has said "it
@@ -267,6 +280,10 @@ func TestRiskSummaryCarriesNoPageText(t *testing.T) {
 	s := riskSummary(Move{Action: MoveType, Ref: "r1", Value: "4111 1111 1111 1111", Submit: true}, RiskPurchase, "r1")
 	if !strings.Contains(s, "purchase") || !strings.Contains(s, "r1") || strings.Contains(s, "4111") {
 		t.Errorf("summary %q", s)
+	}
+	// A key says which key, and which element has the focus.
+	if s := riskSummary(Move{Action: MoveKey, Value: "Space"}, RiskPurchase, "r3"); s != "browser: a move classified purchase: key Space on r3" {
+		t.Errorf("a key's summary %q", s)
 	}
 }
 
@@ -452,9 +469,10 @@ func TestACutPageSaysSo(t *testing.T) {
 }
 
 // TestAPageReadOffTheScreenIsReadOnce: shown again, the same page brings back
-// what was read of it, with no second screenshot.
+// what was read of it, with no second screenshot, until something is done to
+// it: a click may redraw a chart and leave everything else as it was.
 func TestAPageReadOffTheScreenIsReadOnce(t *testing.T) {
-	vision := &fakeChat{replies: []string{"April is the tallest"}}
+	vision := &fakeChat{replies: []string{"April is the tallest", "May is the tallest"}}
 	rg := newRig(t, func(o *Options) { o.Vision, o.VisionModel = vision, provider.Model{Name: "vision"} })
 	rg.side.shot = []byte{0xff}
 	r := &run{task: Task{Agent: "muse", Intent: "x"}, track: newTrack()}
@@ -466,6 +484,20 @@ func TestAPageReadOffTheScreenIsReadOnce(t *testing.T) {
 	}
 	if n := rg.side.screenshots(); n != 1 {
 		t.Errorf("%d screenshots, want one", n)
+	}
+
+	ctx := context.Background()
+	if _, err := rg.exec.act(ctx, r, proto.Action{Kind: proto.ActWait}); err != nil {
+		t.Fatal(err)
+	}
+	if got := rg.exec.screenRead(ctx, r, obs); got != "April is the tallest" || rg.side.screenshots() != 1 {
+		t.Errorf("after a wait: %q, %d screenshots", got, rg.side.screenshots())
+	}
+	if _, err := rg.exec.act(ctx, r, proto.Action{Kind: proto.ActScroll, DeltaY: 600}); err != nil {
+		t.Fatal(err)
+	}
+	if got := rg.exec.screenRead(ctx, r, obs); got != "May is the tallest" || rg.side.screenshots() != 2 {
+		t.Errorf("after a scroll: %q, %d screenshots", got, rg.side.screenshots())
 	}
 }
 
