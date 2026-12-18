@@ -229,7 +229,7 @@ has.
 |---|---|
 | **Step limit** | After `max_steps` steps (12 by default), the agent must answer. If it still has not answered after 4 more tries, the reply is *"Sorry, I have nothing to add."* |
 | **Repeated calls** | A call with the same tool and arguments as two earlier calls is not run. If it happens again, the agent must answer. |
-| **Bad calls** | After 3 bad tool calls in a row, the agent must answer. |
+| **Bad calls** | After 3 bad tool calls in a row, the agent must answer. A call that the model's provider refuses counts too. |
 | **Saved skill** | After `skill.save` succeeds, the agent must answer. |
 
 A scheduled task can set a lower step limit for its runs, never a higher one.
