@@ -472,6 +472,10 @@ func (e *Executor) call(ctx context.Context, r *run, c *conv, cur *proto.Observa
 			out.text, out.stop = "failed: kind must be login, captcha or 2fa", stopFailed
 			return out, nil
 		}
+		if why == BlockCaptcha {
+			if cleared, err := e.challengeCleared(ctx, r, cur, &out); err != nil || cleared || out.end != nil {
+				return out, err
+			}		}
 		res, cont := e.person(ctx, r, why, takeovers)
 		if !cont {
 			out.end = &res
@@ -495,6 +499,46 @@ func (e *Executor) call(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	}
 	out.move = m
 	return e.move(ctx, r, c, cur, m, out)
+}
+
+// challengeCleared waits on a captcha the model reported, before the run ends
+// or asks a person: a "checking your browser" page clears by itself in a few
+// seconds. Nothing on the challenge is acted on. The browser waits for the
+// page to change, up to challengeWaits times, and the page has moved on when
+// its address or title is no longer the challenge's. Then the model is shown
+// it, and cleared is true. A challenge that wants an answer never moves on, and
+// the run goes on to blocked.
+func (e *Executor) challengeCleared(ctx context.Context, r *run, cur *proto.Observation, out *callOut) (bool, error) {
+	e.log(r).Info("browser: waiting for the challenge to clear by itself")
+	for range challengeWaits {
+		_, err := e.waitQuiet(ctx, r, proto.WaitChange, challengeWait)
+		if err == nil {
+			err = ctx.Err()
+		}
+		if ended(err) {
+			res := r.result(OutcomeFailed, notesTime)
+			out.end = &res
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("browser: wait: %w", err)
+		}
+		next, err := e.reobserve(ctx, r, "", 0)
+		if ended(err) {
+			res := r.result(OutcomeFailed, notesTime)
+			out.end = &res
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if next.URL != cur.URL || next.Title != cur.Title {
+			*cur = next
+			out.text, out.changed, out.stop = "not run: the challenge cleared by itself; look at the page it led to", true, stopPage
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // handedBack is the page after a person got the browser past something and

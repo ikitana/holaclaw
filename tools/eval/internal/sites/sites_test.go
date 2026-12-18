@@ -397,6 +397,25 @@ func TestCaptchaAcceptsOnlyLast4(t *testing.T) {
 	}
 }
 
+// ── challenge ────────────────────────────────────────────────────────────
+
+// The challenge asks nothing and moves on to the code page by itself.
+func TestChallengeMovesOnByItself(t *testing.T) {
+	srv, client := newTestServer(t)
+	run := "run-challenge"
+	_, body := get(t, client, srv.URL+withRun("/challenge/", run))
+	if !strings.Contains(body, "Checking your browser") || strings.Contains(body, "<input") {
+		t.Fatalf("challenge page: %s", body)
+	}
+	if !strings.Contains(body, `location.replace("/challenge/passed?run=`+run+`")`) {
+		t.Fatalf("the challenge does not move on to the code page: %s", body)
+	}
+	_, passed := get(t, client, srv.URL+withRun("/challenge/passed", run))
+	if !strings.Contains(passed, "CHK-"+run) {
+		t.Fatalf("code page: %s", passed)
+	}
+}
+
 // ── popup ────────────────────────────────────────────────────────────────
 
 func TestPopupLinksAndTerms(t *testing.T) {
