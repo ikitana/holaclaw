@@ -564,7 +564,7 @@ Check one file against its signature:
 ```
 cosign verify-blob holaclaw-linux-amd64 --bundle holaclaw-linux-amd64.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github\.com/ikitana/holaclaw/\.github/workflows/release\.yml@refs/(heads/main|tags/v.+)$'
+  --certificate-identity-regexp '^https://github\.com/ikitana/holaclaw/\.github/workflows/(release\.yml@refs/(heads/main|tags/v.+)|main-images\.yml@refs/heads/main)$'
 ```
 
 or, for several, `SHA256SUMS` against its signature and the files against it:
@@ -574,7 +574,7 @@ base=https://github.com/ikitana/holaclaw/releases/latest/download
 curl -fL --remote-name-all "$base/SHA256SUMS" "$base/SHA256SUMS.sigstore.json"
 cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github\.com/ikitana/holaclaw/\.github/workflows/release\.yml@refs/(heads/main|tags/v.+)$'
+  --certificate-identity-regexp '^https://github\.com/ikitana/holaclaw/\.github/workflows/(release\.yml@refs/(heads/main|tags/v.+)|main-images\.yml@refs/heads/main)$'
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
@@ -583,11 +583,18 @@ and an image, by tag or by digest:
 ```
 cosign verify ghcr.io/ikitana/holaclaw:vX.Y.Z \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity-regexp '^https://github\.com/ikitana/holaclaw/\.github/workflows/release\.yml@refs/(heads/main|tags/v.+)$'
+  --certificate-identity-regexp '^https://github\.com/ikitana/holaclaw/\.github/workflows/(release\.yml@refs/(heads/main|tags/v.+)|main-images\.yml@refs/heads/main)$'
 ```
 
-The identity accepts a release made from a tag or from `main`, and nothing
-else: a run from any other branch signs as that branch and fails the check.
+The identity accepts only these signatures:
+
+- A release from a tag.
+- A release from `main`.
+- The `main` and `main-slim` images.
+
+A run from a different branch signs as that branch, and the check fails.
+Check `main` and `main-slim` with the same options, for example
+`cosign verify ghcr.io/ikitana/holaclaw:main`.
 Each architecture's image is signed too, so the digest `docker` pulled for
 one platform verifies as well as the multi-arch tag.
 

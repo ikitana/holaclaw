@@ -26,8 +26,16 @@ Every tag is a multi-arch image, for `linux/amd64` and `linux/arm64`.
 | `vX.Y.Z` | a release, with the browser |
 | `slim` | `latest` without Chromium and Xvfb, and so without the browser |
 | `vX.Y.Z-slim` | a release without the browser |
+| `main` | the newest commit on `main`, with the browser |
+| `main-slim` | `main` without the browser |
 
-Every image of a release is signed; `cosign verify` checks one, as
+`main` and `main-slim` follow the `main` branch. They move with each commit
+that gets to `main`. They are not a release, and they can break. Use them to
+try a change before its release. For a setup that must work, use a release
+tag.
+
+Each image of a release has a signature. `main` and `main-slim` have a
+signature too. `cosign verify` checks an image, as
 [security.md](../security.md#verifying-a-release) shows.
 
 ## Run it

@@ -115,8 +115,8 @@ workflow from `main` with the tag as its input. The workflow has three jobs.
    heading and without the list of changes. A release with no release notes
    has no such file. Tools that show the notes of several releases read it,
    as the bump of holaclaw in `holaclaw-desktop` does.
-4. Builds and pushes the container images to `ghcr.io`, tagged `v1.3.0` and
-   `v1.3.0-slim`.
+4. Builds and pushes the container images to `ghcr.io`
+   (`scripts/container-images.sh`), tagged `v1.3.0` and `v1.3.0-slim`.
 
 ### `sign`
 
@@ -129,6 +129,10 @@ verifies the signatures, and uploads them. It builds nothing.
    the `release-notes` artifact as its notes (`gh release create
    --notes-file`).
 2. Moves the `latest` and `slim` image tags to the new images.
+
+Only a release moves `latest` and `slim`. For each push to `main`, the
+`main-images` workflow also builds, signs and pushes images. It tags them
+`main` and `main-slim` only.
 
 The releases page on GitHub is the changelog: the repository keeps no
 `CHANGELOG.md`. The notes of a published release are edited there. That does
@@ -162,3 +166,5 @@ A tag with a suffix, such as `v1.3.0-rc1`, is published as a pre-release.
 | `scripts/release-notes-test.sh` | tests of both scripts, run by `just release-notes-test` |
 | `.github/workflows/subjects.yml` | runs `scripts/subjects.sh` on every PR |
 | `.github/workflows/release.yml` | builds, signs and publishes a release |
+| `.github/workflows/main-images.yml` | builds, signs and tags the `main` and `main-slim` images |
+| `scripts/container-images.sh` | builds the container images and pushes them by digest, for the two workflows |
