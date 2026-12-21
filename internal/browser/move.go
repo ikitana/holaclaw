@@ -39,6 +39,8 @@ var moveTools = []provider.ToolSpec{
 		`{"ref":{"type":"string"},"text":{"type":"string"},"submit":{"type":"boolean"}}`, "ref", "text"),
 	toolSpec(string(MoveKey), "Press one key, on an element or on the page.",
 		`{"key":{"type":"string","enum":`+jsonList(moveKeys)+`},"ref":{"type":"string"}}`, "key"),
+	toolSpec(string(MoveSelect), "Choose an option in a list box by its text.",
+		`{"ref":{"type":"string"},"option":{"type":"string"}}`, "ref", "option"),
 	toolSpec(string(MoveScroll), "Scroll the page, or an element, down or up.",
 		`{"direction":{"type":"string","enum":["down","up"]},"ref":{"type":"string"}}`),
 	toolSpec(string(MoveBack), "Go back one page.", `{}`),
@@ -77,7 +79,8 @@ type callArgs struct {
 	Ref        string `json:"ref"`
 	Text       string `json:"text"`
 	Submit     bool   `json:"submit"`
-	Key        string `json:"key"`
+	Option     string `json:"option"`
+	Key       string `json:"key"`
 	Direction  string `json:"direction"`
 	URL        string `json:"url"`
 	Query      string `json:"query"`
@@ -110,6 +113,8 @@ func moveOf(name string, a callArgs) (Move, string) {
 		m = Move{Action: MoveClick, Ref: strings.TrimSpace(a.Ref)}
 	case MoveType:
 		m = Move{Action: MoveType, Ref: strings.TrimSpace(a.Ref), Value: a.Text, Submit: a.Submit}
+	case MoveSelect:
+		m = Move{Action: MoveSelect, Ref: strings.TrimSpace(a.Ref), Value: strings.TrimSpace(a.Option)}
 	case MoveKey:
 		// A key press is a word of a closed set, not text: the canonical
 		// spelling is what survives, so nothing the page or the model wrote
@@ -144,6 +149,9 @@ func moveOf(name string, a callArgs) (Move, string) {
 	}
 	if m.Action == MoveType && m.Value == "" {
 		return m, "there is nothing to type"
+	}
+	if m.Action == MoveSelect && m.Value == "" {
+		return m, "an option to choose is needed"
 	}
 	return m, ""
 }
@@ -197,7 +205,7 @@ func giveUpWhy(s string) string {
 // needsElement reports whether a move acts on one element and cannot be
 // carried out without it.
 func needsElement(m Move) bool {
-	return m.Action == MoveClick || m.Action == MoveType
+	return m.Action == MoveClick || m.Action == MoveType || m.Action == MoveSelect
 }
 
 // actionFor maps one move and the ref it was resolved to onto the closed
@@ -218,6 +226,8 @@ func actionFor(m Move, ref string) proto.Action {
 			dy = -scrollDelta
 		}
 		return proto.Action{Kind: proto.ActScroll, Ref: ref, DeltaY: dy}
+	case MoveSelect:
+		return proto.Action{Kind: proto.ActSelect, Ref: ref, Text: m.Value}
 	case MoveBack:
 		return proto.Action{Kind: proto.ActBack}
 	case MoveWait:

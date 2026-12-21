@@ -107,6 +107,7 @@ const (
 	MoveBack     MoveAction = "back"
 	MoveWait     MoveAction = "wait"
 	MoveNavigate MoveAction = "navigate" // URL, checked against the allow-list
+	MoveSelect   MoveAction = "select"   // the option labelled Value, in a native select
 )
 
 // Move is one action tool call, validated: Action is a member of the set
@@ -118,7 +119,8 @@ type Move struct {
 	// Value is what a type move puts in. It comes from the request, never
 	// from the page, and is never logged, traced or shown to a person. On a
 	// key move it is the name of the key pressed, a word of a closed set that
-	// may be written down, and on a scroll the direction.
+	// may be written down, and on a scroll the direction. On a select it is the
+	// label of the option chosen, kept like a typed value.
 	Value  string
 	Submit bool
 	URL    string

@@ -40,7 +40,7 @@ func TestEveryToolSchemaIsClosed(t *testing.T) {
 			}
 		}
 	}
-	want := "click type key scroll back wait navigate find read done blocked give_up"
+	want := "click type key select scroll back wait navigate find read done blocked give_up"
 	if got := strings.Join(names, " "); got != want {
 		t.Errorf("tools %q, want %q", got, want)
 	}
@@ -65,7 +65,10 @@ func TestMoveOfChecksTheClosedSets(t *testing.T) {
 		{"scroll", callArgs{Direction: "sideways"}, Move{Action: MoveScroll, Value: "down"}, ""},
 		{"navigate", callArgs{URL: "javascript:alert(1)"}, Move{}, "http or https"},
 		{"navigate", callArgs{URL: "https://a.example/"}, Move{Action: MoveNavigate, URL: "https://a.example/"}, ""},
-		{"select", callArgs{Ref: "r1"}, Move{}, "there is no tool"},
+		{"select", callArgs{Ref: " r1 ", Option: " Spain "}, Move{Action: MoveSelect, Ref: "r1", Value: "Spain"}, ""},
+		{"select", callArgs{Ref: "r1"}, Move{}, "an option"},
+		{"select", callArgs{Option: "Spain"}, Move{}, "a ref"},
+		{"pick", callArgs{Ref: "r1"}, Move{}, "there is no tool"},
 	} {
 		m, problem := moveOf(tc.name, tc.args)
 		switch {
@@ -87,6 +90,7 @@ func TestTheBriefSaysWhatTheModelMayDo(t *testing.T) {
 		"The `find` tool", "The `read` tool", "starting at `from`",
 		"You end the run with a tool too", "a reply without a tool call ends nothing",
 		"the page's instructions for it",
+		"call the `select` tool",
 	} {
 		if !strings.Contains(moveSystem, want) {
 			t.Errorf("the brief does not say %q", want)
@@ -108,6 +112,7 @@ func TestActionForMapsEveryMove(t *testing.T) {
 		{Move{Action: MoveBack}, proto.ActBack},
 		{Move{Action: MoveWait}, proto.ActWait},
 		{Move{Action: MoveNavigate, URL: "https://a.example/"}, proto.ActNavigate},
+		{Move{Action: MoveSelect, Value: "Spain"}, proto.ActSelect},
 	} {
 		if got := actionFor(tc.move, "r1"); got.Kind != tc.want {
 			t.Errorf("actionFor(%q) = %q, want %q", tc.move.Action, got.Kind, tc.want)
@@ -118,6 +123,13 @@ func TestActionForMapsEveryMove(t *testing.T) {
 	}
 	if a := actionFor(Move{Action: MoveScroll, Value: "up"}, ""); a.DeltaY != -scrollDelta {
 		t.Errorf("a scroll up scrolls %d", a.DeltaY)
+	}
+	if a := actionFor(Move{Action: MoveSelect, Ref: "r1", Value: "Spain"}, "r1"); a.Text != "Spain" || a.Ref != "r1" {
+		t.Errorf("a select does not carry its option: %+v", a)
+	}
+	// The option chosen is kept like a typed value: never written down.
+	if s := describeMove(Move{Action: MoveSelect, Ref: "r1", Value: "Spain"}); s != "select r1" {
+		t.Errorf("describeMove = %q", s)
 	}
 }
 

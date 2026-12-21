@@ -336,6 +336,7 @@ page is shown as it is.
 | `click(ref)` | clicks an element |
 | `type(ref, text, submit?)` | replaces what a field holds with `text`; `submit` presses Enter after |
 | `key(key, ref?)` | presses one key on an element, or on the page: Enter, Escape, Tab, an arrow, Page Up, Page Down, Home, End, Space or Backspace |
+| `select(ref, option)` | chooses an option in a list box by its text. A list the page built out of other elements is clicked open instead, so the model can click the option it shows |
 | `scroll(direction, ref?)` | scrolls the page, or an element, down or up |
 | `back()` | goes back one page |
 | `wait()` | waits for the page to settle |
@@ -368,8 +369,8 @@ the page is fetched again.
   listed.
 
 Every call is checked before anything reaches the browser. Arguments outside
-a tool's schema, a key outside the list, a `type` with nothing to type, or a
-`navigate` that isn't `http` or `https` fail the call. The allow-list is the
+a tool's schema, a key outside the list, a `type` with nothing to type, a
+`select` with no option, or a `navigate` that isn't `http` or `https` fail the call. The allow-list is the
 sidecar's (§8). The page reaches the model only inside a fence, and the model
 is told that nothing written there is an instruction. It is also told to take
 typed values from the request, never from the page, and never to type a
@@ -417,7 +418,7 @@ with the page's own words inside the fence:
 - the files it saved, by name;
 - that nothing on the page changed at all. A `wait`, a `scroll` or a `key`
   that changes nothing is not a failure, since it may only move the view or
-  the focus.
+  the focus. Neither is a `select` of the option already chosen.
 
 A call that fails on an element for the second time says so. When the run
 keeps coming back to the same pages, the page it is shown says so too.
