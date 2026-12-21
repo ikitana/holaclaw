@@ -246,6 +246,15 @@ type run struct {
 	screenedAt fingerprint
 	// screened is what that read found, shown again with the same page.
 	screened string
+	// plain is the latest read that no hints ranked, and ranked says the
+	// latest read was one that hints did: a find's, or a stale ref looked for
+	// again. What an action changed is compared with plain, so a shortlist
+	// ranked by a find's words is not mistaken for elements that went away.
+	plain  proto.Observation
+	ranked bool
+	// extra is the element plain holds past its cap, by elementKey: the one
+	// the action before it acted on, which the next read does not keep.
+	extra string
 }
 
 // progress books the run getting somewhere, which is the only thing that buys

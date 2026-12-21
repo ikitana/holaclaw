@@ -234,6 +234,7 @@ error.
 | `internal/provider` | the provider contract; `openaicompat`, `responses`, `codex`, `decisions`, `images`, `wire` implement it |
 | `internal/media` | attachments towards the model: descriptions, transcripts, inlined documents |
 | `internal/tool` | the tool contract, the policy gate; `tools` holds the built-in tools |
+| `internal/markdown` | HTML to markdown, for `fetch` and the browser's `read` |
 | `internal/approval` | approvals and grants |
 | `internal/guard`, `internal/taint` | the guard model and the taint scorer |
 | `internal/memory` | the memory contract and its SQLite implementation |

@@ -423,13 +423,14 @@ func TestAStaleRefThatIsGoneFailsClearly(t *testing.T) {
 		calls(clickOn(t, "r2")),
 		calls(clickOn(t, "r1")),
 		calls(clickOn(t, "g9r9")),
+		calls(call(t, "scroll", map[string]any{"direction": "down"})),
 		calls(doneWith(t, "12 EUR")),
 	}
 
 	if res := r.run(Task{}); res.Outcome != OutcomeDone {
 		t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
 	}
-	if acts := acted(r); len(acts) != 1 {
+	if acts := acted(r); len(acts) != 2 || acts[1].Kind != proto.ActScroll {
 		t.Fatalf("actions %+v: a stale ref was acted on", acts)
 	}
 	results := toolResults(r.chat.moveRequests()[3])
@@ -440,9 +441,11 @@ func TestAStaleRefThatIsGoneFailsClearly(t *testing.T) {
 		t.Errorf("the unknown ref's result: %q", results[2])
 	}
 	// The element was looked for on a fresh observation, ranked by its name.
+	// The lookup failed, so the page was read again as it is: the reads after
+	// it, the scroll's on the same page included, are ranked by nothing.
 	hints := r.side.hints
-	if len(hints) == 0 || !strings.Contains(strings.Join(hints[len(hints)-1], " "), "search") {
-		t.Errorf("hints %v: no fresh observation by the element's name", hints)
+	if len(hints) != 5 || !strings.Contains(strings.Join(hints[2], " "), "search") || hints[3] != nil || hints[4] != nil {
+		t.Errorf("hints %q: want the lookup's read ranked by the name, and none after it", hints)
 	}
 }
 

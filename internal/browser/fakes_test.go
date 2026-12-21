@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -94,6 +96,8 @@ type fakeSidecar struct {
 	html       map[string]string
 	contentErr error
 	reads      int
+	// cut says every document is longer than the sidecar serves.
+	cut bool
 	// loading is how many of the next observations report a page that is
 	// still coming up.
 	loading int
@@ -126,6 +130,12 @@ type fakeSidecar struct {
 	// characters. A real one would swallow them and leave the field empty; the
 	// executor is supposed to click instead, so the list stays empty.
 	mistyped []string
+
+	// drift is an address the page goes to by itself, a redirect no action
+	// asked for, once driftAt reads of the page (observations and documents)
+	// have been made.
+	drift   string
+	driftAt int
 
 	opens    int
 	freshes  int
@@ -180,6 +190,7 @@ func (f *fakeSidecar) observedURLs() []string {
 func (f *fakeSidecar) Observe(_ context.Context, _ string, req proto.ObserveRequest) (proto.Observation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.drifts()
 	f.observes++
 	f.hints = append(f.hints, req.Hints)
 	f.textAsk = append(f.textAsk, req.TextBytes)
@@ -192,10 +203,29 @@ func (f *fakeSidecar) Observe(_ context.Context, _ string, req proto.ObserveRequ
 		base = f.shown
 	}
 	cands := append(append([]proto.Candidate(nil), base...), f.grown...)
+	// The elements whose name holds a hint go first, like the real ranking.
+	hinted := func(c proto.Candidate) bool {
+		for _, h := range req.Hints {
+			if strings.Contains(strings.ToLower(c.Name), h) {
+				return true
+			}
+		}
+		return false
+	}
+	sort.SliceStable(cands, func(i, j int) bool { return hinted(cands[i]) && !hinted(cands[j]) })
 	// The shortlist is capped where the caller asked, like the real one: how
 	// many candidates a question is answered over is the caller's to choose.
 	if req.MaxCandidates > 0 && len(cands) > req.MaxCandidates {
-		cands = cands[:req.MaxCandidates]
+		// The element the last move acted on is kept past the cut, like the
+		// real one.
+		kept := cands[:req.MaxCandidates:req.MaxCandidates]
+		for _, c := range cands[req.MaxCandidates:] {
+			if req.TextAround != "" && c.Ref == req.TextAround {
+				kept = append(kept, c)
+				break
+			}
+		}
+		cands = kept
 	}
 	for i := range cands {
 		// A secret field's value is never read, as the sidecar leaves it out.
@@ -380,11 +410,26 @@ func (f *fakeSidecar) Screenshot(context.Context, string) ([]byte, error) {
 func (f *fakeSidecar) Content(context.Context, string) (proto.Content, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.drifts()
 	f.reads++
 	if f.contentErr != nil {
 		return proto.Content{}, f.contentErr
 	}
-	return proto.Content{URL: f.url, Title: f.pages[f.url].title, HTML: f.html[f.url]}, nil
+	doc, ok := f.html[f.url]
+	if !ok {
+		// A page given no document of its own is its text, a paragraph a line.
+		for _, line := range strings.Split(f.pages[f.url].text, "\n") {
+			doc += "<p>" + html.EscapeString(line) + "</p>"
+		}
+	}
+	return proto.Content{URL: f.url, Title: f.pages[f.url].title, HTML: doc, Truncated: f.cut}, nil
+}
+
+// drifts moves the page to drift once its time has come.
+func (f *fakeSidecar) drifts() {
+	if f.drift != "" && f.observes+f.reads >= f.driftAt {
+		f.url, f.drift = f.drift, ""
+	}
 }
 
 // screenshots is how many times the page was photographed.
