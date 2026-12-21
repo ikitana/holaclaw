@@ -161,6 +161,7 @@ their own approvals there (§5).
 | `files.write` | write | the same |
 | `files.rm` | write | the same two folders: it deletes one file or folder inside them, never the whole scratch folder or the whole workspace |
 | `attach` | read | the same two folders |
+| `attachment.list`, `attachment.open` | read | the attachments sent to the same person or room, in any of their conversations with the agent, by attachment id; the copy is written inside the scratch folder, whatever the file is called. A result that names a file someone other than the owner sent is untrusted (§7) |
 | `react` | read | offered only on a channel with reactions; the target is the turn's own message |
 | `skill.load` | read | the agent's skills ([skills.md](skills.md)) |
 | `skill.save`, `skill.forget` | write | offered only to an owner or admin, never in a task |

@@ -123,7 +123,26 @@ Attachment { id, blob_id, mime, name, size, sha256,
   - audio goes as its transcript;
   - a text-like document is inlined, up to 6000 characters each and 12000
     per turn;
-  - anything else is reached through the `files` tool.
+  - anything else shows only its stub.
+
+  The stub carries the attachment's `id`. With the `attachment` tools, the
+  agent turns that id into a file it can work on:
+
+  - `attachment.open` copies the attachment into the conversation's scratch
+    folder (§8), at `attachments/<id>/<name>`, and returns the path. From
+    there `exec` can convert it, `files.read` can read it and `attach` can
+    send it back. A copy that is already there is kept, with the agent's
+    changes, and the tool says whether it was modified.
+  - `attachment.list` lists what the conversation was sent, newest first. It
+    is how the agent finds a file again once compaction summarised the
+    message it came in.
+
+  Both see what the same person, or the same room, was sent: a file sent in
+  one of your conversations with the agent can be opened from another one,
+  like the agent's memory of you ([memory.md §2](memory.md#2-partitions)).
+  They never see another person's or another room's files. They take
+  attachment ids, never blob ids. Add `attachment` to the agent's `tools` to
+  give it both.
 
   The description and the transcript are made once and stored with the
   message ([models.md §6](models.md#6-images-and-audio)).
@@ -195,8 +214,9 @@ reaches it by absolute path only, so sharing a file is a deliberate step.
   name ends up in a path. The folder is created the first time a tool uses
   it, readable only by the daemon's user.
 - **The agent is told where files go.** The system prompt of an agent with
-  `files`, `attach` or `exec` says that relative paths and commands are in
-  the scratch folder, and names the workspace by its absolute path. It
+  `files`, `attach`, `attachment` or `exec` says that relative paths and
+  commands are in the scratch folder, and names the workspace by its
+  absolute path. It
   tells the agent to write to the workspace only what other conversations
   or a later task run should find. The text is the same in every
   conversation of the agent, so it is cached with the rest of the system
@@ -222,8 +242,8 @@ reaches it by absolute path only, so sharing a file is a deliberate step.
 
 A scratch folder is deleted with what it belongs to:
 
-- **Deleting a session** removes its scratch folder. A turn that is
-  running in it is stopped first.
+- **Deleting a session** removes its scratch folder, with the copies of
+  attachments it made (§5). A turn that is running in it is stopped first.
 - **Archiving a session** removes nothing. The session is kept, and so are
   its files.
 - **Deleting an identity or a room** removes the folders of its sessions in

@@ -9,8 +9,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"holaclaw/internal/event"
 )
@@ -171,4 +173,55 @@ func TestMessageBlobsAndCascade(t *testing.T) {
 		t.Fatalf("shared blob dropped: %v", err)
 	}
 	_ = rc.Close()
+}
+
+func TestListAttachmentMessages(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	a, b, c := mustSession(t, s, "main/tg-main/a"), mustSession(t, s, "main/tg-main/b"), mustSession(t, s, "main/tg-main/c")
+	blob, err := s.PutBlob(ctx, strings.NewReader("bytes"), "image/png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC().Add(-time.Hour)
+	add := func(sess Session, text string, pending bool, atts ...event.Attachment) event.ID {
+		t.Helper()
+		at = at.Add(time.Minute)
+		m := msg(sess.ID, event.NewIDAt(at), event.RoleUser, text)
+		m.CreatedAt, m.Attachments = at, atts
+		if _, err := s.AppendMessage(ctx, m, pending); err != nil {
+			t.Fatal(err)
+		}
+		return m.ID
+	}
+	stored := func() event.Attachment {
+		return event.Attachment{ID: event.NewID(), BlobID: blob.ID, MIME: blob.MIME, Name: "f.png", Size: blob.Size}
+	}
+	first := add(a, "first", false, stored())
+	add(a, "no attachment", false)
+	add(a, "a blob that was never stored", false, event.Attachment{ID: event.NewID(), BlobID: "0000"})
+	second := add(b, "second", false, stored(), stored())
+	add(c, "another session", false, stored())
+	add(a, "still in the mailbox", true, stored())
+	third := add(a, "third", false, stored())
+
+	got, err := s.ListAttachmentMessages(ctx, []event.ID{a.ID, b.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []event.ID
+	for _, m := range got {
+		ids = append(ids, m.ID)
+	}
+	if want := []event.ID{third, second, first}; !slices.Equal(ids, want) {
+		t.Fatalf("messages = %v, want %v: newest first, of the two sessions, with a stored attachment", ids, want)
+	}
+	if len(got[1].Attachments) != 2 {
+		t.Errorf("attachments of the second = %d, want both", len(got[1].Attachments))
+	}
+	for name, ask := range map[string][]event.ID{"no session": nil, "an unknown session": {"nope"}} {
+		if got, err := s.ListAttachmentMessages(ctx, ask); err != nil || len(got) != 0 {
+			t.Errorf("%s: %v, %v; want nothing", name, got, err)
+		}
+	}
 }

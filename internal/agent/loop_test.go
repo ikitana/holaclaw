@@ -1263,7 +1263,7 @@ func TestTurnTellsWhereFilesGo(t *testing.T) {
 	}
 	const tidy = "Delete what you no longer need."
 
-	for _, name := range []string{"files.read", "files.write", "files.list", "files.rm", "attach", "exec"} {
+	for _, name := range []string{"files.read", "files.write", "files.list", "files.rm", "attachment.list", "attachment.open", "attach", "exec"} {
 		got := system(with(name), tool.Call{Scratch: "/data/scratch/main/0123abcd"})
 		if !strings.Contains(got, "your scratch folder") || !strings.Contains(got, "/data/workspace/main is the workspace") {
 			t.Errorf("%s: the system prompt does not say where files go:\n%s", name, got)

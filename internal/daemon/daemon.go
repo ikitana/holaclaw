@@ -207,6 +207,7 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 	d.Backend.EditConfig = d.editConfig
 	d.Backend.BeforeDeleteSession = d.forgetSession
 	d.Backend.Scratch = scratchBackend{d}
+	a.Attachments = attachments{d}
 	if err := d.setupConnectors(ctx); err != nil {
 		return nil, d.fail(err)
 	}

@@ -25,6 +25,9 @@ func registerTools(a *App) error {
 	if err := tools.RegisterTask(a.Registry, lazyTasks{a}); err != nil {
 		return err
 	}
+	if err := tools.RegisterAttachment(a.Registry, lazyAttachments{a}); err != nil {
+		return err
+	}
 	if err := tools.RegisterImage(a.Registry, imageBackend{a}, blobs{a}, sinkProxy{a}); err != nil {
 		return err
 	}
@@ -183,6 +186,26 @@ func (l lazyTasks) CancelFromTool(ctx context.Context, c tool.Call, id string) e
 		return errors.New("tasks need the daemon: start it with `holaclaw run`")
 	}
 	return l.a.Tasks.CancelFromTool(ctx, c, id)
+}
+
+// lazyAttachments forwards the attachment tools to the daemon, which decides
+// what a conversation may see.
+type lazyAttachments struct{ a *App }
+
+var errNoAttachments = errors.New("attachments need the daemon: start it with `holaclaw run`")
+
+func (l lazyAttachments) ListAttachments(ctx context.Context, c tool.Call) ([]tools.AttachmentInfo, error) {
+	if l.a.Attachments == nil {
+		return nil, errNoAttachments
+	}
+	return l.a.Attachments.ListAttachments(ctx, c)
+}
+
+func (l lazyAttachments) OpenAttachment(ctx context.Context, at tools.AttachmentInfo) (io.ReadCloser, error) {
+	if l.a.Attachments == nil {
+		return nil, errNoAttachments
+	}
+	return l.a.Attachments.OpenAttachment(ctx, at)
 }
 
 // lazyReacter forwards react to the daemon's channels.

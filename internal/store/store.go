@@ -327,6 +327,10 @@ type Store interface {
 	// (SSE resume via Last-Event-ID).
 	ListEventsAfter(ctx context.Context, after event.ID, sessionID event.ID, limit int) ([]event.Event, error)
 	ListTraceMessages(ctx context.Context, traceID event.ID) ([]event.Message, error)
+	// ListAttachmentMessages returns the messages of the given sessions that
+	// carry an attachment whose blob is stored, newest first. Pending
+	// messages are excluded.
+	ListAttachmentMessages(ctx context.Context, sessionIDs []event.ID) ([]event.Message, error)
 
 	// Blobs.
 	PutBlob(ctx context.Context, r io.Reader, mime string) (Blob, error)
