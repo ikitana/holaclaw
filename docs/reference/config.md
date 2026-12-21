@@ -93,7 +93,7 @@ validates against, so this table can never disagree with `holaclaw check`.
 | `limits.reply_reserve` | integer |  |  |  | tokens reserved for the reply |
 | `models` | table |  |  |  | model roles (docs/models.md) |
 | `models.chat` | string |  |  | yes | the agent's main model |
-| `models.decide` | string |  |  |  | decision model that judges a browser step's risk and picks a box's suggestion |
+| `models.decide` | string |  |  |  | decision model that judges a browser step's risk, picks a box's suggestion and says what blocks a stuck run |
 | `models.embed` | string |  |  |  | vectors for recall and notes |
 | `models.fallback` | string |  |  |  | opt-in second model; every use is traced |
 | `models.guard` | string |  |  |  | classifier for tool calls |

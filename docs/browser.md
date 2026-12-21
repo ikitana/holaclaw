@@ -32,7 +32,7 @@ flowchart LR
   LOOP["Agent loop (chat model)"] -->|"browser.do(intent, url?)"| GATE["Policy gate"]
   GATE --> EXE["Executor (internal/browser, in the daemon)"]
   EXE -.->|"tool calls: plan role, else chat"| PROV["Providers"]
-  EXE -.->|"a step's risk, a suggestion: decide role"| PROV
+  EXE -.->|"a step's risk, a suggestion, what blocks a run: decide role"| PROV
   EXE -.->|"a page with no text: vision"| PROV
   EXE -->|"observe / act, unix socket"| SIDE["Sidecar (holaclaw browser, own unit and user)"]
   SIDE -->|"CDP over a pipe"| CR["Chromium, one process + profile per agent"]
@@ -164,7 +164,7 @@ sort = "throughput"              # the route dominates move-call latency
 # allow   = ["example.com"]      # enforced in the sidecar; unset = any site
 
 [models]
-decide = "jev"                   # a decision model: judges each click's risk and picks suggestions
+decide = "jev"                   # a decision model: judges each click's risk, picks suggestions, says what blocks a run
 plan   = "planner"               # optional: the model that drives the browser; needs tools = true
 vision = "planner"               # optional: reads a page with no text off the screen
 ```
@@ -429,6 +429,16 @@ with the page's own words inside the fence:
 A call that fails on an element for the second time says so. When the run
 keeps coming back to the same pages, the page it is shown says so too.
 
+**What is in the way.** Sometimes a move gets the run nowhere. A click, a
+`type` or a `navigate` changes nothing on the page. Or a `wait` changes
+nothing, right after another `wait` or while the run keeps coming back to the
+same pages.
+
+When the page is still as it was, the decision model is asked what is
+stopping progress: a `modal`, a `banner`, an `overlay`, the page still
+`loading`, a robot `challenge`, a `sign_in`, or `none`. The answer goes into
+the call's result, such as "a banner covers the page: dismiss it first".
+
 **What the model remembers.** One conversation per run keeps everything the
 model did. Only the latest page is kept in full. A page it has left shrinks to
 its address, its title and the first 300 bytes of its text. The model is told
@@ -507,13 +517,14 @@ The rule of the whole design, and the reason it fits a small context:
 | Owner | Decides | Given |
 |---|---|---|
 | Rules and the sidecar | facts: what is on the page, what changed, whether a box is expanded or invalid, whether the run is circling, whether a page is thin, which element a ref names now, whether a call is inside its schema and the allow-list | the DOM, the accessibility tree, the layout, the run's own history |
-| Decision model (`decide`) | judgments among things offered: what a step commits, which suggestion a box should take | a fenced state (the request, the page's address and title, the step and the element it acts on) and closed criteria; never free text back |
+| Decision model (`decide`) | judgments among things offered: what a step commits, which suggestion a box should take, what is in the way of a run that stopped getting anywhere | a fenced state (the request, the page's address and title, the step and the element it acts on; for what is in the way, the page as the browser's model sees it) and closed criteria; never free text back |
 | The browser's model (`plan`, else `chat`) | the tool calls, and the answer | the request, the fenced pages, its own earlier turns |
 | `vision` | what a page with no text shows, and what the screen shows when `look` asks | a screenshot, with the request or the question `look` asked |
 | The main agent (`chat`) | whether to browse, what to ask for, what to do with the answer | the tool's description and the compact result, tainted |
 
 Without a `decide` role, the chat model judges each click's risk, one chat
-call per click, and the browser's model picks suggestions itself.
+call per click, and what is in the way of a run, with the same choices. The
+browser's model picks suggestions itself.
 
 Data crosses these lines in one direction and one shape. The page reaches a
 model only inside a fence, capped, with its refs opaque. A model's answer
@@ -690,11 +701,12 @@ except on the stream), never a body.
   `prompt_tokens`, `completion_tokens`, `cost_nanousd` (the calls that
   reported a price) and `unpriced_calls` (those that didn't).
 - `browser.move`: one per turn, numbered `n`: the tool calls it made
-  (`calls`, each with its `tool` and its `target`, the ref and the element's
-  name or the address), `done`, `blocked` (the kind), `gave_up`, `not_run`
-  (the calls past the limit, or after one that failed or changed the page),
-  `took_ms`, and that turn's usage, with `cached_tokens` when the provider
-  reports them.
+  (`calls`, each with its `tool`, its `target`, the ref and the element's
+  name or the address, and `obstacle`, the answer when it asked what is in the
+  way), `done`, `blocked` (the kind), `gave_up`, `not_run` (the calls past the
+  limit, or after one that failed or changed the page), `checks` (how often
+  the turn asked what is in the way), `took_ms`, and that turn's usage, with
+  `cached_tokens` when the provider reports them.
 - `browser.step`: one action, numbered `n`: `action`, `ref`, `role`,
   `target` (ref and name), `risk`, `rung`, `took_ms`, `opened`, `panel`, the
   pick (`picked`, `pick_ref`, `pick_target`), and the URL when it changed.

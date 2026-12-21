@@ -112,6 +112,47 @@ risk is what the move commits: purchase pays money, send is anything else a pers
 organisation receives and acts on, delete deletes or cancels something, account changes
 credentials or account settings, and reading, typing and searching commit nothing.`
 
+// The obstacle question is asked only of a page the run has stopped getting
+// anywhere on, after the browser waited for it to settle (obstacle.go). Its
+// answer is told to the move model as a fact, and decides nothing else.
+const (
+	obstacleInstructions  = "The moves made on this page are not getting anywhere. What is stopping progress?"
+	obstacleModalDesc     = "A dialog the page opened is in front of it, and has to be answered or closed first."
+	obstacleBannerDesc    = "A cookie, consent, newsletter or app banner covers part of the page."
+	obstacleOverlayDesc   = "Something else laid over the page takes the clicks: a popup, a chat window, a full-page layer."
+	obstacleLoadingDesc   = "The page is still loading or busy: a spinner, a placeholder, a progress bar."
+	obstacleChallengeDesc = "A captcha, a \"not a robot\" check or a \"checking your browser\" page."
+	obstacleSignInDesc    = "The page asks to sign in, or for a verification code, before it goes on."
+	obstacleNoneDesc      = "Nothing on the page is in the way."
+
+	// What the move model is told for each answer, after "the browser says: ".
+	// A robot check or a sign-in is never the model's to get past: it is
+	// pointed at blocked, which it still calls itself.
+	obstacleModalFact     = "a dialog is in front of the page: answer or close it first."
+	obstacleBannerFact    = "a banner covers the page: dismiss it first."
+	obstacleOverlayFact   = "something laid over the page takes the clicks: close it first."
+	obstacleLoadingFact   = "the page is still loading: `wait`, then look at it again."
+	obstacleChallengeFact = "the page looks like a robot check: if it is, call `blocked` with `captcha`."
+	obstacleSignInFact    = "the page looks like it asks for a sign-in: if it does, call `blocked` with `login`, or `2fa` for a verification code."
+)
+
+// obstacleFallbackSystem is the no-decide-role fallback for the obstacle
+// question: the chat model answers it with the same criteria.
+var obstacleFallbackSystem = func() string {
+	var b strings.Builder
+	b.WriteString("You judge why moves in a web browser are not getting anywhere on a page.\n" + pageRule + "\n")
+	choices := make([]string, 0, len(obstacles))
+	for _, o := range obstacles {
+		choices = append(choices, o.choice)
+	}
+	b.WriteString(`Answer with one JSON object and nothing else: {"obstacle":"` + strings.Join(choices, "|") + `"}` + "\n")
+	b.WriteString("obstacle is what is stopping progress:\n")
+	for _, o := range obstacles {
+		b.WriteString(o.choice + ": " + o.desc + "\n")
+	}
+	return b.String()
+}()
+
 // renderObservation is the compact page the move model is shown. Everything in
 // it came from the page, so every caller puts it inside the fence.
 func renderObservation(o proto.Observation) string {

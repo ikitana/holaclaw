@@ -244,7 +244,7 @@ var schemas = []fileSchema{
 				{name: "vision", kind: kString, ref: refModel, desc: "describes images for a blind chat model"},
 				{name: "embed", kind: kString, ref: refModel, desc: "vectors for recall and notes"},
 				{name: "image", kind: kString, ref: refModel, desc: "image generation for the image.generate tool"},
-				{name: "decide", kind: kString, ref: refModel, desc: "decision model that judges a browser step's risk and picks a box's suggestion"},
+				{name: "decide", kind: kString, ref: refModel, desc: "decision model that judges a browser step's risk, picks a box's suggestion and says what blocks a stuck run"},
 				{name: "plan", kind: kString, ref: refModel, desc: "chat model with tools = true that drives the browser with tool calls; unset = the chat role (a fast small model is enough)"},
 			}},
 			{name: "policy", kind: kTable, desc: "tool policy per risk class (docs/security.md)", fields: append(

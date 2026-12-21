@@ -16,10 +16,11 @@ import (
 
 // The executor is the daemon half of docs/browser.md: one conversation per
 // run with the move model, which calls tools on the page it has read and gets
-// back what each call did (loop.go). The decision model answers two narrow
-// questions when they come up: what a move would commit, and which of a box's
-// own suggestions the request means. It never ends a run, and never
-// second-guesses the answer the model gives with done.
+// back what each call did (loop.go). The decision model answers three narrow
+// questions when they come up: what a move would commit, which of a box's own
+// suggestions the request means, and what is in the way of a run that stopped
+// getting anywhere. It never ends a run, and never second-guesses the answer
+// the model gives with done.
 //
 // Nothing a page says reaches a log line. The trace carries the tool calls and
 // the elements they named, the final title and URL, opaque refs, closed-set
@@ -261,6 +262,12 @@ type run struct {
 	// extra is the element plain holds past its cap, by elementKey: the one
 	// the action before it acted on, which the next read does not keep.
 	extra string
+	// progresses counts the progress booked, so a move can tell whether it
+	// made any. waited says the last move was a wait, and obstacleChecks is
+	// how many obstacle questions the run has asked (obstacle.go).
+	progresses     int
+	waited         bool
+	obstacleChecks int
 }
 
 // progress books the run getting somewhere, which is the only thing that buys
@@ -268,7 +275,7 @@ type run struct {
 // address it had never been at, an alert or an invalid mark a move cleared, a
 // field holding something new, a suggestion taken, a file saved — never the
 // model's own account of itself.
-func (r *run) progress() { r.progressAt = r.moveCalls }
+func (r *run) progress() { r.progressAt, r.progresses = r.moveCalls, r.progresses+1 }
 
 // spent reports whether the run has no move call left, extending the budget
 // first when it is still getting somewhere: another moveCallExtension calls

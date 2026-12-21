@@ -481,10 +481,12 @@ type answers struct {
 	risk string
 	// pick is which of a box's own suggestions the request meant, for the
 	// one call that offers them.
-	pick  string
-	cost  provider.NanoUSD
-	usage provider.Usage
-	set   bool
+	pick string
+	// obstacle is what stops a run getting anywhere; "" answers none.
+	obstacle string
+	cost     provider.NanoUSD
+	usage    provider.Usage
+	set      bool
 }
 
 type fakeDecider struct {
@@ -579,6 +581,13 @@ func buildAnswers(a answers, qs map[string]provider.Question) map[string]provide
 			ref = firstRef(q)
 		}
 		out[QuestionPick] = provider.Answer{Type: provider.QuestionChoice, Choice: ref}
+	}
+	if _, asked := qs[QuestionObstacle]; asked {
+		choice := a.obstacle
+		if choice == "" {
+			choice = "none"
+		}
+		out[QuestionObstacle] = provider.Answer{Type: provider.QuestionChoice, Choice: choice}
 	}
 	if _, asked := qs[QuestionRisk]; asked {
 		risk := a.risk
@@ -861,7 +870,6 @@ func (f *fakeSidecar) aroundRefs() []string {
 func containsFold(s, sub string) bool {
 	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
 }
-
 
 // calls is one scripted turn of tool calls.
 func calls(cs ...provider.ToolCall) fakeTurn { return fakeTurn{calls: cs} }

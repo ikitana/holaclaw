@@ -138,8 +138,9 @@ func (b browserBackend) Allow(agentName string) []string {
 // the ones docs/browser.md names: `plan` is the model that drives the browser
 // with tool calls, falling back to `chat` when unset; `decide` — a decision
 // model, which the config schema already enforces for that role — judges a
-// step's risk and picks a box's suggestion, and without it the chat model
-// judges the risk; `vision` reads a page with no text off the screen.
+// step's risk, picks a box's suggestion and says what blocks a stuck run, and
+// without it the chat model judges the risk and the blocker; `vision` reads a
+// page with no text off the screen.
 func (a *App) browserExecutor(agentName string) (*browser.Executor, error) {
 	if a.Config == nil || !a.Config.Browser.Enabled {
 		return nil, tools.ErrNoBrowser

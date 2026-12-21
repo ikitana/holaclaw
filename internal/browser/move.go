@@ -98,7 +98,7 @@ type callArgs struct {
 	Text       string `json:"text"`
 	Submit     bool   `json:"submit"`
 	Option     string `json:"option"`
-	Key       string `json:"key"`
+	Key        string `json:"key"`
 	Direction  string `json:"direction"`
 	URL        string `json:"url"`
 	Query      string `json:"query"`
@@ -293,18 +293,22 @@ type moveAttrs struct {
 	GaveUp  bool         `json:"gave_up,omitempty"`
 	// NotRun counts the calls the turn did not carry out: past the limit, or
 	// after one that failed or changed the page.
-	NotRun int   `json:"not_run,omitempty"`
+	NotRun int `json:"not_run,omitempty"`
+	// Checks counts the obstacle questions the turn's calls asked.
+	Checks int   `json:"checks,omitempty"`
 	TookMS int64 `json:"took_ms"`
 	// The call's usage, cached tokens included. It is already in the task's
 	// browser.task.finished, which is the event a trace's total counts.
 	*event.UsageAttrs
 }
 
-// calledAttr is one tool call in the trace: the tool and what it acted on.
-// Never what it typed.
+// calledAttr is one tool call in the trace: the tool, what it acted on, and
+// the answer to the obstacle question it asked, one of obstacles. Never what
+// it typed.
 type calledAttr struct {
-	Tool   string `json:"tool"`
-	Target string `json:"target,omitempty"`
+	Tool     string `json:"tool"`
+	Target   string `json:"target,omitempty"`
+	Obstacle string `json:"obstacle,omitempty"`
 }
 
 // moveTarget is what a move acts on in one short string: the ref and the
