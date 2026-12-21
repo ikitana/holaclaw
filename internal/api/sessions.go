@@ -172,9 +172,10 @@ func (h *handlers) DeleteSession(w http.ResponseWriter, r *http.Request, id gen.
 	if !ok || !writable(w, p, sess) {
 		return
 	}
-	// What was derived from the conversation goes first (recall memory): if
-	// that fails the session stays, rather than leaving a searchable summary
-	// of a conversation the user believes deleted (docs/traceability.md).
+	// What was derived from the conversation goes first (recall memory, the
+	// scratch folder): if that fails the session stays, rather than leaving a
+	// searchable summary of a conversation the user believes deleted
+	// (docs/traceability.md). The daemon's hook stops the running turn.
 	if h.b.BeforeDeleteSession != nil {
 		if err := h.b.BeforeDeleteSession(r.Context(), sess.ID); err != nil {
 			h.b.fail(w, "delete session", err)

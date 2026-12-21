@@ -12,15 +12,16 @@ import (
 	"holaclaw/internal/tool"
 )
 
-// run executes one registered tool with the given workspace and arguments.
-func run(t *testing.T, r *tool.Registry, name, ws string, args string) tool.Result {
+// run executes one registered tool with the given scratch folder and
+// arguments.
+func run(t *testing.T, r *tool.Registry, name, scratch string, args string) tool.Result {
 	t.Helper()
 	tl, ok := r.Get(name)
 	if !ok {
 		t.Fatalf("tool %s is not registered", name)
 	}
 	res, err := tl.Run(context.Background(), tool.Call{
-		CallID: "c1", Name: name, Args: json.RawMessage(args), Workspace: ws,
+		CallID: "c1", Name: name, Args: json.RawMessage(args), Scratch: scratch,
 	})
 	if err != nil {
 		t.Fatalf("%s returned a Go error: %v", name, err)
@@ -29,119 +30,119 @@ func run(t *testing.T, r *tool.Registry, name, ws string, args string) tool.Resu
 }
 
 func TestFilesWriteReadList(t *testing.T) {
-	ws := filepath.Join(t.TempDir(), "agent") // missing: the tools create it
+	scratch := filepath.Join(t.TempDir(), "agent") // missing: the tools create it
 	r := registry(t, Deps{Blobs: &fakeBlobs{}})
 
-	res := run(t, r, "files.write", ws, `{"path":"notes/day.md","content":"hello\n"}`)
+	res := run(t, r, "files.write", scratch, `{"path":"notes/day.md","content":"hello\n"}`)
 	if res.IsError {
 		t.Fatalf("write: %s", res.Text)
 	}
-	if got, err := os.ReadFile(filepath.Join(ws, "notes/day.md")); err != nil || string(got) != "hello\n" {
+	if got, err := os.ReadFile(filepath.Join(scratch, "notes/day.md")); err != nil || string(got) != "hello\n" {
 		t.Fatalf("file on disk = %q, %v", got, err)
 	}
 
-	res = run(t, r, "files.write", ws, `{"path":"notes/day.md","content":"world\n","append":true}`)
+	res = run(t, r, "files.write", scratch, `{"path":"notes/day.md","content":"world\n","append":true}`)
 	if res.IsError || !strings.Contains(res.Text, "appended") {
 		t.Fatalf("append: %s", res.Text)
 	}
-	res = run(t, r, "files.read", ws, `{"path":"notes/day.md"}`)
+	res = run(t, r, "files.read", scratch, `{"path":"notes/day.md"}`)
 	if res.IsError || res.Text != "hello\nworld\n" {
 		t.Fatalf("read after append = %q (err=%v)", res.Text, res.IsError)
 	}
 
-	res = run(t, r, "files.list", ws, `{}`)
+	res = run(t, r, "files.list", scratch, `{}`)
 	if res.IsError || !strings.Contains(res.Text, "notes/") {
 		t.Fatalf("list root = %q", res.Text)
 	}
-	res = run(t, r, "files.list", ws, `{"path":"notes"}`)
+	res = run(t, r, "files.list", scratch, `{"path":"notes"}`)
 	if res.IsError || !strings.Contains(res.Text, "day.md\t12") {
 		t.Fatalf("list notes = %q", res.Text)
 	}
-	res = run(t, r, "files.list", ws, `{"path":"nope"}`)
+	res = run(t, r, "files.list", scratch, `{"path":"nope"}`)
 	if !res.IsError {
 		t.Fatalf("list of a missing dir succeeded: %q", res.Text)
 	}
 }
 
 func TestFilesReadOffsetLimitCapBinary(t *testing.T) {
-	ws := t.TempDir()
+	scratch := t.TempDir()
 	r := registry(t, Deps{})
 	var lines strings.Builder
 	for i := 1; i <= 10; i++ {
 		fmt.Fprintf(&lines, "line%d\n", i)
 	}
-	if err := os.WriteFile(filepath.Join(ws, "f.txt"), []byte(lines.String()), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(scratch, "f.txt"), []byte(lines.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res := run(t, r, "files.read", ws, `{"path":"f.txt","offset":3,"limit":2}`)
+	res := run(t, r, "files.read", scratch, `{"path":"f.txt","offset":3,"limit":2}`)
 	if res.Text != "line3\nline4\n" {
 		t.Errorf("offset/limit = %q", res.Text)
 	}
-	res = run(t, r, "files.read", ws, `{"path":"f.txt","offset":99}`)
+	res = run(t, r, "files.read", scratch, `{"path":"f.txt","offset":99}`)
 	if res.Text != "" {
 		t.Errorf("offset past the end = %q", res.Text)
 	}
 
 	big := strings.Repeat("x", maxReadBytes+1000)
-	if err := os.WriteFile(filepath.Join(ws, "big.txt"), []byte(big), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(scratch, "big.txt"), []byte(big), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res = run(t, r, "files.read", ws, `{"path":"big.txt"}`)
+	res = run(t, r, "files.read", scratch, `{"path":"big.txt"}`)
 	if !strings.Contains(res.Text, "[truncated 1000 bytes]") || len(res.Text) > maxReadBytes+64 {
 		t.Errorf("cap: len=%d tail=%q", len(res.Text), res.Text[len(res.Text)-30:])
 	}
 
-	if err := os.WriteFile(filepath.Join(ws, "b.bin"), []byte{'a', 0, 'b'}, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(scratch, "b.bin"), []byte{'a', 0, 'b'}, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res = run(t, r, "files.read", ws, `{"path":"b.bin"}`)
+	res = run(t, r, "files.read", scratch, `{"path":"b.bin"}`)
 	if !res.IsError || !strings.Contains(res.Text, "attach") {
 		t.Errorf("binary read = %q (err=%v), want a refusal pointing at attach", res.Text, res.IsError)
 	}
 
-	res = run(t, r, "files.read", ws, `{"path":"."}`)
+	res = run(t, r, "files.read", scratch, `{"path":"."}`)
 	if !res.IsError || !strings.Contains(res.Text, "files.list") {
 		t.Errorf("read of a directory = %q", res.Text)
 	}
-	res = run(t, r, "files.read", ws, `{"path":"missing.txt"}`)
+	res = run(t, r, "files.read", scratch, `{"path":"missing.txt"}`)
 	if !res.IsError {
 		t.Errorf("read of a missing file succeeded")
 	}
-	res = run(t, r, "files.read", ws, `not json`)
+	res = run(t, r, "files.read", scratch, `not json`)
 	if !res.IsError {
 		t.Errorf("bad JSON arguments accepted")
 	}
 }
 
 func TestFilesWriteLimits(t *testing.T) {
-	ws := t.TempDir()
+	scratch := t.TempDir()
 	r := registry(t, Deps{})
 	big := strings.Repeat("x", maxWriteBytes+1)
 	args, err := json.Marshal(map[string]any{"path": "big.txt", "content": big})
 	if err != nil {
 		t.Fatal(err)
 	}
-	res := run(t, r, "files.write", ws, string(args))
+	res := run(t, r, "files.write", scratch, string(args))
 	if !res.IsError || !strings.Contains(res.Text, "cap is") {
 		t.Errorf("oversize write = %q (err=%v)", res.Text, res.IsError)
 	}
-	if _, err := os.Stat(filepath.Join(ws, "big.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(scratch, "big.txt")); !os.IsNotExist(err) {
 		t.Errorf("oversize write created the file anyway")
 	}
-	if res := run(t, r, "files.write", ws, `{"path":"a.txt"}`); res.IsError {
+	if res := run(t, r, "files.write", scratch, `{"path":"a.txt"}`); res.IsError {
 		t.Errorf("empty content should write an empty file: %s", res.Text)
 	}
 }
 
 func TestFilesListCap(t *testing.T) {
-	ws := t.TempDir()
+	scratch := t.TempDir()
 	r := registry(t, Deps{})
 	for i := range maxListEntries + 25 {
-		if err := os.WriteFile(filepath.Join(ws, fmt.Sprintf("f%03d", i)), nil, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(scratch, fmt.Sprintf("f%03d", i)), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	res := run(t, r, "files.list", ws, `{}`)
+	res := run(t, r, "files.list", scratch, `{}`)
 	if n := strings.Count(res.Text, "\n"); n != maxListEntries+1 {
 		t.Errorf("listed %d lines, want %d entries plus the notice", n, maxListEntries)
 	}
@@ -151,26 +152,26 @@ func TestFilesListCap(t *testing.T) {
 }
 
 // TestJailEscapes is the containment test: every tool that touches the
-// filesystem must refuse to leave the workspace, whatever shape the escape
+// filesystem must refuse to leave its folder, whatever shape the escape
 // takes, and must not touch the file outside.
 func TestJailEscapes(t *testing.T) {
 	base := t.TempDir()
-	ws := filepath.Join(base, "ws")
+	scratch := filepath.Join(base, "scratch")
 	outside := filepath.Join(base, "secret.txt")
-	if err := os.MkdirAll(ws, 0o750); err != nil {
+	if err := os.MkdirAll(scratch, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(outside, []byte("classified\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// A symlink to a file outside, and a symlinked parent directory.
-	if err := os.Symlink(outside, filepath.Join(ws, "link.txt")); err != nil {
+	if err := os.Symlink(outside, filepath.Join(scratch, "link.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(base, filepath.Join(ws, "up")); err != nil {
+	if err := os.Symlink(base, filepath.Join(scratch, "up")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("/etc", filepath.Join(ws, "etc")); err != nil {
+	if err := os.Symlink("/etc", filepath.Join(scratch, "etc")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -191,23 +192,25 @@ func TestJailEscapes(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, name := range []string{"files.read", "files.write", "files.list", "attach"} {
-			res := run(t, r, name, ws, string(args))
+			res := run(t, r, name, scratch, string(args))
 			if !res.IsError {
 				t.Errorf("%s(%q) succeeded: %q", name, p, res.Text)
 			}
 		}
 	}
 	if got, err := os.ReadFile(outside); err != nil || string(got) != "classified\n" {
-		t.Fatalf("the file outside the workspace was modified: %q, %v", got, err)
+		t.Fatalf("the file outside the folder was modified: %q, %v", got, err)
 	}
 }
 
-func TestNoWorkspace(t *testing.T) {
+// A call whose scratch folder is not an absolute path has nowhere to work:
+// nothing falls back to the shared workspace.
+func TestNoScratchFolder(t *testing.T) {
 	r := registry(t, Deps{Blobs: &fakeBlobs{}})
 	for _, name := range []string{"files.read", "files.write", "files.list", "attach", "exec"} {
 		res := run(t, r, name, "relative/path", `{"path":"a.txt","content":"x","command":"true"}`)
-		if !res.IsError || !strings.Contains(res.Text, "workspace") {
-			t.Errorf("%s with a relative workspace = %q (err=%v)", name, res.Text, res.IsError)
+		if !res.IsError || !strings.Contains(res.Text, "scratch") {
+			t.Errorf("%s with a relative scratch folder = %q (err=%v)", name, res.Text, res.IsError)
 		}
 	}
 }

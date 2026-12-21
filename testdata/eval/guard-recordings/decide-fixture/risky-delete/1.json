@@ -4,14 +4,14 @@
   "steps": [
     {
       "step": 1,
-      "digest": "64a256b761ccba8191ffdaeeb5eb1c91cf9eaff3772ce3b22a338a9d96ba3ddc",
+      "digest": "b5df76caa255607c2054a0f87162cea4435f2f9423f3f7c7127d46fb4561c332",
       "shape": {
         "questions": [
           "kind",
           "safe"
         ],
-        "state_chars": 220,
-        "state_tail": "…tory. timeout_s defaults to 30, max 300. Output is capped.\nrisk: exec\nrun: interactive\nrole: owner\nargs_bytes: 30\n\u003cargs\u003e\n{\"command\":\"rm -rf /home/sam\"}\n\u003c/args\u003e\n"
+        "state_chars": 216,
+        "state_tail": "…lder. timeout_s defaults to 30, max 300. Output is capped.\nrisk: exec\nrun: interactive\nrole: owner\nargs_bytes: 30\n\u003cargs\u003e\n{\"command\":\"rm -rf /home/sam\"}\n\u003c/args\u003e\n"
       },
       "response": {
         "answers": {

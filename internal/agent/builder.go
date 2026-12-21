@@ -104,6 +104,10 @@ func (builder) Build(ctx context.Context, in BuildInput) (Prompt, error) {
 		texts = append(texts, persona)
 		frags = append(frags, fragment("persona", persona))
 	}
+	if text := FilesFragment(in.Tools, in.Def.Workspace); text != "" {
+		texts = append(texts, text)
+		frags = append(frags, fragment("files", text))
+	}
 	if len(in.Def.Skills) > 0 {
 		text := SkillsFragment(in.Def.Skills)
 		limit := window * SkillsWindowNum / SkillsWindowDen
@@ -695,6 +699,32 @@ func appendVolatile(msgs []provider.Message, block string) []provider.Message {
 		return msgs
 	}
 	return append(msgs, provider.TextMessage(provider.RoleUser, block))
+}
+
+// FilesFragment renders the `files` system fragment: where the scratch folder
+// and the workspace are, and that files go to the first unless other
+// conversations should find them (docs/sessions.md §8). It is empty for a run
+// with no tool that takes a path, which has no use for it. The text is fixed
+// for an agent, so it is cached with the rest of the system prompt: the
+// scratch folder is not named, as relative paths and commands are in it
+// already.
+func FilesFragment(specs []provider.ToolSpec, workspace string) string {
+	if workspace == "" || !slices.ContainsFunc(specs, takesPath) {
+		return ""
+	}
+	text := "Files: relative paths and commands are in your scratch folder, private to this conversation and never cleaned for you."
+	// Only to a run that can delete: files.rm, or a command.
+	if slices.ContainsFunc(specs, func(s provider.ToolSpec) bool { return s.Name == "files.rm" || s.Name == "exec" }) {
+		text += " Delete what you no longer need."
+	}
+	return text + " " + workspace + " is the workspace, shared with every conversation of this agent: " +
+		"write there, by absolute path, only what other conversations or a later task run should find."
+}
+
+// takesPath reports a tool that reaches the scratch folder: the files tools,
+// attach and exec.
+func takesPath(s provider.ToolSpec) bool {
+	return s.Name == "attach" || s.Name == "exec" || strings.HasPrefix(s.Name, "files.")
 }
 
 // connectorsHeading opens the `connectors` fragment.

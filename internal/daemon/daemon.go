@@ -29,6 +29,7 @@ import (
 	"holaclaw/internal/event"
 	"holaclaw/internal/media"
 	"holaclaw/internal/memory"
+	"holaclaw/internal/scratch"
 	"holaclaw/internal/session"
 	"holaclaw/internal/skill"
 	"holaclaw/internal/store"
@@ -205,6 +206,7 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 	d.Backend.Restart = opts.Restart
 	d.Backend.EditConfig = d.editConfig
 	d.Backend.BeforeDeleteSession = d.forgetSession
+	d.Backend.Scratch = scratchBackend{d}
 	if err := d.setupConnectors(ctx); err != nil {
 		return nil, d.fail(err)
 	}
@@ -566,7 +568,8 @@ func (d *Daemon) prepare(ctx context.Context, sess store.Session, pending []even
 		Call: tool.Call{
 			Agent: sess.Agent, UserID: identityID, Role: string(role), Requesters: requesters,
 			Origin: sess.Origin, RunKind: runKind, Partition: partition,
-			Workspace: filepath.Join(a.DataDir, "workspace", sess.Agent),
+			Workspace: a.Workspace(sess.Agent),
+			Scratch:   scratch.Dir(a.DataDir, sess.Agent, string(sess.ID)),
 			// A task run answers no message, so it has nothing to react to.
 			CanReact: runKind == tool.RunInteractive && d.channels.canReact(sess.Origin.Channel),
 		},

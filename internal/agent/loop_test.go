@@ -1235,3 +1235,61 @@ func TestTurnPassesReplyTarget(t *testing.T) {
 		t.Fatalf("prompt = %q", got)
 	}
 }
+
+// The files rule is in the system prompt of a turn that has a tool to reach
+// the folders with, and of no other: it is not worth its tokens there. It
+// names the workspace and no scratch folder, so the prompt is the same in
+// every conversation of the agent.
+func TestTurnTellsWhereFilesGo(t *testing.T) {
+	system := func(g *rig, call tool.Call) string {
+		t.Helper()
+		g.r.Builder = NewBuilder()
+		g.r.Def.Workspace = "/data/workspace/main"
+		_, err := g.r.Turn(context.Background(), TurnInput{
+			SessionID: "S1", TraceID: "T1", Call: call,
+			History: []event.Message{{ID: "M1", SessionID: "S1", Role: event.RoleUser, Text: "hello"}},
+		})
+		if err != nil {
+			t.Fatalf("Turn: %v", err)
+		}
+		return g.prov.reqs[0].System
+	}
+	with := func(names ...string) *rig {
+		specs := make([]provider.ToolSpec, 0, len(names))
+		for _, n := range names {
+			specs = append(specs, spec(n, objectSchema))
+		}
+		return newRig(t, textStep("hi")).withTools(specs...)
+	}
+	const tidy = "Delete what you no longer need."
+
+	for _, name := range []string{"files.read", "files.write", "files.list", "files.rm", "attach", "exec"} {
+		got := system(with(name), tool.Call{Scratch: "/data/scratch/main/0123abcd"})
+		if !strings.Contains(got, "your scratch folder") || !strings.Contains(got, "/data/workspace/main is the workspace") {
+			t.Errorf("%s: the system prompt does not say where files go:\n%s", name, got)
+		}
+		if strings.Contains(got, "0123abcd") {
+			t.Errorf("%s: the system prompt names the conversation's folder:\n%s", name, got)
+		}
+		// Only an agent that can delete is told to.
+		if can := name == "files.rm" || name == "exec"; strings.Contains(got, tidy) != can {
+			t.Errorf("%s: told to delete = %v, want %v:\n%s", name, !can, can, got)
+		}
+	}
+	// An agent with the files tools of before files.rm, and nothing else.
+	if got := system(with("files.read", "files.write", "files.list", "attach"), tool.Call{}); strings.Contains(got, tidy) {
+		t.Errorf("an agent with no tool that deletes is told to delete:\n%s", got)
+	}
+	a := system(with("files.read", "files.rm"), tool.Call{Scratch: "/data/scratch/main/aaaa"})
+	if b := system(with("files.read", "files.rm"), tool.Call{Scratch: "/data/scratch/main/bbbb"}); a != b {
+		t.Errorf("two conversations get different system prompts:\n%s\n%s", a, b)
+	}
+	for name, g := range map[string]*rig{
+		"a tool that takes no path": with("echo"),
+		"no tools":                  newRig(t, textStep("hi")),
+	} {
+		if got := system(g, tool.Call{}); strings.Contains(got, "scratch") {
+			t.Errorf("%s: the system prompt names the scratch folder:\n%s", name, got)
+		}
+	}
+}

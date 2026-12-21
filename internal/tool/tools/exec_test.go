@@ -19,9 +19,9 @@ import (
 // utilities resolve on any distribution (NixOS has no /usr/bin).
 func testExec() *execTool { return newExec(os.Getenv("PATH")) }
 
-func runExec(t *testing.T, tl *execTool, ws, args string) tool.Result {
+func runExec(t *testing.T, tl *execTool, scratch, args string) tool.Result {
 	t.Helper()
-	res, err := tl.Run(context.Background(), tool.Call{Name: "exec", Args: json.RawMessage(args), Workspace: ws})
+	res, err := tl.Run(context.Background(), tool.Call{Name: "exec", Args: json.RawMessage(args), Scratch: scratch})
 	if err != nil {
 		t.Fatalf("exec returned a Go error: %v", err)
 	}
@@ -29,8 +29,8 @@ func runExec(t *testing.T, tl *execTool, ws, args string) tool.Result {
 }
 
 func TestExecOutputAndExitCode(t *testing.T) {
-	ws := t.TempDir()
-	res := runExec(t, testExec(), ws, `{"command":"echo out; echo err 1>&2; exit 3"}`)
+	scratch := t.TempDir()
+	res := runExec(t, testExec(), scratch, `{"command":"echo out; echo err 1>&2; exit 3"}`)
 	if res.IsError {
 		t.Errorf("a non-zero exit must not be IsError: %q", res.Text)
 	}
@@ -44,38 +44,38 @@ func TestExecOutputAndExitCode(t *testing.T) {
 		t.Error("exec results are not tainted by themselves")
 	}
 
-	res = runExec(t, testExec(), ws, `{"command":"   "}`)
+	res = runExec(t, testExec(), scratch, `{"command":"   "}`)
 	if !res.IsError || !strings.Contains(res.Text, "command is required") {
 		t.Errorf("empty command = %q (err=%v)", res.Text, res.IsError)
 	}
-	if res := runExec(t, testExec(), ws, `{{`); !res.IsError {
+	if res := runExec(t, testExec(), scratch, `{{`); !res.IsError {
 		t.Errorf("bad JSON arguments accepted: %q", res.Text)
 	}
 }
 
-func TestExecRunsInWorkspace(t *testing.T) {
-	ws := filepath.Join(t.TempDir(), "agent") // created by the tool
-	res := runExec(t, testExec(), ws, `{"command":"pwd; echo marker > made.txt"}`)
-	want, err := filepath.EvalSymlinks(ws)
+func TestExecRunsInScratch(t *testing.T) {
+	scratch := filepath.Join(t.TempDir(), "agent") // created by the tool
+	res := runExec(t, testExec(), scratch, `{"command":"pwd; echo marker > made.txt"}`)
+	want, err := filepath.EvalSymlinks(scratch)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(res.Text, want) {
 		t.Errorf("cwd = %q, want %s", res.Text, want)
 	}
-	if b, err := os.ReadFile(filepath.Join(ws, "made.txt")); err != nil || string(b) != "marker\n" {
+	if b, err := os.ReadFile(filepath.Join(scratch, "made.txt")); err != nil || string(b) != "marker\n" {
 		t.Errorf("file written by the command = %q, %v", b, err)
 	}
 }
 
 func TestExecEnvIsScrubbed(t *testing.T) {
 	t.Setenv("HOLACLAW_TEST_SECRET", "s3cr3t-token-value")
-	ws := t.TempDir()
-	res := runExec(t, testExec(), ws, `{"command":"env"}`)
+	scratch := t.TempDir()
+	res := runExec(t, testExec(), scratch, `{"command":"env"}`)
 	if strings.Contains(res.Text, "s3cr3t-token-value") || strings.Contains(res.Text, "HOLACLAW_TEST_SECRET") {
 		t.Errorf("the daemon's environment leaked into the child: %q", res.Text)
 	}
-	for _, want := range []string{"HOME=" + ws, "LANG=C.UTF-8", "TERM=dumb", "PATH="} {
+	for _, want := range []string{"HOME=" + scratch, "LANG=C.UTF-8", "TERM=dumb", "PATH="} {
 		if !strings.Contains(res.Text, want) {
 			t.Errorf("child env is missing %q: %q", want, res.Text)
 		}
@@ -89,9 +89,9 @@ func TestExecEnvIsScrubbed(t *testing.T) {
 // TestExecTimeoutKillsProcessGroup starts a sleep in the background of the
 // shell and checks that the timeout kills it too, not just the shell.
 func TestExecTimeoutKillsProcessGroup(t *testing.T) {
-	ws := t.TempDir()
+	scratch := t.TempDir()
 	start := time.Now()
-	res := runExec(t, testExec(), ws,
+	res := runExec(t, testExec(), scratch,
 		`{"command":"sleep 60 & echo $! > child.pid; sleep 60","timeout_s":1}`)
 	if d := time.Since(start); d > 15*time.Second {
 		t.Fatalf("timeout took %s", d)
@@ -103,7 +103,7 @@ func TestExecTimeoutKillsProcessGroup(t *testing.T) {
 		t.Errorf("text = %q, want a killed exit code", res.Text)
 	}
 
-	b, err := os.ReadFile(filepath.Join(ws, "child.pid"))
+	b, err := os.ReadFile(filepath.Join(scratch, "child.pid"))
 	if err != nil {
 		t.Fatalf("the background child never recorded its pid: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestExecTimeoutKillsProcessGroup(t *testing.T) {
 }
 
 func TestExecContextCancel(t *testing.T) {
-	ws := t.TempDir()
+	scratch := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		time.Sleep(100 * time.Millisecond)
@@ -131,7 +131,7 @@ func TestExecContextCancel(t *testing.T) {
 	}()
 	start := time.Now()
 	res, err := testExec().Run(ctx, tool.Call{
-		Name: "exec", Args: json.RawMessage(`{"command":"sleep 60"}`), Workspace: ws,
+		Name: "exec", Args: json.RawMessage(`{"command":"sleep 60"}`), Scratch: scratch,
 	})
 	if err != nil {
 		t.Fatalf("exec returned a Go error: %v", err)
@@ -145,8 +145,8 @@ func TestExecContextCancel(t *testing.T) {
 }
 
 func TestExecOutputCap(t *testing.T) {
-	ws := t.TempDir()
-	res := runExec(t, testExec(), ws, `{"command":"seq 1 40000"}`)
+	scratch := t.TempDir()
+	res := runExec(t, testExec(), scratch, `{"command":"seq 1 40000"}`)
 	if len(res.Text) > maxExecOutput+128 {
 		t.Errorf("output is %d bytes, cap is %d", len(res.Text), maxExecOutput)
 	}
@@ -195,8 +195,8 @@ func TestExecCommand(t *testing.T) {
 
 func TestExecTimeoutClamp(t *testing.T) {
 	// A timeout over the maximum is clamped, not rejected.
-	ws := t.TempDir()
-	res := runExec(t, testExec(), ws, `{"command":"true","timeout_s":99999}`)
+	scratch := t.TempDir()
+	res := runExec(t, testExec(), scratch, `{"command":"true","timeout_s":99999}`)
 	if res.IsError || !strings.HasSuffix(res.Text, "exit code: 0") {
 		t.Errorf("clamped timeout = %q (err=%v)", res.Text, res.IsError)
 	}

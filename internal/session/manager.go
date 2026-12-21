@@ -209,6 +209,31 @@ func (m *Manager) Abort(sessionID event.ID) bool {
 	return a.abort()
 }
 
+// Stop cancels the running turn of a session, as Abort does, and waits for it
+// to end: when it returns, nothing of that turn is still running. A session
+// with no running turn has nothing to wait for.
+func (m *Manager) Stop(ctx context.Context, sessionID event.ID) error {
+	m.mu.Lock()
+	a := m.actors[sessionID]
+	m.mu.Unlock()
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	done := a.done
+	stopping := a.abortLocked()
+	a.mu.Unlock()
+	if !stopping {
+		return nil
+	}
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // AbortIdentity cancels the running turns that are id's alone: those of a
 // session it owns (its DMs and tasks, or every turn of a room when id is the
 // room), and those whose only sender is id. A room turn that also answers
@@ -313,6 +338,8 @@ type actor struct {
 	running bool
 	aborted bool
 	cancel  context.CancelFunc
+	// done is closed when the running turn has ended.
+	done chan struct{}
 	// owner and senders are the running turn's once it has taken its input;
 	// AbortIdentity matches on them.
 	owner   event.ID
@@ -335,6 +362,11 @@ func (a *actor) busy() bool {
 func (a *actor) abort() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.abortLocked()
+}
+
+// abortLocked is abort for a caller that holds a.mu.
+func (a *actor) abortLocked() bool {
 	if !a.running || a.cancel == nil {
 		return false
 	}
@@ -462,14 +494,16 @@ func (a *actor) coalesce() {
 func (a *actor) turn() bool {
 	m := a.m
 	ctx, cancel := context.WithCancel(m.ctx)
+	done := make(chan struct{})
 	a.mu.Lock()
-	a.running, a.aborted, a.cancel = true, false, cancel
+	a.running, a.aborted, a.cancel, a.done = true, false, cancel, done
 	a.mu.Unlock()
 	defer func() {
 		cancel()
 		a.mu.Lock()
 		a.running, a.cancel, a.owner, a.senders = false, nil, "", nil
 		a.mu.Unlock()
+		close(done)
 	}()
 
 	// Re-read the session row: compaction may have moved SummaryMsgID.

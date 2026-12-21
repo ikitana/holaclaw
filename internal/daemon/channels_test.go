@@ -355,9 +355,10 @@ func (te *tgEnv) lastPrompt() string {
 	return reqs[len(reqs)-1].Text()
 }
 
-// workspaceFile is the path of a file in the agent's workspace.
-func (te *tgEnv) workspaceFile(name string) string {
-	return filepath.Join(te.dataDir, "workspace", "main", name)
+// writtenFile is the path of a file a conversation wrote by a relative path:
+// in its scratch folder.
+func (te *tgEnv) writtenFile(name string) string {
+	return scratchFile(te.dataDir, name)
 }
 
 // toolResults returns the text of every tool message of a session.
@@ -601,7 +602,7 @@ func TestChannelOpenModeGuestCannotWrite(t *testing.T) {
 	if len(results) != 1 || !strings.Contains(results[0], "denied") {
 		t.Errorf("tool results = %q, want one policy denial", results)
 	}
-	if _, err := os.Stat(e.workspaceFile("guest.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(e.writtenFile("guest.txt")); !os.IsNotExist(err) {
 		t.Errorf("a guest wrote a workspace file (stat err = %v)", err)
 	}
 }
@@ -905,7 +906,7 @@ func TestChannelApprovalButtonCompletesTheTurn(t *testing.T) {
 	e.fake.pushCallback(angel, 1234, data)
 	evs.await(event.Reply)
 
-	if _, err := os.Stat(e.workspaceFile("asked.txt")); err != nil {
+	if _, err := os.Stat(e.writtenFile("asked.txt")); err != nil {
 		t.Fatalf("the approved write did not happen: %v", err)
 	}
 	if e.fake.count("answerCallbackQuery") == 0 {
@@ -954,7 +955,7 @@ func TestChannelApprovalButtonForAUserInADM(t *testing.T) {
 
 	e.fake.pushCallback(bob, 5678, data)
 	evs.await(event.Reply)
-	if _, err := os.Stat(e.workspaceFile("asked.txt")); err != nil {
+	if _, err := os.Stat(e.writtenFile("asked.txt")); err != nil {
 		t.Fatalf("the approved write did not happen: %v", err)
 	}
 }
@@ -1002,7 +1003,7 @@ func TestChannelApprovalButtonInAGroupNamesWhoCanAnswer(t *testing.T) {
 
 	e.fake.pushCallback(bob, -100600700, data)
 	evs.await(event.Reply)
-	if _, err := os.Stat(e.workspaceFile("asked.txt")); err != nil {
+	if _, err := os.Stat(e.writtenFile("asked.txt")); err != nil {
 		t.Fatalf("the approved write did not happen: %v", err)
 	}
 
@@ -1054,7 +1055,7 @@ func TestChannelApprovalButtonFromStrangerIsIgnored(t *testing.T) {
 	if !still {
 		t.Fatalf("a stranger resolved an approval: %+v", e.approvals())
 	}
-	if _, err := os.Stat(e.workspaceFile("stranger.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(e.writtenFile("stranger.txt")); !os.IsNotExist(err) {
 		t.Errorf("the write happened anyway (stat err = %v)", err)
 	}
 
@@ -1075,7 +1076,7 @@ func TestChannelApprovalButtonFromStrangerIsIgnored(t *testing.T) {
 		t.Errorf("a press on a settled approval = %v", got)
 	}
 	evs.await(event.Reply)
-	if _, err := os.Stat(e.workspaceFile("stranger.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(e.writtenFile("stranger.txt")); !os.IsNotExist(err) {
 		t.Errorf("the denied write happened (stat err = %v)", err)
 	}
 }
@@ -1249,7 +1250,7 @@ func TestChannelRoomGuestRunsUnderTheGuestPolicy(t *testing.T) {
 	if len(results) != 1 || !strings.Contains(results[0], "denied") {
 		t.Fatalf("tool results = %q, want one policy denial", results)
 	}
-	if _, err := os.Stat(e.workspaceFile("room.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(e.writtenFile("room.txt")); !os.IsNotExist(err) {
 		t.Fatalf("a guest wrote a workspace file through the owner's room session (stat err = %v)", err)
 	}
 

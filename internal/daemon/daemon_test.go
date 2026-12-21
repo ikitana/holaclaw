@@ -455,7 +455,17 @@ func TestTurnReplyHistoryAndTrace(t *testing.T) {
 
 // --- (b) a tool turn -----------------------------------------------------------
 
-func TestToolTurnWritesWorkspaceFile(t *testing.T) {
+// scratchFile is the path of name in the scratch folder of agent main that has
+// it, or a path that does not exist when none has.
+func scratchFile(dataDir, name string) string {
+	dir := filepath.Join(dataDir, "scratch", "main")
+	if m, _ := filepath.Glob(filepath.Join(dir, "*", name)); len(m) > 0 {
+		return m[0]
+	}
+	return filepath.Join(dir, "none", name)
+}
+
+func TestToolTurnWritesScratchFile(t *testing.T) {
 	e := start(t, opts{tools: `["files","memory"]`, policy: `write = "allow"`},
 		testmodel.Step{ToolCalls: []provider.ToolCall{call("c1", "files.write", `{"path":"note.txt","content":"hola"}`)}},
 		testmodel.Step{Text: "written"},
@@ -465,9 +475,9 @@ func TestToolTurnWritesWorkspaceFile(t *testing.T) {
 	acc := e.send(sess.Id, "write note.txt with hola")
 	evs.await(event.Reply)
 
-	body, err := os.ReadFile(filepath.Join(e.dataDir, "workspace", "main", "note.txt"))
+	body, err := os.ReadFile(scratchFile(e.dataDir, "note.txt"))
 	if err != nil {
-		t.Fatalf("workspace file: %v", err)
+		t.Fatalf("scratch file: %v", err)
 	}
 	if string(body) != "hola" {
 		t.Errorf("file body = %q", body)
@@ -519,7 +529,7 @@ func TestApprovalApproveOnceCompletesTurn(t *testing.T) {
 	}
 	evs.await(event.Reply)
 
-	if _, err := os.Stat(filepath.Join(e.dataDir, "workspace", "main", "asked.txt")); err != nil {
+	if _, err := os.Stat(scratchFile(e.dataDir, "asked.txt")); err != nil {
 		t.Fatalf("approved write did not happen: %v", err)
 	}
 }
@@ -539,7 +549,7 @@ func TestApprovalDenyStopsTheToolCall(t *testing.T) {
 	}
 	evs.await(event.Reply)
 
-	if _, err := os.Stat(filepath.Join(e.dataDir, "workspace", "main", "denied.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(scratchFile(e.dataDir, "denied.txt")); !os.IsNotExist(err) {
 		t.Fatalf("denied write happened anyway (stat err = %v)", err)
 	}
 	var tool string

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"holaclaw/internal/app"
 	"holaclaw/internal/auth"
 	"holaclaw/internal/event"
+	"holaclaw/internal/scratch"
 	"holaclaw/internal/session"
 	"holaclaw/internal/store"
 	"holaclaw/internal/tool"
@@ -479,7 +479,7 @@ func newLocalEngine(ctx context.Context, o chatOptions, pick func([]conversation
 		return nil, err
 	}
 	e.runner = runner
-	e.workspace = filepath.Join(a.DataDir, "workspace", o.agent)
+	e.workspace = a.Workspace(o.agent)
 	conversation, err := chooseConversation(o, func() ([]conversationInfo, error) {
 		return localConversations(ctx, a.Store, o.agent)
 	}, pick)
@@ -571,6 +571,7 @@ func (e *localEngine) run(ctx context.Context, text string, sink chatSink) (turn
 		Agent: e.agentName, Role: string(store.RoleOwner), Origin: origin,
 		RunKind: tool.RunInteractive, Partition: "cli/" + e.conversation, Workspace: e.workspace,
 	}
+	call.Scratch = scratch.Dir(e.a.DataDir, e.agentName, string(sess.ID))
 	sc := call
 	sc.TraceID, sc.SessionID = traceID, sess.ID
 	out, err := e.runner.Turn(ctx, agent.TurnInput{

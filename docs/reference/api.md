@@ -68,6 +68,8 @@ Generated from `api/openapi.yaml`. Every operation below declares an
 | POST | `/pair` | `pairDevice` | client | Pairs a device with a `holaclaw` invite: the code is the whole |
 | GET | `/providers/{name}/models` | `listProviderModels` | admin | The model ids the provider serves for its credentials: the values a |
 | POST | `/restart` | `restartDaemon` | admin | Restarts the daemon in its process, so it reads its config again. |
+| GET | `/scratch` | `listScratch` | admin | The scratch folders: one private folder per agent and conversation, |
+| DELETE | `/scratch/{agent}/{id}` | `clearScratch` | admin | Deletes one scratch folder and everything in it. A turn that is running in its conversation is stopped first. The conversation gets an empty one the next time it needs it. |
 | GET | `/sessions` | `listSessions` | client | The sessions of the caller's identity, admin tokens included, without rooms. `kind` keeps only the conversations (`chat`) or only the task sessions (`task`). |
 | POST | `/sessions` | `createSession` | client |  |
 | DELETE | `/sessions/{id}` | `deleteSession` | client | Cascades to messages, events, blobs and recall. |

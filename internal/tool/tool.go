@@ -73,6 +73,7 @@ type Call struct {
 	Tainted    bool     // untrusted content entered this turn
 	Partition  string   // memory partition key of this conversation
 	Workspace  string   // absolute path of the agent workspace
+	Scratch    string   // absolute path of this conversation's scratch folder
 	CanReact   bool     // the conversation's channel takes reactions (the `react` tool)
 	// Steps asks the requesters to allow one step of this call while it
 	// runs. The gate sets it; nil, outside a gate, denies every step.

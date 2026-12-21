@@ -46,7 +46,8 @@ func ExecCommand(args json.RawMessage) (string, error) {
 	return cmd, nil
 }
 
-// execTool runs a shell command in the workspace with a scrubbed environment.
+// execTool runs a shell command in the conversation's scratch folder with a
+// scrubbed environment.
 type execTool struct {
 	path string
 }
@@ -61,7 +62,7 @@ func newExec(path string) *execTool {
 func (*execTool) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name:        "exec",
-		Description: "Run a shell command in the workspace directory. timeout_s defaults to 30, max 300. Output is capped.",
+		Description: "Run a shell command in your scratch folder. timeout_s defaults to 30, max 300. Output is capped.",
 		Parameters: object{
 			Properties: map[string]prop{"command": {Type: tString}, "timeout_s": {Type: tInteger}},
 			Required:   []string{"command"},
@@ -89,7 +90,10 @@ func (t *execTool) Run(ctx context.Context, c tool.Call) (tool.Result, error) {
 	if secs > execMaxTimeout {
 		secs = execMaxTimeout
 	}
-	dir, err := ensureWorkspace(c)
+	// The command runs where the file tools' relative paths are, and HOME is
+	// there too: what a command leaves behind is private to the conversation
+	// unless it names the workspace.
+	dir, err := ensureScratch(c)
 	if err != nil {
 		return errf("%v", err), nil
 	}

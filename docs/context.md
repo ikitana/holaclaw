@@ -26,7 +26,7 @@ window = system + tool schemas + connectors + reply reserve + volatile + history
 
 | Part | Holds | Sized by | Cut |
 |---|---|---|---|
-| **System** | the core prompt, the persona, the skills index ([skills.md §4](skills.md#4-in-the-prompt)) | core ≤ 300 tokens, persona ≤ ¼ of the window, skills index ≤ ⅛ | never: over a cap, the turn fails (§5) |
+| **System** | the core prompt, the persona, where files go for an agent with file tools ([sessions.md §8](sessions.md#8-workspace-and-scratch-folders)), the skills index ([skills.md §4](skills.md#4-in-the-prompt)) | core ≤ 300 tokens, persona ≤ ¼ of the window, skills index ≤ ⅛ | never: over a cap, the turn fails (§5) |
 | **Tool schemas** | one schema per built-in tool the agent is granted | ≤ 150 tokens each | never: over the cap, the turn fails |
 | **Connectors** | every connector tool schema, plus the `connectors` fragment naming them ([connectors.md §8](connectors.md#5-tools-the-agent-sees)) | the servers' schemas | never |
 | **Reply reserve** | room for the answer, and for a thinking model its reasoning (§8) | `limits.reply_reserve`, 1024 by default, never more than ¼ of the window | never |
@@ -270,7 +270,7 @@ holaclaw prompt-size [--agent A]    the prompt's parts offline, with no history,
 holaclaw check                      BUD001 and BUD002, among the other rules
 ```
 
-`prompt-size` prints one row per fragment (`core`, `persona`, `skills`,
+`prompt-size` prints one row per fragment (`core`, `persona`, `files`, `skills`,
 `connectors`, `tool:<name>`, `connector:<id>.<tool>`), then the totals:
 system, tool schemas, connectors, fixed overhead, history, volatile, reply
 reserve, total and window. See [cli.md](reference/cli.md).
