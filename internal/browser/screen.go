@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -154,4 +155,83 @@ func capAnswer(s string, max int) string {
 		cut--
 	}
 	return s[:cut] + "…"
+}
+
+// lookAnswerBytes caps what look returns: a short answer, not a description of
+// the screen.
+const lookAnswerBytes = 1 << 10
+
+// lookNotShown is what look returns when the screen does not show what was
+// asked, in fixed words.
+const lookNotShown = "the screen does not show it"
+
+// look is the look tool: the model's question about what the screen shows,
+// answered off a screenshot by the reader. Only the answer comes back, never
+// the image, and it is page content: fenced, and bound to the page it was
+// asked on. The calls after a look are not run: what they do depends on its
+// answer. A screenshot or a reader call that failed fails the call, and the
+// run goes on.
+func (e *Executor) look(ctx context.Context, r *run, cur *proto.Observation, question string, out callOut) (callOut, error) {
+	question = capAnswer(oneLine(question, 500), 500)
+	if question == "" {
+		out.text, out.stop = "failed: look needs a question", stopFailed
+		return out, nil
+	}
+	// The screenshot is of the page as it is, which a person handing the
+	// browser back or a page going on by itself may have changed. Ranked by
+	// the question's words, as a find's read is, so the page the model holds
+	// stays the one it was shown.
+	obs, err := e.observeOnce(ctx, r, hintsOf(question), "", 0)
+	if ended(err) {
+		res := r.result(OutcomeFailed, notesTime)
+		out.end = &res
+		return out, nil
+	}
+	if err != nil {
+		return out, fmt.Errorf("browser: observe: %w", err)
+	}
+	if obs.URL != cur.URL {
+		return e.elsewhere(ctx, r, cur, "not looked at", out)
+	}
+	*cur = obs
+	model, prov, _ := e.reader()
+	shot := e.shoot(ctx, r, ShotLook, obs)
+	if shot == nil {
+		e.log(r).Info("browser: the screen could not be photographed to look at it")
+		out.text, out.stop = "failed: the screen could not be photographed", stopFailed
+		return out, nil
+	}
+	e.emitShot(ctx, r, shot, shotKept)
+	// The question alone, without the request: the reader answers it and
+	// nothing else.
+	msg := "question: " + question + "\n\n" +
+		fencePage("url: "+oneLine(obs.URL, 300)+"\ntitle: "+oneLine(obs.Title, proto.MaxNameBytes)+"\n")
+	// A reader that hangs costs the call, not the run.
+	cctx, cancel := context.WithTimeout(ctx, e.o.PlanTimeout)
+	defer cancel()
+	resp, err := e.chat(cctx, model, prov, lookSystem, screenReserve,
+		provider.Message{Role: provider.RoleUser, Parts: []provider.Part{
+			{Image: &provider.Image{MIME: "image/jpeg", Data: shot.data}},
+			{Text: msg},
+		}})
+	if err != nil {
+		if ctx.Err() != nil {
+			res := r.result(OutcomeFailed, notesTime)
+			out.end = &res
+			return out, nil
+		}
+		e.log(r).Info("browser: the screen could not be looked at")
+		out.text, out.stop = "failed: the screen could not be looked at", stopFailed
+		return out, nil
+	}
+	r.stats.GenerativeCall++
+	r.count(resp.Usage)
+	out.pageBound, out.stop = true, stopLooked
+	text := strings.TrimSpace(resp.Text)
+	if text == "" || notFound(text) {
+		out.text = lookNotShown
+		return out, nil
+	}
+	out.text = "the screen shows:\n" + fencePage(capAnswer(text, lookAnswerBytes))
+	return out, nil
 }

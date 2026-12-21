@@ -23,9 +23,9 @@ import (
 // The conversation grows at its end, so the provider can cache its prefix
 // until the first fold, and it stays small: only the latest page is kept in
 // full, an older one shrinks to a stub of its title, address and first
-// stubBytes of text, what find and read returned is dropped once the page
-// changes, and past historyTokens the oldest turns fold into one line per
-// call and the start of the model's note.
+// stubBytes of text, what find, read and look returned is dropped once the
+// page changes, and past historyTokens the oldest turns fold into one line
+// per call and the start of the model's note.
 
 const (
 	// maxCallsPerTurn bounds one turn: a model that calls more is told the
@@ -61,6 +61,7 @@ const (
 	stopFront   = "the page put something in front of it"
 	stopPick    = "the box is waiting for a suggestion to be clicked"
 	stopUnseen  = "the page changed in this turn; look at it before you end the run"
+	stopLooked  = "a look before it answered: act on what it says"
 )
 
 // maxFoldedNote is how much of what the model wrote in a turn its folded line
@@ -80,9 +81,9 @@ type entry struct {
 	page, stub string
 	// gen is the page generation the page was shown at.
 	gen int
-	// pageBound marks a find or read result, bound to the page it was made on,
-	// and boundGen that page's generation: it is dropped once a newer page has
-	// been shown.
+	// pageBound marks a find, read or look result, bound to the page it was
+	// made on, and boundGen that page's generation: it is dropped once a
+	// newer page has been shown.
 	pageBound bool
 	boundGen  int
 }
@@ -144,12 +145,12 @@ func newConv(intent string, budget int) *conv {
 // folds: historyTokens, or less for a model whose context window is smaller
 // than that plus the reply, the brief and the tools. Never under a quarter of
 // historyTokens: a run has to hold at least a page.
-func historyBudget(m provider.Model) int {
+func historyBudget(m provider.Model, tools []provider.ToolSpec) int {
 	if m.Context <= 0 {
 		return historyTokens
 	}
 	fixed := moveReserve + tokens.Estimate(moveSystem)
-	for _, t := range moveTools {
+	for _, t := range tools {
 		fixed += tokens.Estimate(t.Name + t.Description + string(t.Parameters))
 	}
 	return max(min(historyTokens, m.Context-fixed), historyTokens/4)
@@ -219,7 +220,7 @@ func (c *conv) messages() []provider.Message {
 		for _, en := range t.entries {
 			m := en.msg
 			if en.pageBound && en.boundGen != c.gen {
-				// What a find or read returned is the page's as it was.
+				// What a find, read or look returned is the page's as it was.
 				m.Parts = textParts("dropped: the page has changed since this " + m.ToolName)
 			}
 			if en.page != "" {
@@ -296,7 +297,7 @@ func (e *Executor) loop(ctx context.Context, r *run) (Result, error) {
 	r.emptyCheckURL = ""
 
 	model, _ := e.movePair()
-	c := newConv(r.task.Intent, historyBudget(model))
+	c := newConv(r.task.Intent, historyBudget(model, e.tools()))
 	c.first.page, c.first.stub = c.show(r, cur, e.screenRead(ctx, r, cur))
 	takeovers, noTool := 0, 0
 	for {
@@ -407,7 +408,7 @@ func (e *Executor) loop(ctx context.Context, r *run) (Result, error) {
 			if out.changed {
 				changedAt = len(t.entries) - 1
 			}
-			if tc.Name != toolFind && tc.Name != toolRead {
+			if tc.Name != toolFind && tc.Name != toolRead && tc.Name != toolLook {
 				// An action can change far down the page what the shortlist
 				// and its excerpt do not show: the next find or read reads
 				// the page as it is now.
@@ -470,7 +471,7 @@ func (e *Executor) moveCall(ctx context.Context, r *run, c *conv) (*provider.Res
 	cctx, cancel := context.WithTimeout(ctx, e.o.PlanTimeout)
 	defer cancel()
 	stream, err := prov.Chat(cctx, provider.Request{
-		Model: model, System: moveSystem, Messages: c.messages(), Tools: moveTools,
+		Model: model, System: moveSystem, Messages: c.messages(), Tools: e.tools(),
 		MaxTokens: moveReserve, Reasoning: provider.ReasoningLow,
 	})
 	var resp *provider.Response
@@ -497,8 +498,8 @@ type callOut struct {
 	changed bool
 	// stop is why the calls after this one are not run, "" when they are.
 	stop string
-	// pageBound says the result is a find's or a read's: page content that is
-	// dropped once the page changes.
+	// pageBound says the result is a find's, a read's or a look's: page
+	// content that is dropped once the page changes.
 	pageBound bool
 	// end is the run's result when the call ended it.
 	end *Result
@@ -563,6 +564,13 @@ func (e *Executor) call(ctx context.Context, r *run, c *conv, cur *proto.Observa
 
 	case toolRead:
 		return e.readPage(ctx, r, c, cur, a.From, out)
+
+	case toolLook:
+		// Not offered without a model to look with: then it is a tool the
+		// model made up, like any other.
+		if _, _, ok := e.reader(); ok {
+			return e.look(ctx, r, cur, a.Question, out)
+		}
 	}
 
 	m, problem := moveOf(tc.Name, a)
@@ -1106,6 +1114,9 @@ func actFailed(code proto.ErrorCode) string {
 // toolWord is a tool's name as the trace carries it: one of the tools, or
 // "unknown" for a name the model made up.
 func toolWord(name string) string {
+	if name == toolLook {
+		return name
+	}
 	for _, t := range moveTools {
 		if t.Name == name {
 			return name

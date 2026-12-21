@@ -155,7 +155,7 @@ Roles live in the agent's `agent.toml`, under `[models]`, each naming a
 | `guard` | classifies each tool call the policy doesn't settle ([security.md §6](security.md#6-the-guard-model)) | decisions or chat | the policy alone decides |
 | `decide` | the browser's narrow questions: a step's risk and which suggestion to pick ([browser.md](browser.md#6-who-decides-what)) | decisions | the `chat` model judges the risk, and the browser's model picks suggestions itself |
 | `plan` | drives the browser with tool calls; needs `tools = true` | chat | the `chat` model |
-| `vision` | describes images for a chat model without `vision` (§6), and reads a page with no text for the browser | chat | images are refused, unless the chat model has `vision` |
+| `vision` | describes images for a chat model without `vision` (§6), and reads the screen for the browser | chat | images are refused, unless the chat model has `vision` |
 | `transcribe` | turns audio into text (§6) | chat, on an OpenAI-compatible provider | audio is refused |
 | `embed` | vectors for memory search ([memory.md](memory.md)) | chat, on an OpenAI-compatible provider | memory search is full-text only |
 | `image` | generates images for the `image.generate` tool | images | the tool is not offered |

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,11 +19,12 @@ import (
 // fails the call. A ref must be one the run has shown the model, a key one of
 // moveKeys, a navigate http or https; the allow-list is the sidecar's.
 
-// Tool names. The action tools are the MoveActions; find and read look at the
-// page without touching it, and the other three end the run.
+// Tool names. The action tools are the MoveActions; find, read and look look
+// at the page without touching it, and the other three end the run.
 const (
 	toolFind    = "find"
 	toolRead    = "read"
+	toolLook    = "look"
 	toolDone    = "done"
 	toolBlocked = "blocked"
 	toolGiveUp  = "give_up"
@@ -58,6 +60,22 @@ var moveTools = []provider.ToolSpec{
 		`{"why":{"type":"string","enum":`+jsonList(giveUpWhys)+`}}`, "why"),
 }
 
+// lookTool is offered only to a run with a model that can look at a
+// screenshot (Executor.reader).
+var lookTool = toolSpec(toolLook, "Ask what the screen shows when the elements and the text don't say: "+
+	"an icon with no name, a chart, which tab looks selected. You get a short answer in words, dropped once the page changes. "+
+	"The calls after it in the turn are not run.",
+	`{"question":{"type":"string"}}`, "question")
+
+// tools is the interface of one executor's loop: moveTools, and look when
+// there is a model to look with.
+func (e *Executor) tools() []provider.ToolSpec {
+	if _, _, ok := e.reader(); !ok {
+		return moveTools
+	}
+	return append(slices.Clone(moveTools), lookTool)
+}
+
 func toolSpec(name, desc, props string, required ...string) provider.ToolSpec {
 	return provider.ToolSpec{
 		Name: name, Description: desc,
@@ -84,6 +102,7 @@ type callArgs struct {
 	Direction  string `json:"direction"`
 	URL        string `json:"url"`
 	Query      string `json:"query"`
+	Question   string `json:"question"`
 	From       int    `json:"from"`
 	Answer     string `json:"answer"`
 	Screenshot bool   `json:"screenshot"`

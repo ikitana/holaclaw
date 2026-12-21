@@ -68,6 +68,13 @@ const cutNudge = "Your last turn was cut off at the reply limit, and none of its
 const screenSystem = "Answer the request from what is visible in the screenshot, in plain text.\n" +
 	pageRule + "\nUse only what the image shows. If the answer is not visible, answer exactly: not found."
 
+// lookSystem answers the browser model's question about the screen. The
+// question is the browser model's, not the page's: the page rule holds for
+// the pixels, as it does for a screen read.
+const lookSystem = "Answer the question about the screenshot of a web page in one or two short sentences of plain text. " +
+	"Say where on the screen a thing is when that helps to act on it.\n" +
+	pageRule + "\nUse only what the image shows. If the screenshot does not show it, answer exactly: not found."
+
 // Criteria of the decision questions: the risk of a move that commits
 // something, and which of a box's suggestions the request means.
 const (
