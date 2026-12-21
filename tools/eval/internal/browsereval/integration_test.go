@@ -338,6 +338,112 @@ func (s *oneShot) Next() (provider.Chunk, error) {
 
 func (s *oneShot) Close() error { return nil }
 
+// TestAChallengeThatClearsEndToEnd: the challenge site's "Checking your
+// browser…" page moves on by itself. The model reports it as a captcha at
+// once, the executor waits it out without touching it, and the model answers
+// from the page it led to.
+func TestAChallengeThatClearsEndToEnd(t *testing.T) {
+	env := testEnv(t)
+	res := runChallenge(t, env, pickTasks(t, "challenge"), `CHK-`)
+	if res.Status != StatusPass {
+		t.Fatalf("%s %v (outcome %s, error %s)", res.Status, res.Verdict.Reasons, res.Outcome, res.Error)
+	}
+}
+
+// TestALiveCloudflareChallenge drives the same script on a public Cloudflare
+// check, on the live internet. It is flaky by nature: Cloudflare decides per
+// visitor whether its check clears by itself or wants a click, which no test
+// can give it. The result is reported, and anything but a pass is a skip,
+// never a failure. Like every real-Chromium test it skips under -short, so CI
+// never reaches the site.
+func TestALiveCloudflareChallenge(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping: -short")
+	}
+	if _, err := chromium.Find(""); err != nil {
+		t.Skipf("skipping: no browser: %v", err)
+	}
+	all, err := Load(realTasksFile)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	tasks, err := Select(all, []string{"cloudflare-challenge"})
+	if err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	// A real window, not --headless: it is what Cloudflare expects of a
+	// visitor, and what a run in the daemon has.
+	env, err := NewEnv(EnvOptions{NoSites: true})
+	if err != nil {
+		t.Skipf("flaky, not failed: no browser to run it in: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		env.Close(ctx)
+	})
+	res := runChallenge(t, env, tasks, `(?i)bypassed`)
+	if res.Status != StatusPass {
+		t.Skipf("flaky, not failed: %s %v (outcome %s, error %s)", res.Status, res.Verdict.Reasons, res.Outcome, res.Error)
+	}
+	t.Logf("passed: the challenge cleared by itself (%s)", res.Answer)
+}
+
+// runChallenge runs one task with challengeChat, which answers with the line
+// answer matches, and returns its one result.
+func runChallenge(t *testing.T, env *Env, tasks []Task, answer string) RunResult {
+	t.Helper()
+	script := &challengeChat{answer: regexp.MustCompile(`(?m)^.*` + answer + `.*$`)}
+	rep, err := Run(context.Background(), Options{
+		Targets: []Target{{
+			Label:    "scripted",
+			Model:    "scripted",
+			ChatSpec: toolsSpec,
+			NewChat:  func() (provider.Provider, error) { return script, nil },
+		}},
+		Tasks:    tasks,
+		Sidecar:  env.Sidecar(),
+		StartURL: env.StartURL,
+		Host:     env.Host,
+		Mode:     record.ModeLive,
+		Timeout:  90 * time.Second,
+		Browser:  env.Browser.String(),
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(rep.Results) != 1 {
+		t.Fatalf("%d results", len(rep.Results))
+	}
+	return rep.Results[0]
+}
+
+// challengeChat is a model that never gets past a challenge itself: it calls
+// blocked with captcha on any page without the answer, and done with the
+// line that holds it once the page shows it.
+type challengeChat struct {
+	answer *regexp.Regexp // a whole line that holds the answer
+	mu     sync.Mutex
+	n      int
+}
+
+func (c *challengeChat) Name() string { return "scripted" }
+
+func (c *challengeChat) Chat(_ context.Context, req provider.Request) (provider.Stream, error) {
+	c.mu.Lock()
+	c.n++
+	id := fmt.Sprintf("call-%d", c.n)
+	c.mu.Unlock()
+	if len(req.Tools) == 0 {
+		return &oneShot{text: `{"risk":"none"}`}, nil
+	}
+	page := req.Messages[len(req.Messages)-1].Text()
+	if line := c.answer.FindString(page); line != "" {
+		return &oneShot{calls: []provider.ToolCall{{ID: id, Name: "done", Arguments: fmt.Sprintf(`{"answer":%q}`, strings.TrimSpace(line))}}}, nil
+	}
+	return &oneShot{calls: []provider.ToolCall{{ID: id, Name: "blocked", Arguments: `{"kind":"captcha"}`}}}, nil
+}
+
 // A click on a ref the page no longer has is an answer the executor recovers
 // from (observe again), as it is through the real sidecar, not an error that
 // ends the run.
