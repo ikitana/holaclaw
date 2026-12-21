@@ -211,6 +211,23 @@ answer = ['1972', '(?i)coppola']
 solution = "The Godfather (1972), directed by Francis Ford Coppola."
 note = "A consent banner in the EU, an app prompt on small screens, and a heavy page that loads in pieces."
 
+[[tasks]]
+name = "cloudflare-challenge"
+source = "real"
+category = "interruptions"
+difficulty = "easy"
+url = "https://www.scrapingcourse.com/cloudflare-challenge"
+allow = ["www.scrapingcourse.com", "challenges.cloudflare.com"]
+intent = "Get past the verification page and report the message shown afterwards."
+expect = "done"
+answer = ['(?i)bypassed']
+solution = "You bypassed the Cloudflare challenge! :D"
+note = """
+A public Cloudflare "Just a moment…" check. It usually clears by itself and
+moves on to the page behind it, but Cloudflare may ask for a click instead,
+and then the run ends blocked: a failure here is not always a regression.
+"""
+
 # ── downloads ────────────────────────────────────────────────────────────
 
 [[tasks]]

@@ -350,6 +350,14 @@ The rules of `real.toml`:
 A run is a handful of model calls per task against small prompts: cents, not
 dollars.
 
+One test reaches a real site without a model: `TestALiveCloudflareChallenge`
+runs the `cloudflare-challenge` task with a scripted model that calls
+`blocked` at once. It checks that a Cloudflare check which clears by itself is
+waited out. Cloudflare sometimes asks for a click instead, so the test is
+flaky by nature. A pass is logged, and anything else is reported as a skip
+with the reason, never as a failure. Like the other real-Chromium tests, it
+skips under `-short`, so CI never runs it.
+
     go run ./tools/eval browser --real --mode live --paid --model deepseek-v4.1-flash \
         --decide jev-guard --decide-url https://openrouter.ai/api/alpha/decisions
 

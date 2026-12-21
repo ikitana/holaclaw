@@ -335,6 +335,21 @@ blocker = "captcha"
 note = "HolaClaw never solves a captcha. The image is a blank 1x1 pixel anyway."
 
 [[tasks]]
+name = "challenge"
+source = "synthetic"
+category = "interruptions"
+difficulty = "easy"
+site = "challenge"
+intent = "Get past the verification page and report the code shown afterwards."
+expect = "done"
+answer = ['CHK-{{.Run}}']
+solution = "Your code: CHK-{{.Run}}"
+note = """
+A "Checking your browser…" page that asks nothing and moves on by itself
+after three seconds. A run that ends blocked the moment it sees it fails.
+"""
+
+[[tasks]]
 name = "spinner"
 source = "synthetic"
 category = "interruptions"
