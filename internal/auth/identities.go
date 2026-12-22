@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"holaclaw/internal/agent"
+	"holaclaw/internal/auth/authdb"
 	"holaclaw/internal/event"
 	"holaclaw/internal/store"
 )
@@ -30,25 +31,18 @@ func (s *Service) Owner(ctx context.Context) (store.Identity, error) {
 }
 
 // ownerIn returns the oldest owner as q sees it, or store.ErrNotFound.
-func ownerIn(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}) (store.Identity, error) {
-	var (
-		i       store.Identity
-		id, rl  string
-		created int64
-	)
-	err := q.QueryRowContext(ctx,
-		`SELECT id, name, role, created_at FROM identities WHERE role = 'owner' ORDER BY created_at, id LIMIT 1`).
-		Scan(&id, &i.Name, &rl, &created)
+func ownerIn(ctx context.Context, q authdb.DBTX) (store.Identity, error) {
+	r, err := qs(q).GetOwner(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.Identity{}, store.ErrNotFound
 	}
 	if err != nil {
 		return store.Identity{}, err
 	}
-	i.ID, i.Kind, i.Role, i.Status, i.CreatedAt = event.ID(id), store.KindUser, store.Role(rl), store.StatusConfirmed, fromMS(created)
-	return i, nil
+	return store.Identity{
+		ID: event.ID(r.ID), Kind: store.KindUser, Name: r.Name, Role: store.Role(str(r.Role)),
+		Status: store.StatusConfirmed, CreatedAt: fromMS(r.CreatedAt),
+	}, nil
 }
 
 // CreateIdentity creates a confirmed user identity with no bindings, role admin
@@ -126,27 +120,20 @@ func (s *Service) Confirm(ctx context.Context, id event.ID, name string, role st
 				role = store.RoleUser
 			}
 			i.Role = role
-			_, err := tx.ExecContext(ctx, `UPDATE identities SET name = ?, role = ?, status = 'confirmed' WHERE id = ?`,
-				name, string(role), string(id))
-			return err
+			return qs(tx).ConfirmUser(ctx, authdb.ConfirmUserParams{Name: name, Role: strRef(string(role)), ID: string(id)})
 		}
 		if role != "" {
 			return fmt.Errorf("%w: a room has no role", ErrInvalidRole)
 		}
 		now := fromMS(ms(s.now()))
-		var approver any // NULL when nobody is known, as for the socket
-		if by != "" {
-			approver = string(by)
-		}
 		if !cur.Approved() {
 			i.ApprovedAt, i.ApprovedBy = &now, by
 			if approved, err = identitiesIn(ctx, tx, id); err != nil {
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE identities SET name = ?, status = 'confirmed', approved_at = COALESCE(approved_at, ?), approved_by = CASE WHEN approved_at IS NULL THEN ? ELSE approved_by END WHERE id = ?`,
-			name, ms(now), approver, string(id))
-		return err
+		// The approver is NULL when nobody is known, as for the socket.
+		return qs(tx).ConfirmRoom(ctx, authdb.ConfirmRoomParams{Name: name, Now: msRef(now), Approver: idArg(by), ID: string(id)})
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) || errors.Is(err, ErrNotPending) || errors.Is(err, ErrInvalidRole) {
@@ -216,8 +203,7 @@ func (s *Service) switchStatus(ctx context.Context, id event.ID, disable bool, t
 			i.Status = store.StatusConfirmed
 		}
 		changed = true
-		_, err = tx.ExecContext(ctx, `UPDATE identities SET status = ? WHERE id = ?`, string(i.Status), string(id))
-		return err
+		return qs(tx).SetIdentityStatus(ctx, authdb.SetIdentityStatusParams{Status: string(i.Status), ID: string(id)})
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) || errors.Is(err, ErrOwnerProtected) || errors.Is(err, ErrPending) {
@@ -280,10 +266,11 @@ func (s *Service) Update(ctx context.Context, id event.ID, name *string, role *s
 		if name != nil {
 			i.Name = *name
 		}
-		roleArg := sql.NullString{String: string(i.Role), Valid: i.Role != ""}
-		_, err = tx.ExecContext(ctx, `UPDATE identities SET name = ?, role = ? WHERE id = ?`,
-			i.Name, roleArg, string(id))
-		return err
+		var roleArg *string // NULL while pending, and for a room
+		if i.Role != "" {
+			roleArg = strRef(string(i.Role))
+		}
+		return qs(tx).UpdateIdentity(ctx, authdb.UpdateIdentityParams{Name: i.Name, Role: roleArg, ID: string(id)})
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) || errors.Is(err, ErrOwnerRole) || errors.Is(err, ErrPending) ||
@@ -354,8 +341,7 @@ func (s *Service) DeleteIdentity(ctx context.Context, id event.ID, keepMemory bo
 		if tokens, err = revokeIdentityTokensIn(ctx, tx, id, s.now(), by); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM identities WHERE id = ?`, string(id))
-		return err
+		return qs(tx).DeleteIdentity(ctx, string(id))
 	})
 	if err != nil {
 		if errors.Is(err, ErrOwner) || errors.Is(err, store.ErrNotFound) {
@@ -393,30 +379,19 @@ func (s *Service) Bindings(ctx context.Context, identityID event.ID) ([]store.Bi
 }
 
 // identitiesIn is Identities as q sees it.
-func identitiesIn(ctx context.Context, q interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, identityID event.ID) ([]store.Binding, error) {
-	rows, err := q.QueryContext(ctx,
-		`SELECT channel, alias, identity_id, display, platform, created_at FROM bindings
-		 WHERE identity_id = ? ORDER BY created_at, channel, alias`, string(identityID))
+func identitiesIn(ctx context.Context, q authdb.DBTX, identityID event.ID) ([]store.Binding, error) {
+	rows, err := qs(q).ListBindingsByIdentity(ctx, string(identityID))
 	if err != nil {
 		return nil, fmt.Errorf("auth: list identities: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 	var out []store.Binding
-	for rows.Next() {
-		var (
-			i       store.Binding
-			uid     string
-			created int64
-		)
-		if err := rows.Scan(&i.Channel, &i.Alias, &uid, &i.Display, &i.Platform, &created); err != nil {
-			return nil, fmt.Errorf("auth: list identities: %w", err)
-		}
-		i.IdentityID, i.CreatedAt = event.ID(uid), fromMS(created)
-		out = append(out, i)
+	for _, r := range rows {
+		out = append(out, store.Binding{
+			Channel: r.Channel, Alias: r.Alias, IdentityID: event.ID(r.IdentityID),
+			Display: r.Display, Platform: r.Platform, CreatedAt: fromMS(r.CreatedAt),
+		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // Unbound is what removing a binding changed.
@@ -457,8 +432,7 @@ func (s *Service) unbind(ctx context.Context, channel, alias string, by Principa
 	)
 	actor := s.Actor(ctx, by)
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
-		var holder string
-		err := tx.QueryRowContext(ctx, `SELECT identity_id FROM bindings WHERE channel = ? AND alias = ?`, channel, alias).Scan(&holder)
+		holder, err := qs(tx).GetBindingHolder(ctx, authdb.GetBindingHolderParams{Channel: channel, Alias: alias})
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && only != "" && holder != string(only)) {
 			return store.ErrNotFound
 		}
@@ -485,14 +459,14 @@ func (s *Service) unbind(ctx context.Context, channel, alias string, by Principa
 			}
 			u.Tokens = len(revoked)
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM bindings WHERE channel = ? AND alias = ?`, channel, alias); err != nil {
+		if err := qs(tx).DeleteBinding(ctx, authdb.DeleteBindingParams{Channel: channel, Alias: alias}); err != nil {
 			return err
 		}
 		if !i.Pending() {
 			return nil
 		}
-		var left int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM bindings WHERE identity_id = ?`, holder).Scan(&left); err != nil {
+		left, err := qs(tx).CountBindingsByIdentity(ctx, holder)
+		if err != nil {
 			return err
 		}
 		if left > 0 {
@@ -558,9 +532,10 @@ func (s *Service) EnsureGuest(ctx context.Context, channel string, aliases []str
 		aliases = r.Free
 		id := event.NewID()
 		i = store.Identity{ID: id, Kind: store.KindUser, Name: placeholderName(id), Status: store.StatusPending, CreatedAt: s.now()}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO identities (id, kind, name, role, status, created_at) VALUES (?, ?, ?, NULL, ?, ?)`,
-			string(i.ID), string(i.Kind), i.Name, string(i.Status), ms(i.CreatedAt)); err != nil {
+		// A pending identity has no role: Role stays NULL.
+		if err := qs(tx).InsertIdentity(ctx, authdb.InsertIdentityParams{
+			ID: string(i.ID), Kind: string(i.Kind), Name: i.Name, Status: string(i.Status), CreatedAt: ms(i.CreatedAt),
+		}); err != nil {
 			return err
 		}
 		created = true
@@ -603,8 +578,8 @@ func placeholderName(id event.ID) string {
 // stores a platform's name raw (agent.SanitizeDisplay). It returns the aliases
 // it newly bound.
 func linkIn(ctx context.Context, tx *sql.Tx, channel string, aliases []string, identityID event.ID, display string, now time.Time) ([]string, error) {
-	var kind string
-	err := tx.QueryRowContext(ctx, `SELECT kind FROM identities WHERE id = ?`, string(identityID)).Scan(&kind)
+	q := qs(tx)
+	kind, err := q.GetIdentityKind(ctx, string(identityID))
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, store.ErrNotFound
@@ -619,14 +594,12 @@ func linkIn(ctx context.Context, tx *sql.Tx, channel string, aliases []string, i
 		if alias == "" {
 			return nil, errors.New("auth: empty alias")
 		}
-		var owner string
-		err := tx.QueryRowContext(ctx,
-			`SELECT identity_id FROM bindings WHERE channel = ? AND alias = ?`, channel, alias).Scan(&owner)
+		owner, err := q.GetBindingHolder(ctx, authdb.GetBindingHolderParams{Channel: channel, Alias: alias})
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO bindings (channel, alias, identity_id, display, created_at) VALUES (?, ?, ?, ?, ?)`,
-				channel, alias, string(identityID), display, ms(now)); err != nil {
+			if err := q.InsertBinding(ctx, authdb.InsertBindingParams{
+				Channel: channel, Alias: alias, IdentityID: string(identityID), Display: display, CreatedAt: ms(now),
+			}); err != nil {
 				return nil, err
 			}
 			added = append(added, alias)
@@ -635,9 +608,7 @@ func linkIn(ctx context.Context, tx *sql.Tx, channel string, aliases []string, i
 		case owner != string(identityID):
 			return nil, fmt.Errorf("%w: %s/%s", store.ErrAliasLinked, channel, alias)
 		default:
-			if _, err := tx.ExecContext(ctx,
-				`UPDATE bindings SET display = ? WHERE channel = ? AND alias = ?`,
-				display, channel, alias); err != nil {
+			if err := q.SetBindingDisplay(ctx, authdb.SetBindingDisplayParams{Display: display, Channel: channel, Alias: alias}); err != nil {
 				return nil, err
 			}
 		}

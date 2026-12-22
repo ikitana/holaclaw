@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"holaclaw/internal/event"
+	"holaclaw/internal/store/storedb"
 )
 
 // AppendMessage stores a message and links the blobs of its attachments.
@@ -31,21 +31,20 @@ func (s *SQLite) AppendMessage(ctx context.Context, m event.Message, pending boo
 	if err != nil {
 		return false, fmt.Errorf("store: append message: %w", err)
 	}
-	pendingFlag := 0
+	var pendingFlag int64
 	if pending {
 		pendingFlag = 1
 	}
 	var inserted bool
 	err = s.writeTx(ctx, func(tx *sql.Tx) error {
+		q := storedb.New(tx)
 		pos := m.Pos
 		if pos == "" && !pending {
 			// Placed after the transcript's end even when the clock is behind
 			// it: a taken mailbox entry can sit ahead of the clock, and the
 			// answer to it must not sort before it.
-			var last string
-			if err := tx.QueryRowContext(ctx,
-				`SELECT COALESCE(MAX(pos), '') FROM messages WHERE session_id = ? AND pending = 0`,
-				string(m.SessionID)).Scan(&last); err != nil {
+			last, err := q.GetLastPos(ctx, string(m.SessionID))
+			if err != nil {
 				return err
 			}
 			pos = m.ID
@@ -56,15 +55,17 @@ func (s *SQLite) AppendMessage(ctx context.Context, m event.Message, pending boo
 		if pos == "" {
 			pos = m.ID // a mailbox entry; TakePending places it
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO messages
-			(id, session_id, trace_id, role, text, body, pending, created_at, pos)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
-			string(m.ID), string(m.SessionID), string(m.TraceID), string(m.Role), m.Text,
-			string(body), pendingFlag, ms(m.CreatedAt), string(pos))
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
+		n, err := q.InsertMessage(ctx, storedb.InsertMessageParams{
+			ID:        string(m.ID),
+			SessionID: string(m.SessionID),
+			TraceID:   string(m.TraceID),
+			Role:      string(m.Role),
+			Text:      m.Text,
+			Body:      string(body),
+			Pending:   pendingFlag,
+			CreatedAt: ms(m.CreatedAt),
+			Pos:       string(pos),
+		})
 		if err != nil {
 			return err
 		}
@@ -78,15 +79,13 @@ func (s *SQLite) AppendMessage(ctx context.Context, m event.Message, pending boo
 			if a.BlobID == "" {
 				continue
 			}
-			if err := tx.QueryRowContext(ctx, `SELECT 1 FROM blobs WHERE id = ?`, a.BlobID).Scan(new(int)); err != nil {
+			if _, err := q.BlobExists(ctx, a.BlobID); err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					continue
 				}
 				return err
 			}
-			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO message_blobs (message_id, blob_id) VALUES (?, ?)
-				 ON CONFLICT (message_id, blob_id) DO NOTHING`, string(m.ID), a.BlobID); err != nil {
+			if err := q.LinkMessageBlob(ctx, storedb.LinkMessageBlobParams{MessageID: string(m.ID), BlobID: a.BlobID}); err != nil {
 				return err
 			}
 		}
@@ -107,16 +106,15 @@ func decodeMessage(body string) (event.Message, error) {
 }
 
 func (s *SQLite) GetMessage(ctx context.Context, id event.ID) (event.Message, error) {
-	var body, pos string
-	err := s.db.QueryRowContext(ctx, `SELECT body, pos FROM messages WHERE id = ?`, string(id)).Scan(&body, &pos)
+	r, err := s.q().GetMessage(ctx, string(id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return event.Message{}, ErrNotFound
 	}
 	if err != nil {
 		return event.Message{}, fmt.Errorf("store: get message: %w", err)
 	}
-	m, err := decodeMessage(body)
-	m.Pos = event.ID(pos)
+	m, err := decodeMessage(r.Body)
+	m.Pos = event.ID(r.Pos)
 	return m, err
 }
 
@@ -124,19 +122,14 @@ func (s *SQLite) GetMessage(ctx context.Context, id event.ID) (event.Message, er
 // excluding pending mailbox entries. after is a message id: the transcript
 // resumes past that message's place.
 func (s *SQLite) ListMessages(ctx context.Context, sessionID, after event.ID, limit int) ([]event.Message, error) {
-	q := `SELECT body, pos FROM messages WHERE session_id = ? AND pending = 0`
-	args := []any{string(sessionID)}
-	if after != "" {
-		// A cursor that is no stored message falls back to comparing ids.
-		q += ` AND pos > COALESCE((SELECT pos FROM messages WHERE id = ?), ?)`
-		args = append(args, string(after), string(after))
+	if after == "" {
+		return fromMessageRows(s.q().ListMessages(ctx, storedb.ListMessagesParams{
+			SessionID: string(sessionID), Max: limitOrAll(limit),
+		}))
 	}
-	q += ` ORDER BY pos, id`
-	if limit > 0 {
-		q += ` LIMIT ?`
-		args = append(args, limit)
-	}
-	return s.queryMessages(ctx, q, args...)
+	return fromMessageRows(s.q().ListMessagesAfter(ctx, storedb.ListMessagesAfterParams{
+		SessionID: string(sessionID), After: string(after), Max: limitOrAll(limit),
+	}))
 }
 
 // TakePending atomically un-marks and returns the session's mailbox entries,
@@ -148,35 +141,21 @@ func (s *SQLite) ListMessages(ctx context.Context, sessionID, after event.ID, li
 func (s *SQLite) TakePending(ctx context.Context, sessionID event.ID, perMention bool) ([]event.Message, error) {
 	var out []event.Message
 	err := s.writeTx(ctx, func(tx *sql.Tx) error {
-		var last string
-		if err := tx.QueryRowContext(ctx,
-			`SELECT COALESCE(MAX(pos), '') FROM messages WHERE session_id = ? AND pending = 0`,
-			string(sessionID)).Scan(&last); err != nil {
-			return err
-		}
-		rows, err := tx.QueryContext(ctx,
-			`SELECT body FROM messages WHERE session_id = ? AND pending = 1 ORDER BY id`, string(sessionID))
+		q := storedb.New(tx)
+		last, err := q.GetLastPos(ctx, string(sessionID))
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			var body string
-			if err := rows.Scan(&body); err != nil {
-				_ = rows.Close()
-				return err
-			}
+		bodies, err := q.ListPendingMessages(ctx, string(sessionID))
+		if err != nil {
+			return err
+		}
+		for _, body := range bodies {
 			m, err := decodeMessage(body)
 			if err != nil {
-				_ = rows.Close()
 				return err
 			}
 			out = append(out, m)
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if err := rows.Err(); err != nil {
-			return err
 		}
 		if perMention {
 			for i, m := range out {
@@ -190,8 +169,7 @@ func (s *SQLite) TakePending(ctx context.Context, sessionID event.ID, perMention
 		for i := range out {
 			pos = posAfter(pos)
 			out[i].Pos = pos
-			if _, err := tx.ExecContext(ctx, `UPDATE messages SET pending = 0, pos = ? WHERE id = ?`,
-				string(pos), string(out[i].ID)); err != nil {
+			if err := q.TakeMessage(ctx, storedb.TakeMessageParams{Pos: string(pos), ID: string(out[i].ID)}); err != nil {
 				return err
 			}
 		}
@@ -215,48 +193,41 @@ func posAfter(last event.ID) event.ID {
 
 // SessionsWithPending lists sessions holding unconsumed mailbox entries.
 func (s *SQLite) SessionsWithPending(ctx context.Context) ([]event.ID, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT DISTINCT session_id FROM messages WHERE pending = 1 ORDER BY session_id`)
+	ids, err := s.q().ListSessionsWithPending(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("store: sessions with pending: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	var out []event.ID
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("store: sessions with pending: %w", err)
-		}
-		out = append(out, event.ID(id))
-	}
-	return out, rows.Err()
+	return toIDs(ids), nil
 }
 
 // ListTraceMessages returns every message of one trace, in transcript order.
 func (s *SQLite) ListTraceMessages(ctx context.Context, traceID event.ID) ([]event.Message, error) {
-	return s.queryMessages(ctx, `SELECT body, pos FROM messages WHERE trace_id = ? ORDER BY pos, id`, string(traceID))
+	return fromMessageRows(s.q().ListTraceMessages(ctx, string(traceID)))
 }
 
-func (s *SQLite) queryMessages(ctx context.Context, q string, args ...any) ([]event.Message, error) {
-	rows, err := s.db.QueryContext(ctx, q, args...)
+// messageRow is a row of any generated query that lists messages: each one
+// gets a type of its own, all with the same two columns.
+type messageRow interface {
+	storedb.ListMessagesRow | storedb.ListMessagesAfterRow | storedb.ListTraceMessagesRow |
+		storedb.ListLastMessagesRow | storedb.ListLastMessagesOfSessionsRow
+}
+
+// fromMessageRows maps the result of a list query.
+func fromMessageRows[R messageRow](rows []R, err error) ([]event.Message, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list messages: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 	var out []event.Message
-	for rows.Next() {
-		var body, pos string
-		if err := rows.Scan(&body, &pos); err != nil {
-			return nil, fmt.Errorf("store: list messages: %w", err)
-		}
-		m, err := decodeMessage(body)
+	for _, row := range rows {
+		r := storedb.ListMessagesRow(row)
+		m, err := decodeMessage(r.Body)
 		if err != nil {
 			return nil, fmt.Errorf("store: list messages: %w", err)
 		}
-		m.Pos = event.ID(pos)
+		m.Pos = event.ID(r.Pos)
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // RequeueLastUser marks the newest message of a session as pending again when
@@ -264,13 +235,9 @@ func (s *SQLite) queryMessages(ctx context.Context, q string, args ...any) ([]ev
 // sessions healed after a crash inside a turn, so the input is replayed
 // instead of staying unanswered. It reports whether a message was requeued.
 func (s *SQLite) RequeueLastUser(ctx context.Context, sessionID event.ID) (bool, error) {
-	res, err := s.exec(ctx, `UPDATE messages SET pending = 1
-		WHERE id = (SELECT id FROM messages WHERE session_id = ? ORDER BY pos DESC, id DESC LIMIT 1)
-		  AND role = 'user' AND pending = 0`, string(sessionID))
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
+	n, err := s.writeRows(func(q *storedb.Queries) (int64, error) {
+		return q.RequeueLastUserMessage(ctx, string(sessionID))
+	})
 	return n > 0, err
 }
 
@@ -278,8 +245,8 @@ func (s *SQLite) RequeueLastUser(ctx context.Context, sessionID event.ID) (bool,
 // description) on its stored message. Messages are otherwise immutable.
 func (s *SQLite) SetDerived(ctx context.Context, messageID, attachmentID event.ID, d event.Derived) error {
 	return s.writeTx(ctx, func(tx *sql.Tx) error {
-		var body string
-		err := tx.QueryRowContext(ctx, `SELECT body FROM messages WHERE id = ?`, string(messageID)).Scan(&body)
+		q := storedb.New(tx)
+		body, err := q.GetMessageBody(ctx, string(messageID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -304,8 +271,7 @@ func (s *SQLite) SetDerived(ctx context.Context, messageID, attachmentID event.I
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE messages SET body = ? WHERE id = ?`, string(out), string(messageID))
-		return err
+		return q.SetMessageBody(ctx, storedb.SetMessageBodyParams{Body: string(out), ID: string(messageID)})
 	})
 }
 
@@ -314,8 +280,9 @@ func (s *SQLite) SetDerived(ctx context.Context, messageID, attachmentID event.I
 // instead of losing it (docs/sessions.md).
 func (s *SQLite) Repend(ctx context.Context, ids []event.ID) error {
 	return s.writeTx(ctx, func(tx *sql.Tx) error {
+		q := storedb.New(tx)
 		for _, id := range ids {
-			if _, err := tx.ExecContext(ctx, `UPDATE messages SET pending = 1 WHERE id = ? AND role = 'user'`, string(id)); err != nil {
+			if err := q.RependMessage(ctx, string(id)); err != nil {
 				return err
 			}
 		}
@@ -336,18 +303,15 @@ type LastMessageLister interface {
 // LastMessages seeks each session's transcript backwards along its order
 // (pos, then id, as ListMessages reads it) to the first message that counts.
 func (s *SQLite) LastMessages(ctx context.Context, ids ...event.ID) (map[event.ID]event.Message, error) {
-	q := `SELECT m.body, m.pos FROM sessions AS s JOIN messages AS m ON m.id = (
-		SELECT id FROM messages
-		 WHERE session_id = s.id AND pending = 0 AND role IN ('user', 'assistant')
-		 ORDER BY pos DESC, id DESC LIMIT 1)`
-	args := make([]any, 0, len(ids))
-	if len(ids) > 0 {
-		q += ` WHERE s.id IN (?` + strings.Repeat(", ?", len(ids)-1) + `)`
-		for _, id := range ids {
-			args = append(args, string(id))
-		}
+	var (
+		msgs []event.Message
+		err  error
+	)
+	if len(ids) == 0 {
+		msgs, err = fromMessageRows(s.q().ListLastMessages(ctx))
+	} else {
+		msgs, err = fromMessageRows(s.q().ListLastMessagesOfSessions(ctx, fromIDs(ids)))
 	}
-	msgs, err := s.queryMessages(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: last messages: %w", err)
 	}

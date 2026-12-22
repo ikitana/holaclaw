@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"holaclaw/internal/auth/authdb"
 	"holaclaw/internal/event"
 	"holaclaw/internal/store"
 )
@@ -352,8 +353,7 @@ func (s *Service) SetTokenScope(ctx context.Context, by Principal, id event.ID, 
 			return ErrScopeAboveRole
 		}
 		old, t.Scope = t.Scope, scope
-		_, err = tx.ExecContext(ctx, `UPDATE api_tokens SET scope = ? WHERE id = ?`, string(scope), string(id))
-		return err
+		return qs(tx).SetTokenScope(ctx, authdb.SetTokenScopeParams{Scope: string(scope), ID: string(id)})
 	})
 	if err != nil {
 		return Token{}, tokenErr("set token scope", err)
@@ -393,8 +393,9 @@ func (s *Service) RotateToken(ctx context.Context, by Principal, id event.ID) (s
 			return err
 		}
 		tok.Binding, tok.IdentityID = old.Binding, old.IdentityID
-		n, err := exec(ctx, tx, `UPDATE api_tokens SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL`,
-			ms(tok.CreatedAt), string(actor), string(id))
+		n, err := qs(tx).RevokeToken(ctx, authdb.RevokeTokenParams{
+			RevokedAt: msRef(tok.CreatedAt), RevokedBy: strRef(string(actor)), ID: string(id),
+		})
 		if err != nil {
 			return err
 		}
@@ -438,31 +439,44 @@ func activeTokenIn(ctx context.Context, tx *sql.Tx, id event.ID) (Token, store.I
 	return t, i, err
 }
 
-// tokenColumns are read through tokenFrom, which joins each token to its
-// binding for the identity.
-const (
-	tokenColumns = `t.id, t.name, t.scope, t.binding_id, b.identity_id, t.origin, t.origin_ref, t.created_by,
-		t.created_at, t.last_used_at, t.revoked_at, t.revoked_by`
-	tokenFrom = ` FROM api_tokens t LEFT JOIN bindings b ON b.channel = '` + event.ChannelHolaclaw + `' AND b.alias = t.binding_id`
-)
+// tokenRow is the row of every statement that reads tokens: each joins the
+// token to its binding for the identity, and sqlc names the same columns once
+// per statement.
+type tokenRow interface {
+	authdb.GetTokenRow | authdb.ListTokensRow | authdb.ListTokensByIdentityRow | authdb.ListTokensByBindingRow |
+		authdb.ListTokensByIdentityAndBindingRow | authdb.ListActiveTokensByBindingRow |
+		authdb.ListActiveTokensByIdentityRow | authdb.ListActiveAdminTokensByIdentityRow
+}
 
-func scanToken(sc interface{ Scan(...any) error }, extra ...any) (Token, error) {
-	var (
-		t                                Token
-		id, scope, origin, createdBy     string
-		identityID, originRef, revokedBy sql.NullString
-		created                          int64
-		lastUsed, revoked                sql.NullInt64
-	)
-	dest := append(extra[:len(extra):len(extra)], &id, &t.Name, &scope, &t.Binding, &identityID, &origin, &originRef,
-		&createdBy, &created, &lastUsed, &revoked, &revokedBy)
-	if err := sc.Scan(dest...); err != nil {
-		return Token{}, err
+// tokenFrom maps a generated row to a Token.
+func tokenFrom[R tokenRow](row R) Token {
+	r := authdb.GetTokenRow(row)
+	return Token{
+		ID:         event.ID(r.ID),
+		Name:       r.Name,
+		Scope:      Scope(r.Scope),
+		Binding:    r.BindingID,
+		IdentityID: nullID(r.IdentityID),
+		Origin:     Origin(r.Origin),
+		OriginRef:  nullID(r.OriginRef),
+		CreatedBy:  event.ID(r.CreatedBy),
+		CreatedAt:  fromMS(r.CreatedAt),
+		LastUsedAt: nullMS(r.LastUsedAt),
+		RevokedAt:  nullMS(r.RevokedAt),
+		RevokedBy:  nullID(r.RevokedBy),
 	}
-	t.ID, t.Scope, t.IdentityID = event.ID(id), Scope(scope), nullID(identityID)
-	t.Origin, t.OriginRef, t.CreatedBy, t.RevokedBy = Origin(origin), nullID(originRef), event.ID(createdBy), nullID(revokedBy)
-	t.CreatedAt, t.LastUsedAt, t.RevokedAt = fromMS(created), nullMS(lastUsed), nullMS(revoked)
-	return t, nil
+}
+
+// tokensFrom maps the result of a list query.
+func tokensFrom[R tokenRow](rows []R, err error) ([]Token, error) {
+	if err != nil {
+		return nil, fmt.Errorf("auth: list tokens: %w", err)
+	}
+	var out []Token
+	for _, r := range rows {
+		out = append(out, tokenFrom(r))
+	}
+	return out, nil
 }
 
 // Authenticate resolves a token plaintext to its principal: the token's
@@ -478,16 +492,19 @@ func (s *Service) Authenticate(ctx context.Context, plaintext string) (Principal
 	hash := hashSecret(plaintext)
 	// The lookup is by hash, so the row is already the only candidate; the
 	// constant-time compare keeps the code honest if that ever changes.
-	var stored string
-	t, err := scanToken(s.db.QueryRowContext(ctx,
-		`SELECT t.hash, `+tokenColumns+tokenFrom+` WHERE t.hash = ?`, hash), &stored)
+	r, err := qs(s.db).GetTokenByHash(ctx, hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Principal{}, ErrTokenInvalid
 	}
 	if err != nil {
 		return Principal{}, fmt.Errorf("auth: authenticate: %w", err)
 	}
-	if subtle.ConstantTimeCompare([]byte(stored), []byte(hash)) != 1 || t.Revoked() {
+	t := tokenFrom(authdb.GetTokenRow{
+		ID: r.ID, Name: r.Name, Scope: r.Scope, BindingID: r.BindingID, IdentityID: r.IdentityID,
+		Origin: r.Origin, OriginRef: r.OriginRef, CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt,
+		LastUsedAt: r.LastUsedAt, RevokedAt: r.RevokedAt, RevokedBy: r.RevokedBy,
+	})
+	if subtle.ConstantTimeCompare([]byte(r.Hash), []byte(hash)) != 1 || t.Revoked() {
 		return Principal{}, ErrTokenInvalid
 	}
 	p, err := s.principal(ctx, t.Binding, t.Scope, t.ID)
@@ -513,9 +530,7 @@ func (s *Service) touchToken(ctx context.Context, t Token) error {
 		return nil
 	}
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx,
-			`UPDATE api_tokens SET last_used_at = ? WHERE id = ?`, ms(now), string(t.ID))
-		return err
+		return qs(tx).TouchToken(ctx, authdb.TouchTokenParams{LastUsedAt: msRef(now), ID: string(t.ID)})
 	})
 	if err != nil {
 		return fmt.Errorf("auth: touch token: %w", err)
@@ -537,68 +552,43 @@ type TokenFilter struct {
 // ListTokens returns the tokens f keeps, oldest first. Hashes are never
 // exposed.
 func (s *Service) ListTokens(ctx context.Context, f TokenFilter) ([]Token, error) {
+	// One statement per combination of the two filters that have an index, so
+	// each keeps it (queries/tokens.sql).
 	var (
-		where []string
-		args  []any
+		q        = qs(s.db)
+		revoked  int64
+		identity = string(f.IdentityID)
 	)
-	if !f.All {
-		where = append(where, `t.revoked_at IS NULL`)
+	if f.All {
+		revoked = 1
 	}
-	if f.IdentityID != "" {
-		where, args = append(where, `b.identity_id = ?`), append(args, string(f.IdentityID))
+	switch {
+	case identity != "" && f.Binding != "":
+		return tokensFrom(q.ListTokensByIdentityAndBinding(ctx, authdb.ListTokensByIdentityAndBindingParams{
+			IncludeRevoked: revoked, IdentityID: identity, BindingID: f.Binding,
+		}))
+	case identity != "":
+		return tokensFrom(q.ListTokensByIdentity(ctx, authdb.ListTokensByIdentityParams{IncludeRevoked: revoked, IdentityID: identity}))
+	case f.Binding != "":
+		return tokensFrom(q.ListTokensByBinding(ctx, authdb.ListTokensByBindingParams{IncludeRevoked: revoked, BindingID: f.Binding}))
 	}
-	if f.Binding != "" {
-		where, args = append(where, `t.binding_id = ?`), append(args, f.Binding)
-	}
-	q := `SELECT ` + tokenColumns + tokenFrom
-	if len(where) > 0 {
-		q += ` WHERE ` + strings.Join(where, ` AND `)
-	}
-	return listTokensIn(ctx, s.db, q+` ORDER BY t.created_at, t.id`, args...)
-}
-
-func listTokensIn(ctx context.Context, q interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, query string, args ...any) ([]Token, error) {
-	rows, err := q.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("auth: list tokens: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var out []Token
-	for rows.Next() {
-		t, err := scanToken(rows)
-		if err != nil {
-			return nil, fmt.Errorf("auth: list tokens: %w", err)
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
+	return tokensFrom(q.ListTokens(ctx, revoked))
 }
 
 // ActiveTokens counts the active tokens on each holaclaw binding of an
 // identity, by alias. A binding with none is in the map with zero.
 func (s *Service) ActiveTokens(ctx context.Context, identityID event.ID) (map[string]int, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT b.alias, count(t.id) FROM bindings b
-		 LEFT JOIN api_tokens t ON t.binding_id = b.alias AND t.revoked_at IS NULL
-		 WHERE b.channel = ? AND b.identity_id = ? GROUP BY b.alias`, event.ChannelHolaclaw, string(identityID))
+	rows, err := qs(s.db).CountActiveTokensByBinding(ctx, authdb.CountActiveTokensByBindingParams{
+		Channel: event.ChannelHolaclaw, IdentityID: string(identityID),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("auth: count tokens: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 	out := map[string]int{}
-	for rows.Next() {
-		var (
-			alias string
-			n     int
-		)
-		if err := rows.Scan(&alias, &n); err != nil {
-			return nil, fmt.Errorf("auth: count tokens: %w", err)
-		}
-		out[alias] = n
+	for _, r := range rows {
+		out[r.Alias] = int(r.Tokens)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // RevokeToken marks a token revoked, recording by; revoking twice keeps the
@@ -625,18 +615,14 @@ func (s *Service) RevokeToken(ctx context.Context, by Principal, id event.ID) er
 				return ErrOwnerOnly
 			}
 		}
-		n, err = exec(ctx, tx, `UPDATE api_tokens SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL`,
-			ms(s.now()), string(actor), string(id))
+		n, err = rows(qs(tx).RevokeToken(ctx, authdb.RevokeTokenParams{
+			RevokedAt: msRef(s.now()), RevokedBy: strRef(string(actor)), ID: string(id),
+		}))
 		if err != nil || n > 0 {
 			return err
 		}
 		// Already revoked: follow its rotations to the one still active, if any.
-		var into string
-		err = tx.QueryRowContext(ctx, `WITH RECURSIVE chain(id, revoked_at) AS (
-			  SELECT id, revoked_at FROM api_tokens WHERE origin = 'rotate' AND origin_ref = ?
-			  UNION ALL
-			  SELECT t.id, t.revoked_at FROM api_tokens t JOIN chain c ON t.origin = 'rotate' AND t.origin_ref = c.id)
-			SELECT id FROM chain WHERE revoked_at IS NULL LIMIT 1`, string(id)).Scan(&into)
+		into, err := qs(tx).GetActiveRotation(ctx, strRef(string(id)))
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return nil
@@ -656,38 +642,43 @@ func (s *Service) RevokeToken(ctx context.Context, by Principal, id event.ID) er
 	return nil
 }
 
-func getTokenIn(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, id event.ID) (Token, error) {
-	t, err := scanToken(q.QueryRowContext(ctx, `SELECT `+tokenColumns+tokenFrom+` WHERE t.id = ?`, string(id)))
+func getTokenIn(ctx context.Context, q authdb.DBTX, id event.ID) (Token, error) {
+	r, err := qs(q).GetToken(ctx, string(id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Token{}, store.ErrNotFound
 	}
-	return t, err
+	if err != nil {
+		return Token{}, err
+	}
+	return tokenFrom(r), nil
 }
 
 // revokeBindingTokensIn revokes the active tokens of one holaclaw binding, for
 // a binding about to go, and returns them as they were.
 func revokeBindingTokensIn(ctx context.Context, tx *sql.Tx, alias string, now time.Time, by event.ID) ([]Token, error) {
-	return revokeTokensIn(ctx, tx, `t.binding_id = ?`, []any{alias}, now, by)
-}
-
-// revokeIdentityTokensIn revokes the active tokens on every holaclaw binding of
-// an identity, for an identity about to go, and returns them as they were.
-func revokeIdentityTokensIn(ctx context.Context, tx *sql.Tx, id event.ID, now time.Time, by event.ID) ([]Token, error) {
-	return revokeTokensIn(ctx, tx, `b.identity_id = ?`, []any{string(id)}, now, by)
-}
-
-// revokeTokensIn revokes the active tokens matching where, read before the
-// binding they join through goes.
-func revokeTokensIn(ctx context.Context, tx *sql.Tx, where string, args []any, now time.Time, by event.ID) ([]Token, error) {
-	match := ` WHERE t.revoked_at IS NULL AND ` + where
-	toks, err := listTokensIn(ctx, tx, `SELECT `+tokenColumns+tokenFrom+match, args...)
+	toks, err := tokensFrom(qs(tx).ListActiveTokensByBinding(ctx, alias))
 	if err != nil || len(toks) == 0 {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE api_tokens SET revoked_at = ?, revoked_by = ? WHERE id IN (SELECT t.id`+tokenFrom+match+`)`,
-		append([]any{ms(now), string(by)}, args...)...); err != nil {
+	if err := qs(tx).RevokeTokensByBinding(ctx, authdb.RevokeTokensByBindingParams{
+		RevokedAt: msRef(now), RevokedBy: strRef(string(by)), BindingID: alias,
+	}); err != nil {
+		return nil, err
+	}
+	return toks, nil
+}
+
+// revokeIdentityTokensIn revokes the active tokens on every holaclaw binding of
+// an identity, for an identity about to go, and returns them as they were: they
+// are read before the bindings they join through go.
+func revokeIdentityTokensIn(ctx context.Context, tx *sql.Tx, id event.ID, now time.Time, by event.ID) ([]Token, error) {
+	toks, err := tokensFrom(qs(tx).ListActiveTokensByIdentity(ctx, string(id)))
+	if err != nil || len(toks) == 0 {
+		return nil, err
+	}
+	if err := qs(tx).RevokeTokensByIdentity(ctx, authdb.RevokeTokensByIdentityParams{
+		RevokedAt: msRef(now), RevokedBy: strRef(string(by)), IdentityID: string(id),
+	}); err != nil {
 		return nil, err
 	}
 	return toks, nil
@@ -696,13 +687,11 @@ func revokeTokensIn(ctx context.Context, tx *sql.Tx, where string, args []any, n
 // lowerTokensIn sets the active admin tokens of an identity to client, for a
 // role that no longer allows admin, and returns them as they were.
 func lowerTokensIn(ctx context.Context, tx *sql.Tx, id event.ID) ([]Token, error) {
-	match := ` WHERE t.revoked_at IS NULL AND t.scope = 'admin' AND b.identity_id = ?`
-	toks, err := listTokensIn(ctx, tx, `SELECT `+tokenColumns+tokenFrom+match, string(id))
+	toks, err := tokensFrom(qs(tx).ListActiveAdminTokensByIdentity(ctx, string(id)))
 	if err != nil || len(toks) == 0 {
 		return nil, err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE api_tokens SET scope = 'client' WHERE id IN (SELECT t.id`+tokenFrom+match+`)`, string(id))
-	return toks, err
+	return toks, qs(tx).LowerAdminTokensByIdentity(ctx, string(id))
 }
 
 // emitTokensRevoked reports the tokens an unbind or a delete revoked; reason
@@ -732,10 +721,8 @@ func (s *Service) emitTokenCreated(ctx context.Context, t Token) {
 }
 
 func insertTokenIn(ctx context.Context, tx *sql.Tx, t Token, hash string) error {
-	_, err := tx.ExecContext(ctx,
-		`INSERT INTO api_tokens (id, name, scope, hash, binding_id, origin, origin_ref, created_by, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		string(t.ID), t.Name, string(t.Scope), hash, t.Binding, string(t.Origin), idArg(t.OriginRef),
-		string(t.CreatedBy), ms(t.CreatedAt))
-	return err
+	return qs(tx).InsertToken(ctx, authdb.InsertTokenParams{
+		ID: string(t.ID), Name: t.Name, Scope: string(t.Scope), Hash: hash, BindingID: t.Binding,
+		Origin: string(t.Origin), OriginRef: idArg(t.OriginRef), CreatedBy: string(t.CreatedBy), CreatedAt: ms(t.CreatedAt),
+	})
 }

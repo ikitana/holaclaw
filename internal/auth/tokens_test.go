@@ -522,3 +522,96 @@ func TestListTokensFilter(t *testing.T) {
 		t.Fatalf("every active token = %v", got)
 	}
 }
+
+// ListTokens picks one statement per combination of the identity and binding
+// filters; every combination, with and without revoked tokens, lists what the
+// filter says, oldest first.
+func TestListTokensEveryFilterCombination(t *testing.T) {
+	ctx := context.Background()
+	e := newTokenEnv(t)
+	owner, err := e.s.ListTokens(ctx, TokenFilter{})
+	if err != nil || len(owner) != 1 {
+		t.Fatalf("the init token = %v, %v", owner, err)
+	}
+	first := owner[0]
+	_, phone, err := e.s.MintToken(ctx, e.adaP, "phone", "", e.nadia.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ci, err := e.s.MintToken(ctx, e.adaP, "ci", "", e.nadia.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ci2, err := e.s.RotateToken(ctx, e.adaP, ci.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, laptop, err := e.s.MintToken(ctx, e.adaP, "laptop", "", e.ada.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A token whose binding is gone is revoked and has no identity any more.
+	_, gone, err := e.s.MintToken(ctx, e.adaP, "gone", "", e.ada.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.Unbind(ctx, event.ChannelHolaclaw, gone.Binding, e.adaP); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		name string
+		f    TokenFilter
+		want []event.ID
+	}{
+		{"no filter", TokenFilter{}, []event.ID{first.ID, phone.ID, ci2.ID, laptop.ID}},
+		{"all", TokenFilter{All: true}, []event.ID{first.ID, phone.ID, ci.ID, ci2.ID, laptop.ID, gone.ID}},
+		{"identity", TokenFilter{IdentityID: e.nadia.ID}, []event.ID{phone.ID, ci2.ID}},
+		{"identity, all", TokenFilter{IdentityID: e.nadia.ID, All: true}, []event.ID{phone.ID, ci.ID, ci2.ID}},
+		{"identity whose binding is gone, all", TokenFilter{IdentityID: e.ada.ID, All: true}, []event.ID{laptop.ID}},
+		{"identity with no tokens", TokenFilter{IdentityID: event.NewID(), All: true}, nil},
+		{"binding", TokenFilter{Binding: ci.Binding}, []event.ID{ci2.ID}},
+		{"binding, all", TokenFilter{Binding: ci.Binding, All: true}, []event.ID{ci.ID, ci2.ID}},
+		{"binding that is gone", TokenFilter{Binding: gone.Binding}, nil},
+		{"binding that is gone, all", TokenFilter{Binding: gone.Binding, All: true}, []event.ID{gone.ID}},
+		{"identity and binding", TokenFilter{IdentityID: e.nadia.ID, Binding: ci.Binding}, []event.ID{ci2.ID}},
+		{"identity and binding, all", TokenFilter{IdentityID: e.nadia.ID, Binding: ci.Binding, All: true}, []event.ID{ci.ID, ci2.ID}},
+		{"identity and another's binding, all", TokenFilter{IdentityID: e.ada.ID, Binding: ci.Binding, All: true}, nil},
+		{"identity and its gone binding, all", TokenFilter{IdentityID: e.ada.ID, Binding: gone.Binding, All: true}, nil},
+	} {
+		list, err := e.s.ListTokens(ctx, c.f)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		got := make([]event.ID, 0, len(list))
+		for _, tok := range list {
+			got = append(got, tok.ID)
+		}
+		if len(got) != len(c.want) {
+			t.Fatalf("%s = %v, want %v", c.name, got, c.want)
+		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Fatalf("%s = %v, want %v", c.name, got, c.want)
+			}
+		}
+	}
+
+	// The rows carry every column: the identity through the binding, the
+	// origin and who revoked.
+	list, err := e.s.ListTokens(ctx, TokenFilter{Binding: ci.Binding, All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old := list[0]; !old.Revoked() || old.RevokedBy != e.ada.ID || old.IdentityID != e.nadia.ID || old.OriginRef != "" {
+		t.Fatalf("rotated token = %+v", old)
+	}
+	if next := list[1]; next.Revoked() || next.RevokedBy != "" || next.Origin != OriginRotate || next.OriginRef != ci.ID ||
+		next.Scope != ScopeClient || next.Name != "ci" || next.CreatedBy != e.ada.ID || next.LastUsedAt != nil {
+		t.Fatalf("replacement = %+v", next)
+	}
+	list, err = e.s.ListTokens(ctx, TokenFilter{Binding: gone.Binding, All: true})
+	if err != nil || len(list) != 1 || list[0].IdentityID != "" || !list[0].Revoked() {
+		t.Fatalf("token of a binding that is gone = %+v, %v", list, err)
+	}
+}

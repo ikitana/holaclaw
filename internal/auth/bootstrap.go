@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"holaclaw/internal/auth/authdb"
 	"holaclaw/internal/event"
 	"holaclaw/internal/store"
 )
@@ -40,8 +41,7 @@ func (b *Bootstrap) Initialised(ctx context.Context) (bool, error) {
 		return true, nil
 	default:
 	}
-	var n int
-	err := b.s.db.QueryRowContext(ctx, `SELECT count(*) FROM identities WHERE role = 'owner'`).Scan(&n)
+	n, err := qs(b.s.db).CountOwners(ctx)
 	if err != nil {
 		return false, fmt.Errorf("auth: check owner: %w", err)
 	}
@@ -97,9 +97,10 @@ func (s *Service) CreateOwner(ctx context.Context, withToken bool, deliver Deliv
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO identities (id, kind, name, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			string(owner.ID), string(owner.Kind), owner.Name, string(owner.Role), string(owner.Status), ms(owner.CreatedAt)); err != nil {
+		if err := qs(tx).InsertIdentity(ctx, authdb.InsertIdentityParams{
+			ID: string(owner.ID), Kind: string(owner.Kind), Name: owner.Name, Role: strRef(string(owner.Role)),
+			Status: string(owner.Status), CreatedAt: ms(owner.CreatedAt),
+		}); err != nil {
 			return err
 		}
 		if _, err := linkIn(ctx, tx, event.ChannelHolaclaw, []string{SocketAlias}, owner.ID, "", owner.CreatedAt); err != nil {

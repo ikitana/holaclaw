@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"holaclaw/internal/store/storedb"
 )
 
 // tmpSubdir holds partially written blobs; it lives inside the blob directory
@@ -70,8 +72,10 @@ func (s *SQLite) PutBlob(ctx context.Context, r io.Reader, mime string) (Blob, e
 	if err := syncDir(filepath.Dir(path)); err != nil {
 		return Blob{}, fmt.Errorf("store: put blob: %w", err)
 	}
-	if _, err := s.exec(ctx, `INSERT INTO blobs (id, size, mime, created_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT (id) DO NOTHING`, b.ID, b.Size, b.MIME, b.CreatedAt.UnixMilli()); err != nil {
+	err = s.write(func(q *storedb.Queries) error {
+		return q.InsertBlob(ctx, storedb.InsertBlobParams{ID: b.ID, Size: b.Size, Mime: b.MIME, CreatedAt: b.CreatedAt.UnixMilli()})
+	})
+	if err != nil {
 		return Blob{}, fmt.Errorf("store: put blob: %w", err)
 	}
 	return b, nil
@@ -94,18 +98,14 @@ func (s *SQLite) OpenBlob(ctx context.Context, id string) (io.ReadCloser, Blob, 
 }
 
 func (s *SQLite) statBlob(ctx context.Context, id string) (Blob, error) {
-	var b Blob
-	var created int64
-	err := s.db.QueryRowContext(ctx, `SELECT id, size, mime, created_at FROM blobs WHERE id = ?`, id).
-		Scan(&b.ID, &b.Size, &b.MIME, &created)
+	b, err := s.q().GetBlob(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Blob{}, ErrNotFound
 	}
 	if err != nil {
 		return Blob{}, fmt.Errorf("store: blob metadata: %w", err)
 	}
-	b.CreatedAt = fromMS(created)
-	return b, nil
+	return Blob{ID: b.ID, Size: b.Size, MIME: b.Mime, CreatedAt: fromMS(b.CreatedAt)}, nil
 }
 
 // blobPath is the sharded path of a blob: blobs/ab/cd/<hex>.

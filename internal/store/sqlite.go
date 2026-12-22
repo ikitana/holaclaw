@@ -15,6 +15,9 @@ import (
 
 	"modernc.org/sqlite" // pure Go driver, registered as "sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
+
+	"holaclaw/internal/event"
+	"holaclaw/internal/store/storedb"
 )
 
 // DefaultMaxBlobSize caps a single blob unless changed with WithMaxBlobSize.
@@ -182,11 +185,32 @@ func (s *SQLite) writeTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	return tx.Commit()
 }
 
-// exec runs one write statement under the writer lock.
+// exec runs one handwritten write statement under the writer lock.
 func (s *SQLite) exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	return s.db.ExecContext(ctx, query, args...)
+}
+
+// The statements are in queries/*.sql. sqlc checks them against the
+// migrations and generates storedb from them (`just gen`). The few it cannot
+// check are in handwritten_sql.go.
+
+// q is the generated queries over the pool, for reads.
+func (s *SQLite) q() *storedb.Queries { return storedb.New(s.db) }
+
+// write runs one generated write statement under the writer lock.
+func (s *SQLite) write(fn func(q *storedb.Queries) error) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return fn(s.q())
+}
+
+// writeRows is write for a statement that reports the rows it changed.
+func (s *SQLite) writeRows(fn func(q *storedb.Queries) (int64, error)) (int64, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return fn(s.q())
 }
 
 // ms converts a time to the unix milliseconds used by every timestamp column;
@@ -200,3 +224,63 @@ func ms(t time.Time) int64 {
 
 // fromMS converts a stored timestamp back to UTC time.
 func fromMS(v int64) time.Time { return time.UnixMilli(v).UTC() }
+
+// nullTime stores an optional time as unix ms, nil as NULL.
+func nullTime(t *time.Time) *int64 {
+	if t == nil {
+		return nil
+	}
+	v := t.UnixMilli()
+	return &v
+}
+
+func timePtr(v *int64) *time.Time {
+	if v == nil {
+		return nil
+	}
+	t := fromMS(*v)
+	return &t
+}
+
+// nullID stores an empty id as NULL.
+func nullID(id event.ID) *string {
+	if id == "" {
+		return nil
+	}
+	v := string(id)
+	return &v
+}
+
+// fromNullID reads a nullable id column, NULL as the empty id.
+func fromNullID(v *string) event.ID {
+	if v == nil {
+		return ""
+	}
+	return event.ID(*v)
+}
+
+// toIDs types a column of ids.
+func toIDs(ids []string) []event.ID {
+	var out []event.ID
+	for _, id := range ids {
+		out = append(out, event.ID(id))
+	}
+	return out
+}
+
+// fromIDs is toIDs the other way, for an IN list.
+func fromIDs(ids []event.ID) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, string(id))
+	}
+	return out
+}
+
+// limitOrAll is a LIMIT argument: SQLite reads a negative one as no limit.
+func limitOrAll(limit int) int64 {
+	if limit > 0 {
+		return int64(limit)
+	}
+	return -1
+}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"holaclaw/internal/agent"
+	"holaclaw/internal/auth/authdb"
 	"holaclaw/internal/event"
 	"holaclaw/internal/store"
 )
@@ -56,7 +57,7 @@ func (s *Service) Pair(ctx context.Context, code, device, platform, source strin
 		if err != nil {
 			return err
 		}
-		i, err := store.IdentityIn(ctx, tx, event.ID(c.userID.String))
+		i, err := store.IdentityIn(ctx, tx, c.userID)
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			return ErrInviteInvalid
@@ -67,16 +68,16 @@ func (s *Service) Pair(ctx context.Context, code, device, platform, source strin
 			// changed since answers like a spent code, and keeps it.
 			return ErrInviteInvalid
 		}
-		scope := capScope(Scope(c.scope.String), RoleOf(i))
+		scope := capScope(c.scope, RoleOf(i))
 		if plaintext, tok, err = s.newToken(device, scope, OriginPair, event.ID(c.id), event.ID(c.createdBy)); err != nil {
 			return err
 		}
 		if err := s.bindTokenIn(ctx, tx, &tok, hashSecret(plaintext), i.ID); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE bindings SET platform = ? WHERE channel = ? AND alias = ?`,
-			platform, event.ChannelHolaclaw, tok.Binding)
-		return err
+		return qs(tx).SetBindingPlatform(ctx, authdb.SetBindingPlatformParams{
+			Platform: platform, Channel: event.ChannelHolaclaw, Alias: tok.Binding,
+		})
 	})
 	// The attempt was counted up front; only a wrong code keeps it.
 	switch {
@@ -124,30 +125,29 @@ type Device struct {
 // holaclaw:cli. One statement reads the bindings with their tokens, so the
 // counts always match the list.
 func (s *Service) Devices(ctx context.Context, by Principal) ([]Device, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT b.alias, b.display, b.platform, b.created_at,
-		        count(CASE WHEN t.id IS NOT NULL AND t.revoked_at IS NULL THEN 1 END), max(t.last_used_at)
-		 FROM bindings b LEFT JOIN api_tokens t ON t.binding_id = b.alias
-		 WHERE b.channel = ? AND b.identity_id = ?
-		 GROUP BY b.alias ORDER BY b.created_at, b.alias`, event.ChannelHolaclaw, string(by.UserID))
+	rows, err := qs(s.db).ListDevices(ctx, authdb.ListDevicesParams{
+		Channel: event.ChannelHolaclaw, IdentityID: string(by.UserID),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("auth: list devices: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 	out := []Device{}
-	for rows.Next() {
-		var (
-			d        Device
-			created  int64
-			lastUsed sql.NullInt64
-		)
-		if err := rows.Scan(&d.Alias, &d.Display, &d.Platform, &created, &d.Tokens, &lastUsed); err != nil {
-			return nil, fmt.Errorf("auth: list devices: %w", err)
+	for _, r := range rows {
+		d := Device{
+			Binding: store.Binding{
+				Channel: event.ChannelHolaclaw, Alias: r.Alias, IdentityID: by.UserID,
+				Display: r.Display, Platform: r.Platform, CreatedAt: fromMS(r.CreatedAt),
+			},
+			Tokens: int(r.Tokens),
 		}
-		d.Channel, d.IdentityID, d.CreatedAt, d.LastUsedAt = event.ChannelHolaclaw, by.UserID, fromMS(created), nullMS(lastUsed)
+		// sqlc has no type for max(): the driver hands an INTEGER over as int64,
+		// and NULL, when no token was ever used, as nil.
+		if v, ok := r.LastUsedAt.(int64); ok {
+			d.LastUsedAt = nullMS(&v)
+		}
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // GetToken returns one token as stored, revoked or not; an unknown id is

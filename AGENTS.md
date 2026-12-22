@@ -16,6 +16,10 @@ file to deep dive into the topic you need to work on.
 - After changing the config schema, the CLI, the API spec or the event types,
   regenerate the reference docs with `just docs` (and the API code with
   `just gen`); `just docs-check` and `just gen-check` fail on stale output.
+- SQL lives in `queries/*.sql`, in the package that runs it. [sqlc](https://sqlc.dev)
+  checks each query against the migrations and generates the Go for it
+  ([DEVELOPMENT.md](DEVELOPMENT.md), "Database queries"). After changing a
+  query or adding a migration, run `just gen`.
 
 ## Models and data
 

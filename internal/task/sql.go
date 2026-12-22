@@ -10,28 +10,37 @@ import (
 
 	"holaclaw/internal/event"
 	"holaclaw/internal/store"
+	"holaclaw/internal/task/taskdb"
 )
 
-const taskColumns = `id, agent, name, prompt, schedule_kind, cron, at, delivery_kind, delivery,
-	missed, max_steps, status, next_run, last_run, last_trace_id, parent_trace, created_by, created_at`
+// The statements are in queries/*.sql. sqlc checks them against the
+// migrations and generates taskdb from them (`just gen`).
 
 func ms(t time.Time) int64     { return t.UnixMilli() }
 func fromMS(v int64) time.Time { return time.UnixMilli(v).UTC() }
 
-func nullMS(t *time.Time) any {
+// msRef is ms for a nullable column.
+func msRef(t time.Time) *int64 {
+	v := ms(t)
+	return &v
+}
+
+func nullMS(t *time.Time) *int64 {
 	if t == nil {
 		return nil
 	}
-	return ms(*t)
+	return msRef(*t)
 }
 
-func msPtr(v sql.NullInt64) *time.Time {
-	if !v.Valid {
+func msPtr(v *int64) *time.Time {
+	if v == nil {
 		return nil
 	}
-	t := fromMS(v.Int64)
+	t := fromMS(*v)
 	return &t
 }
+
+func (s *Service) q() *taskdb.Queries { return taskdb.New(s.d.DB) }
 
 // insert writes a new task row.
 func (s *Service) insert(ctx context.Context, t Task) error {
@@ -39,101 +48,109 @@ func (s *Service) insert(ctx context.Context, t Task) error {
 	if err != nil {
 		return fmt.Errorf("task: encode delivery: %w", err)
 	}
-	var at any
+	var at *int64
 	if t.Schedule.Kind == ScheduleAt {
-		at = ms(t.Schedule.At)
+		at = msRef(t.Schedule.At)
 	}
-	_, err = s.d.DB.ExecContext(ctx, `INSERT INTO tasks (`+taskColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		string(t.ID), t.Agent, t.Name, t.Prompt, string(t.Schedule.Kind), t.Schedule.Cron, at,
-		string(t.Target.Kind), string(target), string(t.Missed), t.MaxSteps, string(t.Status),
-		nullMS(t.NextRun), nullMS(t.LastRun), string(t.LastTraceID), string(t.ParentTrace),
-		string(t.CreatedBy), ms(t.CreatedAt))
+	err = s.q().InsertTask(ctx, taskdb.InsertTaskParams{
+		ID:           string(t.ID),
+		Agent:        t.Agent,
+		Name:         t.Name,
+		Prompt:       t.Prompt,
+		ScheduleKind: string(t.Schedule.Kind),
+		Cron:         t.Schedule.Cron,
+		At:           at,
+		DeliveryKind: string(t.Target.Kind),
+		Delivery:     string(target),
+		Missed:       string(t.Missed),
+		MaxSteps:     int64(t.MaxSteps),
+		Status:       string(t.Status),
+		NextRun:      nullMS(t.NextRun),
+		LastRun:      nullMS(t.LastRun),
+		LastTraceID:  string(t.LastTraceID),
+		ParentTrace:  string(t.ParentTrace),
+		CreatedBy:    string(t.CreatedBy),
+		CreatedAt:    ms(t.CreatedAt),
+	})
 	if err != nil {
 		return fmt.Errorf("task: insert: %w", err)
 	}
 	return nil
 }
 
-func scanTask(sc interface{ Scan(...any) error }) (Task, error) {
-	var t Task
-	var id, kind, deliveryKind, delivery, missed, status, lastTrace, parent, by string
-	var at, next, last sql.NullInt64
-	var created int64
-	if err := sc.Scan(&id, &t.Agent, &t.Name, &t.Prompt, &kind, &t.Schedule.Cron, &at,
-		&deliveryKind, &delivery, &missed, &t.MaxSteps, &status, &next, &last,
-		&lastTrace, &parent, &by, &created); err != nil {
-		return Task{}, err
+// fromRow maps a generated row to a Task.
+func fromRow(r taskdb.Task) (Task, error) {
+	t := Task{
+		ID:          event.ID(r.ID),
+		Agent:       r.Agent,
+		Name:        r.Name,
+		Prompt:      r.Prompt,
+		Schedule:    Schedule{Kind: ScheduleKind(r.ScheduleKind), Cron: r.Cron},
+		Missed:      MissedPolicy(r.Missed),
+		MaxSteps:    int(r.MaxSteps),
+		Status:      Status(r.Status),
+		NextRun:     msPtr(r.NextRun),
+		LastRun:     msPtr(r.LastRun),
+		LastTraceID: event.ID(r.LastTraceID),
+		ParentTrace: event.ID(r.ParentTrace),
+		CreatedBy:   event.ID(r.CreatedBy),
+		CreatedAt:   fromMS(r.CreatedAt),
 	}
-	t.ID, t.Schedule.Kind = event.ID(id), ScheduleKind(kind)
-	if at.Valid {
-		t.Schedule.At = fromMS(at.Int64)
+	if r.At != nil {
+		t.Schedule.At = fromMS(*r.At)
 	}
-	if err := json.Unmarshal([]byte(delivery), &t.Target); err != nil {
+	if err := json.Unmarshal([]byte(r.Delivery), &t.Target); err != nil {
 		return Task{}, fmt.Errorf("task: decode delivery: %w", err)
 	}
-	t.Target.Kind = TargetKind(deliveryKind)
-	t.Missed, t.Status = MissedPolicy(missed), Status(status)
-	t.NextRun, t.LastRun = msPtr(next), msPtr(last)
-	t.LastTraceID, t.ParentTrace, t.CreatedBy = event.ID(lastTrace), event.ID(parent), event.ID(by)
-	t.CreatedAt = fromMS(created)
+	t.Target.Kind = TargetKind(r.DeliveryKind)
 	return t, nil
+}
+
+// fromRows maps the result of a list query.
+func fromRows(rows []taskdb.Task, err error) ([]Task, error) {
+	if err != nil {
+		return nil, fmt.Errorf("task: query: %w", err)
+	}
+	var out []Task
+	for _, r := range rows {
+		t, err := fromRow(r)
+		if err != nil {
+			return nil, fmt.Errorf("task: query: %w", err)
+		}
+		out = append(out, t)
+	}
+	return out, nil
 }
 
 // get loads one task. An unknown id is store.ErrNotFound, so the API answers
 // 404 without a special case.
 func (s *Service) get(ctx context.Context, id event.ID) (Task, error) {
-	row := s.d.DB.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks WHERE id = ?`, string(id))
-	t, err := scanTask(row)
+	r, err := s.q().GetTask(ctx, string(id))
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return Task{}, store.ErrNotFound
 	case err != nil:
 		return Task{}, fmt.Errorf("task: get: %w", err)
 	}
+	t, err := fromRow(r)
+	if err != nil {
+		return Task{}, fmt.Errorf("task: get: %w", err)
+	}
 	return t, nil
 }
 
-func (s *Service) query(ctx context.Context, where string, args ...any) ([]Task, error) {
-	rows, err := s.d.DB.QueryContext(ctx, `SELECT `+taskColumns+` FROM tasks `+where, args...)
-	if err != nil {
-		return nil, fmt.Errorf("task: query: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var out []Task
-	for rows.Next() {
-		t, err := scanTask(rows)
-		if err != nil {
-			return nil, fmt.Errorf("task: query: %w", err)
-		}
-		out = append(out, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("task: query: %w", err)
-	}
-	return out, nil
-}
-
-// creatorEnabled leaves out the tasks of a disabled creator. To the scheduler
-// they are in the daemon's downtime: next_run stays where it was, and
-// RecoverCreator applies the missed-run policy when the creator is back.
-const creatorEnabled = `NOT EXISTS (SELECT 1 FROM identities i WHERE i.id = tasks.created_by AND i.status = 'disabled')`
-
 // due lists the active tasks whose next_run has arrived, earliest first.
 func (s *Service) due(ctx context.Context, now time.Time) ([]Task, error) {
-	return s.query(ctx, `WHERE status = 'active' AND next_run IS NOT NULL AND next_run <= ? AND `+creatorEnabled+`
-		ORDER BY next_run, id`, ms(now))
+	return fromRows(s.q().ListDueTasks(ctx, msRef(now)))
 }
 
 // earliest is the next armed run, if any.
 func (s *Service) earliest(ctx context.Context) (time.Time, bool) {
-	var v sql.NullInt64
-	err := s.d.DB.QueryRowContext(ctx,
-		`SELECT MIN(next_run) FROM tasks WHERE status = 'active' AND next_run IS NOT NULL AND `+creatorEnabled).Scan(&v)
-	if err != nil || !v.Valid {
+	v, err := s.q().EarliestNextRun(ctx)
+	if err != nil || v == nil {
 		return time.Time{}, false
 	}
-	return fromMS(v.Int64), true
+	return fromMS(*v), true
 }
 
 // claim moves next_run forward under the value the scheduler read. Exactly one
@@ -143,13 +160,12 @@ func (s *Service) claim(ctx context.Context, t Task, following *time.Time, now t
 	if t.NextRun == nil {
 		return false, nil
 	}
-	res, err := s.d.DB.ExecContext(ctx,
-		`UPDATE tasks SET next_run = ?, last_run = ? WHERE id = ? AND status = 'active' AND next_run = ? AND `+creatorEnabled,
-		nullMS(following), ms(now), string(t.ID), ms(*t.NextRun))
-	if err != nil {
-		return false, fmt.Errorf("task: claim: %w", err)
-	}
-	n, err := res.RowsAffected()
+	n, err := s.q().ClaimTask(ctx, taskdb.ClaimTaskParams{
+		Following:   nullMS(following),
+		Now:         msRef(now),
+		ID:          string(t.ID),
+		ReadNextRun: nullMS(t.NextRun),
+	})
 	if err != nil {
 		return false, fmt.Errorf("task: claim: %w", err)
 	}
@@ -158,7 +174,7 @@ func (s *Service) claim(ctx context.Context, t Task, following *time.Time, now t
 
 // setNextRun re-arms a task (missed-run policy).
 func (s *Service) setNextRun(ctx context.Context, id event.ID, next *time.Time) error {
-	_, err := s.d.DB.ExecContext(ctx, `UPDATE tasks SET next_run = ? WHERE id = ?`, nullMS(next), string(id))
+	err := s.q().SetTaskNextRun(ctx, taskdb.SetTaskNextRunParams{NextRun: nullMS(next), ID: string(id)})
 	if err != nil {
 		return fmt.Errorf("task: set next run: %w", err)
 	}
@@ -167,8 +183,7 @@ func (s *Service) setNextRun(ctx context.Context, id event.ID, next *time.Time) 
 
 // setStatus ends a task. A finished task is never armed.
 func (s *Service) setStatus(ctx context.Context, id event.ID, st Status) error {
-	_, err := s.d.DB.ExecContext(ctx, `UPDATE tasks SET status = ?, next_run = NULL WHERE id = ?`,
-		string(st), string(id))
+	err := s.q().SetTaskStatus(ctx, taskdb.SetTaskStatusParams{Status: string(st), ID: string(id)})
 	if err != nil {
 		return fmt.Errorf("task: set status: %w", err)
 	}
@@ -176,8 +191,7 @@ func (s *Service) setStatus(ctx context.Context, id event.ID, st Status) error {
 }
 
 func (s *Service) setLastTrace(ctx context.Context, id, traceID event.ID) error {
-	_, err := s.d.DB.ExecContext(ctx, `UPDATE tasks SET last_trace_id = ? WHERE id = ?`,
-		string(traceID), string(id))
+	err := s.q().SetTaskLastTrace(ctx, taskdb.SetTaskLastTraceParams{LastTraceID: string(traceID), ID: string(id)})
 	if err != nil {
 		return fmt.Errorf("task: set trace: %w", err)
 	}
@@ -186,11 +200,9 @@ func (s *Service) setLastTrace(ctx context.Context, id, traceID event.ID) error 
 
 // countActive is the per-user cap of the `task.create` tool.
 func (s *Service) countActive(ctx context.Context, identityID event.ID) (int, error) {
-	var n int
-	err := s.d.DB.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM tasks WHERE status = 'active' AND created_by = ?`, string(identityID)).Scan(&n)
+	n, err := s.q().CountActiveTasksByCreator(ctx, string(identityID))
 	if err != nil {
 		return 0, fmt.Errorf("task: count tasks: %w", err)
 	}
-	return n, nil
+	return int(n), nil
 }

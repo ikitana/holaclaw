@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"holaclaw/internal/approval/approvaldb"
 	"holaclaw/internal/event"
 	"holaclaw/internal/tool"
 )
@@ -20,11 +21,6 @@ import (
 // DefaultTimeout is how long a tool approval stays pending. It holds a turn
 // open, so it is short.
 const DefaultTimeout = 5 * time.Minute
-
-// sqlFragment is a piece of SQL a query is built from. Being its own type
-// keeps it to constants: a literal converts, a string variable built from
-// input does not. Values always go in as arguments.
-type sqlFragment string
 
 // NoRequester resolves an approval that nobody may answer: it is denied when
 // it is raised instead of holding its turn until it expires.
@@ -97,10 +93,16 @@ var (
 	_ tool.GrantMatcher = (*Service)(nil)
 )
 
-func (s *Service) exec(ctx context.Context, q string, args ...any) (sql.Result, error) {
+// The statements are in queries/*.sql. sqlc checks them against the
+// migrations and generates approvaldb from them (`just gen`).
+
+func (s *Service) q() *approvaldb.Queries { return approvaldb.New(s.db) }
+
+// write runs fn, one write statement, under writeMu.
+func (s *Service) write(fn func(*approvaldb.Queries) error) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	return s.db.ExecContext(ctx, q, args...)
+	return fn(s.q())
 }
 
 // tx runs fn in one write transaction.
@@ -120,10 +122,17 @@ func (s *Service) tx(ctx context.Context, fn func(*sql.Tx) error) error {
 
 func ms(t time.Time) int64     { return t.UnixMilli() }
 func fromMS(v int64) time.Time { return time.UnixMilli(v).UTC() }
-func nullMS(v sql.NullInt64) *time.Time {
-	if !v.Valid {
+
+// msRef is ms for a nullable column.
+func msRef(t time.Time) *int64 {
+	v := ms(t)
+	return &v
+}
+
+func msPtr(v *int64) *time.Time {
+	if v == nil {
 		return nil
 	}
-	t := fromMS(v.Int64)
+	t := fromMS(*v)
 	return &t
 }

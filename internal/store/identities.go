@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"holaclaw/internal/event"
+	"holaclaw/internal/store/storedb"
 )
 
 // CreateIdentity inserts an identity. CreatedAt defaults to now, ID to a fresh
@@ -37,36 +38,47 @@ func (s *SQLite) CreateIdentity(ctx context.Context, i Identity) error {
 	if i.Kind == KindRoom && i.Role != "" {
 		return errors.New("store: create identity: a room has no role")
 	}
-	_, err := s.exec(ctx, `INSERT INTO identities (id, kind, name, role, status, approved_at, approved_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		string(i.ID), string(i.Kind), i.Name, nullRole(i.Role), string(i.Status), nullTime(i.ApprovedAt), nullID(i.ApprovedBy), ms(i.CreatedAt))
+	err := s.write(func(q *storedb.Queries) error {
+		return q.InsertIdentity(ctx, storedb.InsertIdentityParams{
+			ID:         string(i.ID),
+			Kind:       string(i.Kind),
+			Name:       i.Name,
+			Role:       nullRole(i.Role),
+			Status:     string(i.Status),
+			ApprovedAt: nullTime(i.ApprovedAt),
+			ApprovedBy: nullID(i.ApprovedBy),
+			CreatedAt:  ms(i.CreatedAt),
+		})
+	})
 	if err != nil {
 		return fmt.Errorf("store: create identity: %w", err)
 	}
 	return nil
 }
 
-func nullRole(r Role) any {
+func nullRole(r Role) *string {
 	if r == "" {
 		return nil
 	}
-	return string(r)
+	v := string(r)
+	return &v
 }
 
-const identityColumns = `id, kind, name, role, status, approved_at, approved_by, created_at`
-
-func scanIdentity(sc interface{ Scan(...any) error }) (Identity, error) {
-	var i Identity
-	var id, kind, status string
-	var role sql.NullString
-	var approved sql.NullInt64
-	var approvedBy sql.NullString
-	var created int64
-	if err := sc.Scan(&id, &kind, &i.Name, &role, &status, &approved, &approvedBy, &created); err != nil {
-		return Identity{}, err
+// fromIdentityRow maps a generated row to an Identity.
+func fromIdentityRow(r storedb.Identity) Identity {
+	i := Identity{
+		ID:         event.ID(r.ID),
+		Kind:       IdentityKind(r.Kind),
+		Name:       r.Name,
+		Status:     IdentityStatus(r.Status),
+		ApprovedAt: timePtr(r.ApprovedAt),
+		ApprovedBy: fromNullID(r.ApprovedBy),
+		CreatedAt:  fromMS(r.CreatedAt),
 	}
-	i.ID, i.Kind, i.Role, i.Status, i.CreatedAt = event.ID(id), IdentityKind(kind), Role(role.String), IdentityStatus(status), fromMS(created)
-	i.ApprovedAt, i.ApprovedBy = timePtr(approved), event.ID(approvedBy.String)
-	return i, nil
+	if r.Role != nil {
+		i.Role = Role(*r.Role)
+	}
+	return i
 }
 
 func (s *SQLite) GetIdentity(ctx context.Context, id event.ID) (Identity, error) {
@@ -79,40 +91,34 @@ func (s *SQLite) GetIdentity(ctx context.Context, id event.ID) (Identity, error)
 
 // IdentityIn is GetIdentity as q sees it.
 func IdentityIn(ctx context.Context, q Querier, id event.ID) (Identity, error) {
-	i, err := scanIdentity(q.QueryRowContext(ctx, `SELECT `+identityColumns+` FROM identities WHERE id = ?`, string(id)))
+	r, err := storedb.New(q).GetIdentity(ctx, string(id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Identity{}, ErrNotFound
 	}
-	return i, err
+	if err != nil {
+		return Identity{}, err
+	}
+	return fromIdentityRow(r), nil
 }
 
 func (s *SQLite) ListIdentities(ctx context.Context) ([]Identity, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+identityColumns+` FROM identities ORDER BY created_at, id`)
+	rows, err := s.q().ListIdentities(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("store: list identities: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 	var out []Identity
-	for rows.Next() {
-		i, err := scanIdentity(rows)
-		if err != nil {
-			return nil, fmt.Errorf("store: list identities: %w", err)
-		}
-		out = append(out, i)
+	for _, r := range rows {
+		out = append(out, fromIdentityRow(r))
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // DeleteIdentity removes the identity; its bindings, API tokens and invites
 // cascade, sessions keep their rows with a null user.
 func (s *SQLite) DeleteIdentity(ctx context.Context, id event.ID) error {
-	res, err := s.exec(ctx, `DELETE FROM identities WHERE id = ?`, string(id))
+	n, err := s.writeRows(func(q *storedb.Queries) (int64, error) { return q.DeleteIdentity(ctx, string(id)) })
 	if err != nil {
 		return fmt.Errorf("store: delete identity: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
 	}
 	if n == 0 {
 		return ErrNotFound
@@ -123,12 +129,14 @@ func (s *SQLite) DeleteIdentity(ctx context.Context, id event.ID) error {
 // BindingIdentityIn returns the identity holding one binding as q sees it, in
 // one query, or ErrNotFound when no binding holds the alias.
 func BindingIdentityIn(ctx context.Context, q Querier, channel, alias string) (Identity, error) {
-	i, err := scanIdentity(q.QueryRowContext(ctx, `SELECT i.id, i.kind, i.name, i.role, i.status, i.approved_at, i.approved_by, i.created_at
-		FROM bindings b JOIN identities i ON i.id = b.identity_id WHERE b.channel = ? AND b.alias = ?`, channel, alias))
+	r, err := storedb.New(q).GetBindingIdentity(ctx, storedb.GetBindingIdentityParams{Channel: channel, Alias: alias})
 	if errors.Is(err, sql.ErrNoRows) {
 		return Identity{}, ErrNotFound
 	}
-	return i, err
+	if err != nil {
+		return Identity{}, err
+	}
+	return fromIdentityRow(r.Identity), nil
 }
 
 // GetRoom returns the room identity bound to a conversation.
@@ -143,9 +151,7 @@ func (s *SQLite) GetRoom(ctx context.Context, channel, conversation string) (Ide
 // roomIn is GetRoom as q sees it. The binding is read first and the identity
 // by id, so a binding a user holds is told apart from no binding at all.
 func roomIn(ctx context.Context, q Querier, channel, conversation string) (Identity, error) {
-	var id string
-	err := q.QueryRowContext(ctx, `SELECT identity_id FROM bindings WHERE channel = ? AND alias = ?`,
-		channel, conversation).Scan(&id)
+	id, err := storedb.New(q).GetBindingIdentityID(ctx, storedb.GetBindingIdentityIDParams{Channel: channel, Alias: conversation})
 	if errors.Is(err, sql.ErrNoRows) {
 		return Identity{}, ErrNotFound
 	}
@@ -192,14 +198,15 @@ func ensureRoomIn(ctx context.Context, tx *sql.Tx, channel, conversation string,
 	}
 	created := fromMS(ms(at))
 	i = Identity{ID: event.NewIDAt(created), Kind: KindRoom, Name: conversation, Status: StatusPending, CreatedAt: created}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO identities (id, kind, name, role, status, approved_at, approved_by, created_at) VALUES (?, ?, ?, NULL, ?, NULL, NULL, ?)`,
-		string(i.ID), string(i.Kind), i.Name, string(i.Status), ms(at)); err != nil {
+	q := storedb.New(tx)
+	if err := q.InsertIdentity(ctx, storedb.InsertIdentityParams{
+		ID: string(i.ID), Kind: string(i.Kind), Name: i.Name, Status: string(i.Status), CreatedAt: ms(at),
+	}); err != nil {
 		return Identity{}, false, err
 	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO bindings (channel, alias, identity_id, display, created_at) VALUES (?, ?, ?, '', ?)`,
-		channel, conversation, string(i.ID), ms(at)); err != nil {
+	if err := q.InsertBinding(ctx, storedb.InsertBindingParams{
+		Channel: channel, Alias: conversation, IdentityID: string(i.ID), CreatedAt: ms(at),
+	}); err != nil {
 		return Identity{}, false, err
 	}
 	return i, true, nil
@@ -242,16 +249,20 @@ func ApproveRoomIn(ctx context.Context, tx *sql.Tx, channel, conversation string
 	case i.Approved():
 		return i, RoomChange{}, nil
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE identities SET approved_at = ?, approved_by = ? WHERE id = ?`, ms(at), nullID(by), string(i.ID)); err != nil {
+	t := fromMS(ms(at))
+	if err := storedb.New(tx).ApproveIdentity(ctx, storedb.ApproveIdentityParams{
+		ApprovedAt: nullTime(&t), ApprovedBy: nullID(by), ID: string(i.ID),
+	}); err != nil {
 		return Identity{}, RoomChange{}, err
 	}
-	t := fromMS(ms(at))
 	i.ApprovedAt, i.ApprovedBy = &t, by
 	return i, RoomChange{Created: created, Approved: true}, nil
 }
 
-// Querier is a *sql.DB or a *sql.Tx.
+// Querier is a *sql.DB or a *sql.Tx: what the generated queries run on.
 type Querier interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	PrepareContext(ctx context.Context, query string) (*sql.Stmt, error)
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
@@ -355,9 +366,9 @@ func (s *SQLite) ResolveAndLink(ctx context.Context, channel string, aliases []s
 			return nil
 		}
 		for _, a := range r.Free {
-			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO bindings (channel, alias, identity_id, display, created_at) VALUES (?, ?, ?, ?, ?)`,
-				channel, a, string(r.Identity.ID), display, now); err != nil {
+			if err := storedb.New(tx).InsertBinding(ctx, storedb.InsertBindingParams{
+				Channel: channel, Alias: a, IdentityID: string(r.Identity.ID), Display: display, CreatedAt: now,
+			}); err != nil {
 				return fmt.Errorf("store: resolve and link: %w", err)
 			}
 		}
@@ -384,47 +395,21 @@ func uniqueAliases(aliases []string) []string {
 // aliasOwners maps each linked alias to its identity, and says which of those
 // identities are rooms.
 func aliasOwners(ctx context.Context, q Querier, channel string, aliases []string) (map[string]event.ID, map[event.ID]bool, error) {
-	args := make([]any, 0, len(aliases)+1)
-	args = append(args, channel)
-	for _, a := range aliases {
-		args = append(args, a)
-	}
-	rows, err := q.QueryContext(ctx, `SELECT b.alias, b.identity_id, i.kind
-	      FROM bindings b JOIN identities i ON i.id = b.identity_id
-	      WHERE b.channel = ? AND b.alias IN (`+placeholders(len(aliases))+`)`, args...)
+	rows, err := storedb.New(q).ListAliasOwners(ctx, storedb.ListAliasOwnersParams{Channel: channel, Aliases: aliases})
 	if err != nil {
 		return nil, nil, err
 	}
-	defer func() { _ = rows.Close() }()
 	out, rooms := map[string]event.ID{}, map[event.ID]bool{}
-	for rows.Next() {
-		var alias, iid, kind string
-		if err := rows.Scan(&alias, &iid, &kind); err != nil {
-			return nil, nil, err
-		}
-		out[alias] = event.ID(iid)
-		rooms[event.ID(iid)] = IdentityKind(kind) == KindRoom
+	for _, r := range rows {
+		out[r.Alias] = event.ID(r.IdentityID)
+		rooms[event.ID(r.IdentityID)] = IdentityKind(r.Kind) == KindRoom
 	}
-	return out, rooms, rows.Err()
+	return out, rooms, nil
 }
 
 // heldAliases lists the aliases an identity holds on channel.
 func heldAliases(ctx context.Context, q Querier, channel string, iid event.ID) ([]string, error) {
-	rows, err := q.QueryContext(ctx,
-		`SELECT alias FROM bindings WHERE channel = ? AND identity_id = ? ORDER BY alias`, channel, string(iid))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []string
-	for rows.Next() {
-		var a string
-		if err := rows.Scan(&a); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
+	return storedb.New(q).ListHeldAliases(ctx, storedb.ListHeldAliasesParams{Channel: channel, IdentityID: string(iid)})
 }
 
 // recycled lists the envelope aliases iid does not hold whose namespace it
@@ -456,8 +441,4 @@ func namespaceOf(alias string, namespaces []string) string {
 		}
 	}
 	return best
-}
-
-func placeholders(n int) string {
-	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }

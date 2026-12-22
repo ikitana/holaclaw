@@ -1,0 +1,53 @@
+# Queries live with the package that owns the tables, in queries/*.sql. sqlc
+# checks them against the migrations and writes the Go for them: `just gen`.
+version: "2"
+sql:
+  - engine: sqlite
+    schema: internal/store/migrations
+    queries: internal/task/queries
+    gen:
+      go: &go
+        package: taskdb
+        out: internal/task/taskdb
+        emit_pointers_for_null_types: true
+        omit_unused_structs: true
+  - engine: sqlite
+    schema: internal/store/migrations
+    queries: internal/channel/queries
+    gen:
+      go:
+        <<: *go
+        package: channeldb
+        out: internal/channel/channeldb
+  - engine: sqlite
+    schema: internal/store/migrations
+    queries: internal/approval/queries
+    gen:
+      go:
+        <<: *go
+        package: approvaldb
+        out: internal/approval/approvaldb
+  - engine: sqlite
+    schema: internal/store/migrations
+    queries: internal/auth/queries
+    gen:
+      go:
+        <<: *go
+        package: authdb
+        out: internal/auth/authdb
+  - engine: sqlite
+    schema: internal/store/migrations
+    queries: internal/memory/sqlite/queries
+    gen:
+      go:
+        <<: *go
+        package: memdb
+        out: internal/memory/sqlite/memdb
+  - engine: sqlite
+    schema: internal/store/migrations
+    queries: internal/store/queries
+    gen:
+      go:
+        <<: *go
+        package: storedb
+        out: internal/store/storedb
