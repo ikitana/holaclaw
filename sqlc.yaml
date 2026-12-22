@@ -11,3 +11,11 @@ sql:
         out: internal/task/taskdb
         emit_pointers_for_null_types: true
         omit_unused_structs: true
+  - engine: sqlite
+    schema: internal/store/migrations
+    queries: internal/channel/queries
+    gen:
+      go:
+        <<: *go
+        package: channeldb
+        out: internal/channel/channeldb
