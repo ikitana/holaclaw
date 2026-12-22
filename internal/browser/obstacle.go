@@ -12,11 +12,12 @@ import (
 
 // The obstacle check (docs/browser.md §4): when a move gets the run nowhere,
 // the move model is told what is in its way. The trigger is a page fact, never
-// every move: a move that changed nothing, a run that keeps coming back to the
-// same pages, or the same move made twice in a row, and none of them on a move
-// that made progress. The browser first waits for the page to settle, and asks
-// only if it is still as it was. The answer is one fact in the move's result,
-// in fixed words: it never ends the run, acts by itself or overrides done.
+// every move: a move that changed nothing, or a wait that changed nothing
+// after another wait or while the run keeps coming back to the same pages, and
+// neither on a move that made progress. The browser first waits for the page
+// to settle, and asks only if it is still as it was. The answer is one fact in
+// the move's result, in fixed words: it never ends the run, acts by itself or
+// overrides done.
 
 const (
 	// maxObstacleChecks is how many questions one run may ask.
@@ -58,9 +59,9 @@ type checked struct {
 // element the move acted on, the zero Candidate for none. The page is given up
 // to obstacleWait to change and go quiet, and read again around target with a
 // shortlist of max. A page that went on meanwhile is returned with no question
-// asked. Otherwise after is returned as it was, and while the run has checks
-// left the decision model is asked what is in the way. A decision that fails
-// leaves the result as it was.
+// asked. Otherwise the page is returned as after had it, under the refs of the
+// new read, and while the run has checks left the decision model is asked what
+// is in the way. A decision that fails leaves the result as it was.
 func (e *Executor) obstacle(ctx context.Context, r *run, m Move, target proto.Candidate, max int, after proto.Observation) (proto.Observation, checked, error) {
 	if r.obstacleChecks >= maxObstacleChecks {
 		return after, checked{}, nil
@@ -78,8 +79,12 @@ func (e *Executor) obstacle(ctx context.Context, r *run, m Move, target proto.Ca
 	if err != nil {
 		return after, checked{}, err
 	}
-	if settled(after, next) {
-		return carried(after, next), checked{}, nil
+	// The sidecar serves the refs of its latest read only: from here on the
+	// page is next, with what only after reported.
+	moved := settled(after, next)
+	after = carried(after, next)
+	if moved {
+		return after, checked{}, nil
 	}
 
 	r.obstacleChecks++

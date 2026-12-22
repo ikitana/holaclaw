@@ -262,6 +262,31 @@ func TestTheObstacleReadFindsTheElementByName(t *testing.T) {
 	}
 }
 
+// TestThePageAfterTheQuestionCarriesTheLatestRefs: the check reads the page
+// again, and the sidecar drops the refs of the read before. The page the model
+// is shown next has to carry the new ones, or its next move fails as stale.
+func TestThePageAfterTheQuestionCarriesTheLatestRefs(t *testing.T) {
+	r := newRig(t, nil)
+	shopFront(r)
+	r.side.mints = true
+	// The first page is read 1; the click's read is 2 and the check's is 3.
+	r.chat.turns = []fakeTurn{calls(clickOn(t, "g1-r1")), calls(clickOn(t, "g3-r1")), calls(doneWith(t, "12 EUR"))}
+
+	if res := r.run(Task{}); res.Outcome != OutcomeDone {
+		t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
+	}
+	if n := r.dec.timesAsked(QuestionObstacle); n != 2 {
+		t.Fatalf("%d obstacle questions, want one a click", n)
+	}
+	req := r.chat.moveRequests()[1]
+	if shown := req.Messages[len(req.Messages)-1].Text(); !strings.Contains(shown, "g3-r1") || strings.Contains(shown, "g2-r1") {
+		t.Errorf("the page after the question does not carry the latest refs: %q", shown)
+	}
+	if got := lastResult(r.chat.moveRequests()[2]); !strings.Contains(got, "nothing on the page changed") {
+		t.Errorf("the second click was not carried out: %q", got)
+	}
+}
+
 // TestAMoveThePageAnswersAsksNoObstacle: a click the page answers every time
 // is not stuck, however often it is made, and the run is still told when it
 // goes in circles. A scroll that changes nothing is not stuck either.

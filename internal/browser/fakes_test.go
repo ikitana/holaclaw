@@ -7,6 +7,7 @@ import (
 	"html"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -111,6 +112,12 @@ type fakeSidecar struct {
 	// been acted on, refs and all — what the real sidecar does when an element
 	// enters document order and every ref after it is minted afresh.
 	reshuffle map[string][]proto.Candidate
+	// mints says every read mints its refs afresh, as the real sidecar does:
+	// "g", the read's number and "-" before the page's own ref, and an action
+	// on a ref of an older read fails as stale. gen is the latest read's
+	// number.
+	mints bool
+	gen   int
 	// shown is that replacement, once it has happened.
 	shown []proto.Candidate
 	// grown is what those additions have added to the current page so far.
@@ -200,6 +207,9 @@ func (f *fakeSidecar) Observe(_ context.Context, _ string, req proto.ObserveRequ
 	f.maxCands = append(f.maxCands, req.MaxCandidates)
 	f.observed = append(f.observed, f.url)
 	f.around = append(f.around, req.TextAround)
+	if f.mints {
+		req.TextAround, _ = f.minted(req.TextAround)
+	}
 	p := f.pages[f.url]
 	base := p.cands
 	if f.shown != nil {
@@ -265,13 +275,33 @@ func (f *fakeSidecar) Observe(_ context.Context, _ string, req proto.ObserveRequ
 			o.Text = f.written
 		}
 	}
+	if f.mints {
+		f.gen++
+		for i := range o.Candidates {
+			o.Candidates[i].Ref = "g" + strconv.Itoa(f.gen) + "-" + o.Candidates[i].Ref
+		}
+	}
 	return o, nil
+}
+
+// minted is the page's own ref behind one a read minted, and whether that
+// read is the latest.
+func (f *fakeSidecar) minted(ref string) (string, bool) {
+	gen := "g" + strconv.Itoa(f.gen) + "-"
+	return strings.TrimPrefix(ref, gen), strings.HasPrefix(ref, gen)
 }
 
 func (f *fakeSidecar) Act(_ context.Context, _ string, a proto.Action) (proto.ActResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.acts = append(f.acts, a)
+	if f.mints && a.Ref != "" {
+		ref, current := f.minted(a.Ref)
+		if !current {
+			return proto.ActResult{OK: false, Code: proto.ErrStaleRef, URL: f.url}, nil
+		}
+		a.Ref = ref
+	}
 	key := a.Ref
 	if key == "" {
 		key = string(a.Kind)

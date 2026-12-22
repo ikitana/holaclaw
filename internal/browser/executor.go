@@ -263,8 +263,10 @@ type run struct {
 	// the action before it acted on, which the next read does not keep.
 	extra string
 	// progresses counts the progress booked, so a move can tell whether it
-	// made any. waited says the last move was a wait, and obstacleChecks is
-	// how many obstacle questions the run has asked (obstacle.go).
+	// made any. waited says the last move carried out was a wait: a find, a
+	// read or a move that failed before the page was read again leaves it as
+	// it was. obstacleChecks is how many obstacle questions the run has asked
+	// (obstacle.go).
 	progresses     int
 	waited         bool
 	obstacleChecks int
