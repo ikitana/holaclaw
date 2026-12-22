@@ -27,3 +27,11 @@ sql:
         <<: *go
         package: approvaldb
         out: internal/approval/approvaldb
+  - engine: sqlite
+    schema: internal/store/migrations
+    queries: internal/auth/queries
+    gen:
+      go:
+        <<: *go
+        package: authdb
+        out: internal/auth/authdb

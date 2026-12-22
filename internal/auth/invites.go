@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"holaclaw/internal/auth/authdb"
 	"holaclaw/internal/event"
 	"holaclaw/internal/store"
 )
@@ -160,12 +161,11 @@ func (s *Service) CreateInvite(ctx context.Context, spec InviteSpec) (string, In
 				return err
 			}
 		}
-		_, err := tx.ExecContext(ctx,
-			`INSERT INTO invites (id, hash, kind, channel, user_id, scope, created_by, created_at, expires_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			string(inv.ID), hashSecret(code), string(inv.Kind), inv.Channel, idArg(inv.UserID), scopeArg(inv.Scope),
-			string(inv.CreatedBy), ms(inv.CreatedAt), ms(inv.ExpiresAt))
-		return err
+		return qs(tx).InsertInvite(ctx, authdb.InsertInviteParams{
+			ID: string(inv.ID), Hash: hashSecret(code), Kind: string(inv.Kind), Channel: inv.Channel,
+			UserID: idArg(inv.UserID), Scope: scopeArg(inv.Scope),
+			CreatedBy: string(inv.CreatedBy), CreatedAt: ms(inv.CreatedAt), ExpiresAt: ms(inv.ExpiresAt),
+		})
 	})
 	if err != nil {
 		var bad *InviteSpecError
@@ -201,9 +201,8 @@ func inviteTargetIn(ctx context.Context, tx *sql.Tx, spec InviteSpec, scope Scop
 	if ttl <= MaxInviteTTL {
 		return nil
 	}
-	var bound bool
-	if err := tx.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM bindings WHERE identity_id = ?)`, string(spec.UserID)).Scan(&bound); err != nil {
+	bound, err := qs(tx).HasBindings(ctx, string(spec.UserID))
+	if err != nil {
 		return err
 	}
 	switch {
@@ -222,11 +221,11 @@ func ttlError(max time.Duration, why string) error {
 }
 
 // scopeArg stores an empty scope as NULL.
-func scopeArg(s Scope) any {
+func scopeArg(s Scope) *string {
 	if s == "" {
 		return nil
 	}
-	return string(s)
+	return strRef(string(s))
 }
 
 // newInviteCode returns inviteCodeLen uniform Crockford base32 characters.
@@ -285,8 +284,8 @@ func (s *Service) RedeemInvite(ctx context.Context, code, channel string, aliase
 // consumed is the row of an invite consume just marked used.
 type consumed struct {
 	id        string
-	userID    sql.NullString
-	scope     sql.NullString // a holaclaw invite's
+	userID    event.ID // empty on a room invite
+	scope     Scope    // a holaclaw invite's
 	createdBy string
 }
 
@@ -295,54 +294,40 @@ type consumed struct {
 // unused: the redeemer learns nothing, and the invite still works where it
 // belongs.
 func consume(ctx context.Context, tx *sql.Tx, code string, kind InviteKind, channel string, now time.Time) (consumed, error) {
-	var (
-		c            consumed
-		invKind      string
-		invChannel   string
-		expires      int64
-		used, revoke sql.NullInt64
-	)
-	err := tx.QueryRowContext(ctx,
-		`SELECT id, kind, channel, user_id, scope, created_by, expires_at, used_at, revoked_at
-		 FROM invites WHERE hash = ?`, hashSecret(normaliseCode(code))).
-		Scan(&c.id, &invKind, &invChannel, &c.userID, &c.scope, &c.createdBy, &expires, &used, &revoke)
+	q := qs(tx)
+	inv, err := q.GetInviteByHash(ctx, hashSecret(normaliseCode(code)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return consumed{}, ErrInviteInvalid
 	}
 	if err != nil {
 		return consumed{}, err
 	}
-	if InviteKind(invKind) != kind || used.Valid || revoke.Valid || !now.Before(fromMS(expires)) {
+	if InviteKind(inv.Kind) != kind || inv.UsedAt != nil || inv.RevokedAt != nil || !now.Before(fromMS(inv.ExpiresAt)) {
 		return consumed{}, ErrInviteInvalid
 	}
-	if invChannel != channel {
+	if inv.Channel != channel {
 		return consumed{}, ErrInviteChannel
 	}
 	// A disabled admin's invites are on hold with it: they answer like an
 	// unknown code and stay unused, to work again once it is enabled.
-	var off bool
-	if err := tx.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM identities WHERE id = ? AND status = 'disabled')`, c.createdBy).Scan(&off); err != nil {
+	off, err := q.IsIdentityDisabled(ctx, inv.CreatedBy)
+	if err != nil {
 		return consumed{}, err
 	}
 	if off {
 		return consumed{}, ErrInviteInvalid
 	}
 
-	// The guard is the WHERE clause, not the SELECT above: a concurrent
-	// redeem that committed first leaves no row to update.
-	res, err := tx.ExecContext(ctx,
-		`UPDATE invites SET used_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL`,
-		ms(now), c.id)
+	// The guard is the statement's WHERE clause, not the read above: a
+	// concurrent redeem that committed first leaves no row to update.
+	n, err := q.UseInvite(ctx, authdb.UseInviteParams{UsedAt: msRef(now), ID: inv.ID})
 	if err != nil {
 		return consumed{}, err
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return consumed{}, err
-	} else if n == 0 {
+	if n == 0 {
 		return consumed{}, ErrInviteInvalid
 	}
-	return c, nil
+	return consumed{id: inv.ID, userID: nullID(inv.UserID), scope: Scope(str(inv.Scope)), createdBy: inv.CreatedBy}, nil
 }
 
 // redeem binds the aliases to the invited identity, with its role. Aliases
@@ -372,7 +357,7 @@ func (s *Service) redeem(ctx context.Context, code, channel string, aliases []st
 		if err != nil {
 			return err
 		}
-		i, err = store.IdentityIn(ctx, tx, event.ID(c.userID.String))
+		i, err = store.IdentityIn(ctx, tx, c.userID)
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrInviteInvalid // deleting the identity deletes its invites, too
 		}
@@ -447,51 +432,41 @@ func (s *Service) RedeemRoomInvite(ctx context.Context, code, channel, conversat
 
 // ListInvites returns every invite, oldest first. Hashes stay in the database.
 func (s *Service) ListInvites(ctx context.Context) ([]Invite, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, kind, channel, user_id, scope, created_by, created_at, expires_at, used_at, revoked_at
-		 FROM invites ORDER BY created_at, id`)
+	rows, err := qs(s.db).ListInvites(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("auth: list invites: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 	var out []Invite
-	for rows.Next() {
-		var (
-			i                Invite
-			id, kind         string
-			userID, scope    sql.NullString
-			created, expires int64
-			used, revoked    sql.NullInt64
-		)
-		if err := rows.Scan(&id, &kind, &i.Channel, &userID, &scope, &i.CreatedBy, &created, &expires, &used, &revoked); err != nil {
-			return nil, fmt.Errorf("auth: list invites: %w", err)
-		}
-		i.ID, i.Kind, i.UserID, i.Scope = event.ID(id), InviteKind(kind), nullID(userID), Scope(scope.String)
-		i.CreatedAt, i.ExpiresAt = fromMS(created), fromMS(expires)
-		i.UsedAt, i.RevokedAt = nullMS(used), nullMS(revoked)
-		out = append(out, i)
+	for _, r := range rows {
+		out = append(out, Invite{
+			ID:        event.ID(r.ID),
+			Kind:      InviteKind(r.Kind),
+			Channel:   r.Channel,
+			UserID:    nullID(r.UserID),
+			Scope:     Scope(str(r.Scope)),
+			CreatedBy: event.ID(r.CreatedBy),
+			CreatedAt: fromMS(r.CreatedAt),
+			ExpiresAt: fromMS(r.ExpiresAt),
+			UsedAt:    nullMS(r.UsedAt),
+			RevokedAt: nullMS(r.RevokedAt),
+		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // RevokeInvite makes an unused invite unredeemable.
 func (s *Service) RevokeInvite(ctx context.Context, id event.ID) error {
 	var n int64
 	err := s.withTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx,
-			`UPDATE invites SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, ms(s.now()), string(id))
-		if err != nil {
-			return err
-		}
-		n, err = res.RowsAffected()
+		var err error
+		n, err = qs(tx).RevokeInvite(ctx, authdb.RevokeInviteParams{RevokedAt: msRef(s.now()), ID: string(id)})
 		return err
 	})
 	if err != nil {
 		return fmt.Errorf("auth: revoke invite: %w", err)
 	}
 	if n == 0 {
-		var exists int
-		err := s.db.QueryRowContext(ctx, `SELECT 1 FROM invites WHERE id = ?`, string(id)).Scan(&exists)
+		_, err := qs(s.db).InviteExists(ctx, string(id))
 		if errors.Is(err, sql.ErrNoRows) {
 			return store.ErrNotFound
 		}

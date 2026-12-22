@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"holaclaw/internal/auth/authdb"
 	"holaclaw/internal/event"
 	"holaclaw/internal/store"
 )
@@ -98,34 +99,30 @@ func assignIn(ctx context.Context, tx *sql.Tx, from, to event.ID, now time.Time)
 	}
 
 	a := Assigned{From: from, To: to}
-	if a.IDs, err = exec(ctx, tx,
-		`UPDATE bindings SET identity_id = ? WHERE identity_id = ?`, string(to), string(from)); err != nil {
+	q := qs(tx)
+	if a.IDs, err = rows(q.MoveBindings(ctx, authdb.MoveBindingsParams{Target: string(to), Source: string(from)})); err != nil {
 		return Assigned{}, err
 	}
 
 	// A recall summary the target already holds would break the dedupe index
 	// on the move; the guest's copy is the one dropped.
 	src, dst := "dm/"+string(from), "dm/"+string(to)
-	if a.Dropped, err = exec(ctx, tx,
-		`DELETE FROM memory_items AS g WHERE g."partition" = ? AND g.layer = 'recall' AND g.source_hash <> ''
-		 AND EXISTS (SELECT 1 FROM memory_items t WHERE t.agent = g.agent AND t."partition" = ?
-		             AND t.layer = 'recall' AND t.source_hash = g.source_hash)`, src, dst); err != nil {
+	if a.Dropped, err = rows(q.DeleteDuplicateRecall(ctx, authdb.DeleteDuplicateRecallParams{Source: src, Target: dst})); err != nil {
 		return Assigned{}, err
 	}
 	// Only the guest's own rows change author: a row someone else wrote into
 	// the partition keeps its provenance.
-	if a.Memory, err = exec(ctx, tx,
-		`UPDATE memory_items SET "partition" = ?,
-		 user_id = CASE WHEN user_id = ? THEN ? ELSE user_id END WHERE "partition" = ?`,
-		dst, string(from), string(to), src); err != nil {
+	if a.Memory, err = rows(q.MoveMemory(ctx, authdb.MoveMemoryParams{
+		Target: dst, SourceUser: string(from), TargetUser: string(to), Source: src,
+	})); err != nil {
 		return Assigned{}, err
 	}
 
 	// DM session keys carry the user id, so the target never lands in these
 	// again. A user owns no room session: those belong to the room identity.
-	if a.Sessions, err = exec(ctx, tx,
-		`UPDATE sessions SET ended_at = ? WHERE user_id = ? AND ended_at IS NULL`,
-		ms(now), string(from)); err != nil {
+	if a.Sessions, err = rows(q.EndSessionsByUser(ctx, authdb.EndSessionsByUserParams{
+		EndedAt: msRef(now), UserID: strRef(string(from)),
+	})); err != nil {
 		return Assigned{}, err
 	}
 	// The guest's tasks end with it: re-owning them would hand the target's
@@ -133,7 +130,7 @@ func assignIn(ctx context.Context, tx *sql.Tx, from, to event.ID, now time.Time)
 	if err := cancelTasksIn(ctx, tx, from); err != nil {
 		return Assigned{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM identities WHERE id = ?`, string(from)); err != nil {
+	if err := q.DeleteIdentity(ctx, string(from)); err != nil {
 		return Assigned{}, err
 	}
 	return a, nil
@@ -148,21 +145,18 @@ func assignIn(ctx context.Context, tx *sql.Tx, from, to event.ID, now time.Time)
 func guestIn(ctx context.Context, tx *sql.Tx, channel string, aliases, namespaces []string) (event.ID, error) {
 	var guest event.ID
 	for _, alias := range aliases {
-		var owner, kind, status string
-		err := tx.QueryRowContext(ctx,
-			`SELECT n.id, n.kind, n.status FROM bindings b JOIN identities n ON n.id = b.identity_id
-			 WHERE b.channel = ? AND b.alias = ?`, channel, alias).Scan(&owner, &kind, &status)
+		owner, err := qs(tx).GetBindingOwner(ctx, authdb.GetBindingOwnerParams{Channel: channel, Alias: alias})
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
 			return "", err
 		}
-		if store.IdentityKind(kind) == store.KindRoom || store.IdentityStatus(status) != store.StatusPending ||
-			(guest != "" && guest != event.ID(owner)) {
+		if store.IdentityKind(owner.Kind) == store.KindRoom || store.IdentityStatus(owner.Status) != store.StatusPending ||
+			(guest != "" && guest != event.ID(owner.ID)) {
 			return "", fmt.Errorf("%w: %s/%s", store.ErrAliasLinked, channel, alias)
 		}
-		guest = event.ID(owner)
+		guest = event.ID(owner.ID)
 	}
 	if guest != "" {
 		// Every linked alias is the guest's, so the guard either trusts it
@@ -179,24 +173,15 @@ func guestIn(ctx context.Context, tx *sql.Tx, channel string, aliases, namespace
 // roleIn returns the role of an identity as tx sees it (empty while pending)
 // and its status, or store.ErrNotFound.
 func roleIn(ctx context.Context, tx *sql.Tx, id event.ID) (store.Role, store.IdentityStatus, error) {
-	var role sql.NullString
-	var status string
-	err := tx.QueryRowContext(ctx, `SELECT role, status FROM identities WHERE id = ?`, string(id)).Scan(&role, &status)
+	r, err := qs(tx).GetIdentityRoleStatus(ctx, string(id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", store.ErrNotFound
 	}
-	return store.Role(role.String), store.IdentityStatus(status), err
+	return store.Role(str(r.Role)), store.IdentityStatus(r.Status), err
 }
 
-// exec runs a write and returns the rows it touched.
-func exec(ctx context.Context, tx *sql.Tx, query string, args ...any) (int, error) {
-	res, err := tx.ExecContext(ctx, query, args...)
-	if err != nil {
-		return 0, err
-	}
-	n, err := res.RowsAffected()
-	return int(n), err
-}
+// rows is the count a write returned, as the int the callers report.
+func rows(n int64, err error) (int, error) { return int(n), err }
 
 // emitAssigned reports a completed move; invite is set when a redeem did it.
 func (s *Service) emitAssigned(ctx context.Context, a Assigned, by, invite event.ID) {

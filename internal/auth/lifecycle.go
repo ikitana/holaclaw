@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"time"
 
+	"holaclaw/internal/auth/authdb"
 	"holaclaw/internal/event"
 	"holaclaw/internal/store"
 )
@@ -48,15 +49,13 @@ func deletePendingIn(ctx context.Context, tx *sql.Tx, id event.ID, now time.Time
 	if r.tokens, err = revokeIdentityTokensIn(ctx, tx, id, now, by); err != nil {
 		return removedPending{}, err
 	}
-	if r.memory, err = exec(ctx, tx,
-		`DELETE FROM memory_items WHERE "partition" = ? AND NOT (layer = 'note' AND visibility = 'shared')`,
-		"dm/"+string(id)); err != nil {
+	if r.memory, err = rows(qs(tx).DeletePartitionMemory(ctx, "dm/"+string(id))); err != nil {
 		return removedPending{}, err
 	}
 	if err := cancelTasksIn(ctx, tx, id); err != nil {
 		return removedPending{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM identities WHERE id = ?`, string(id)); err != nil {
+	if err := qs(tx).DeleteIdentity(ctx, string(id)); err != nil {
 		return removedPending{}, err
 	}
 	return r, nil
@@ -68,14 +67,10 @@ func deletePendingIn(ctx context.Context, tx *sql.Tx, id event.ID, now time.Time
 // it finds the task cancelled at its next look. A run already in flight isn't
 // aborted either; with the task's grants gone, its tool calls fail policy.
 func cancelTasksIn(ctx context.Context, tx *sql.Tx, id event.ID) error {
-	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM grants WHERE scope = 'task' AND task_id IN
-		 (SELECT id FROM tasks WHERE created_by = ? AND status = 'active')`, string(id)); err != nil {
+	if err := qs(tx).DeleteTaskGrantsByCreator(ctx, string(id)); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx,
-		`UPDATE tasks SET status = 'cancelled', next_run = NULL WHERE created_by = ? AND status = 'active'`, string(id))
-	return err
+	return qs(tx).CancelTasksByCreator(ctx, string(id))
 }
 
 // emitPendingDeleted reports what deletePendingIn removed; how carries who did it
@@ -99,9 +94,7 @@ func (s *Service) Actor(ctx context.Context, p Principal) event.ID {
 }
 
 // actorIn is Actor as q sees it.
-func actorIn(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, p Principal) event.ID {
+func actorIn(ctx context.Context, q authdb.DBTX, p Principal) event.ID {
 	switch {
 	case p.UserID != "":
 		return p.UserID

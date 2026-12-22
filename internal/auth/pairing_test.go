@@ -465,3 +465,40 @@ func TestCreateOwnerWithoutToken(t *testing.T) {
 		t.Fatalf("principal = %+v, %v", p, err)
 	}
 }
+
+// A device reports the latest use of any of its tokens, and none while no
+// token of it was ever used.
+func TestDevicesLastUsedAt(t *testing.T) {
+	ctx := context.Background()
+	s, clock := newService(t)
+	if _, err := initOwner(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	ana := newUser(t, s, "ana")
+	secret, laptop, err := s.CreateToken(ctx, "laptop", ScopeClient, ana.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.CreateToken(ctx, "idle", ScopeClient, ana.ID); err != nil {
+		t.Fatal(err)
+	}
+	used := *clock
+	p, err := s.Authenticate(ctx, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devices, err := s.Devices(ctx, p)
+	if err != nil || len(devices) != 2 {
+		t.Fatalf("devices = %+v, err %v", devices, err)
+	}
+	for _, d := range devices {
+		switch {
+		case d.Tokens != 1:
+			t.Fatalf("%s has %d tokens, want 1", d.Display, d.Tokens)
+		case d.Alias == laptop.Binding && (d.LastUsedAt == nil || !d.LastUsedAt.Equal(used)):
+			t.Fatalf("laptop last used = %v, want %v", d.LastUsedAt, used)
+		case d.Alias != laptop.Binding && d.LastUsedAt != nil:
+			t.Fatalf("idle last used = %v, want never", d.LastUsedAt)
+		}
+	}
+}

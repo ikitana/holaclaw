@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"holaclaw/internal/agent"
+	"holaclaw/internal/auth/authdb"
 	"holaclaw/internal/event"
 	"holaclaw/internal/store"
 )
@@ -113,23 +114,45 @@ func ms(t time.Time) int64 { return t.UnixMilli() }
 // fromMS converts a stored timestamp back to UTC time.
 func fromMS(v int64) time.Time { return time.UnixMilli(v).UTC() }
 
-func nullMS(v sql.NullInt64) *time.Time {
-	if !v.Valid {
+// msRef is ms for a nullable column.
+func msRef(t time.Time) *int64 {
+	v := ms(t)
+	return &v
+}
+
+func nullMS(v *int64) *time.Time {
+	if v == nil {
 		return nil
 	}
-	t := fromMS(v.Int64)
+	t := fromMS(*v)
 	return &t
 }
 
-func nullID(v sql.NullString) event.ID { return event.ID(v.String) }
+// str reads a nullable column, NULL as the empty string.
+func str(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+
+func nullID(v *string) event.ID { return event.ID(str(v)) }
+
+// strRef is a value for a nullable column that is never NULL when written.
+func strRef(v string) *string { return &v }
 
 // idArg renders an optional id for a nullable column.
-func idArg(id event.ID) any {
+func idArg(id event.ID) *string {
 	if id == "" {
 		return nil
 	}
-	return string(id)
+	return strRef(string(id))
 }
+
+// The statements are in queries/*.sql. sqlc checks them against the
+// migrations and generates authdb from them (`just gen`). qs is them as q, the
+// database or a transaction, sees it.
+func qs(q authdb.DBTX) *authdb.Queries { return authdb.New(q) }
 
 // Resolve returns the first trusted user owning one of the aliases on
 // channel (store.ResolveAliases), or store.ErrNotFound. It links nothing.
