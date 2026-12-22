@@ -96,6 +96,34 @@ func TestLookSaysWhenTheScreenDoesNotShowIt(t *testing.T) {
 	}
 }
 
+// TestLookRanksItsReadWhateverTheQuestion: a question of short words alone
+// still ranks the look's read, so it is not booked as one more reading of the
+// page and the page is not shown again for it.
+func TestLookRanksItsReadWhateverTheQuestion(t *testing.T) {
+	_, opt := withVision("Yes.", "Yes.")
+	r := newRig(t, opt)
+	r.searchSite()
+	r.side.shot = []byte(shotBytes)
+	r.chat.turns = []fakeTurn{
+		calls(call(t, "look", map[string]any{"question": "is it on?"})),
+		calls(call(t, "look", map[string]any{"question": "Is it ON?"})),
+		calls(doneWith(t, "on")),
+	}
+
+	if res := r.run(Task{}); res.Outcome != OutcomeDone {
+		t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
+	}
+	hints := r.side.hints
+	if len(hints) != 3 || strings.Join(hints[1], " ") != "is it on?" || strings.Join(hints[2], " ") != "is it on?" {
+		t.Fatalf("hints %q: a look's read was not ranked", hints)
+	}
+	for i, got := range toolResults(r.chat.moveRequests()[2]) {
+		if !strings.HasPrefix(got, "the screen shows:") || strings.Contains(got, "url: ") {
+			t.Errorf("tool result %d: the page was shown again after a look: %q", i, got)
+		}
+	}
+}
+
 // TestLookIsDroppedOnceThePageChanges: what the screen showed is the page's
 // as it was.
 func TestLookIsDroppedOnceThePageChanges(t *testing.T) {
@@ -148,6 +176,9 @@ func TestLookIsNotOfferedWithoutAVisionModel(t *testing.T) {
 	}
 	if r.side.screenshots() != 0 {
 		t.Errorf("a page was photographed with nobody to look at it")
+	}
+	if move := string(r.typed(event.BrowserMove)[0].Attrs); !strings.Contains(move, `"unknown"`) || strings.Contains(move, `"look"`) {
+		t.Errorf("a tool that was not offered reached the trace by its name: %s", move)
 	}
 
 	// A chat model that takes images is a model to look with.

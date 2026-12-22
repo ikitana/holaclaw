@@ -180,8 +180,14 @@ func (e *Executor) look(ctx context.Context, r *run, cur *proto.Observation, que
 	// The screenshot is of the page as it is, which a person handing the
 	// browser back or a page going on by itself may have changed. Ranked by
 	// the question's words, as a find's read is, so the page the model holds
-	// stays the one it was shown.
-	obs, err := e.observeOnce(ctx, r, hintsOf(question), "", 0)
+	// stays the one it was shown. A question of short words alone, "is it
+	// on?", ranks by those.
+	hints := hintsOf(question)
+	if len(hints) == 0 {
+		hints = strings.Fields(strings.ToLower(question))
+		hints = hints[:min(len(hints), 8)]
+	}
+	obs, err := e.observeOnce(ctx, r, hints, "", 0)
 	if ended(err) {
 		res := r.result(OutcomeFailed, notesTime)
 		out.end = &res

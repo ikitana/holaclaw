@@ -414,7 +414,7 @@ func (e *Executor) loop(ctx context.Context, r *run) (Result, error) {
 				// the page as it is now.
 				c.mdOK = false
 			}
-			t.summary = append(t.summary, summaryOf(tc.Name, out)+": "+firstLine(out.text))
+			t.summary = append(t.summary, e.summaryOf(tc.Name, out)+": "+firstLine(out.text))
 		}
 		if note := oneLine(resp.Text, maxFoldedNote); note != "" {
 			// What the model wrote down is what it was told to keep: a folded
@@ -512,7 +512,7 @@ type callOut struct {
 
 // call carries out one tool call.
 func (e *Executor) call(ctx context.Context, r *run, c *conv, cur *proto.Observation, tc provider.ToolCall, takeovers *int) (callOut, error) {
-	out := callOut{traced: calledAttr{Tool: toolWord(tc.Name)}}
+	out := callOut{traced: calledAttr{Tool: e.toolWord(tc.Name)}}
 	a, err := argsOf(tc.Arguments)
 	if err != nil {
 		out.text, out.stop = "failed: the arguments are not a JSON object of this tool's parameters", stopFailed
@@ -1111,13 +1111,10 @@ func actFailed(code proto.ErrorCode) string {
 	return "the browser could not carry it out"
 }
 
-// toolWord is a tool's name as the trace carries it: one of the tools, or
-// "unknown" for a name the model made up.
-func toolWord(name string) string {
-	if name == toolLook {
-		return name
-	}
-	for _, t := range moveTools {
+// toolWord is a tool's name as the trace carries it: one of the tools the run
+// is offered, or "unknown" for a name the model made up.
+func (e *Executor) toolWord(name string) string {
+	for _, t := range e.tools() {
 		if t.Name == name {
 			return name
 		}
@@ -1127,8 +1124,8 @@ func toolWord(name string) string {
 
 // summaryOf is a call as its folded line names it: the tool, and the ref or
 // the address it acted on. Never a typed value.
-func summaryOf(name string, out callOut) string {
-	s := toolWord(name)
+func (e *Executor) summaryOf(name string, out callOut) string {
+	s := e.toolWord(name)
 	switch {
 	case out.move.Ref != "":
 		s += " " + oneLine(out.move.Ref, 40)

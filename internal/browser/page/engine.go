@@ -271,7 +271,8 @@ func (e *Engine) Close(ctx context.Context, agent string) error {
 	return nil
 }
 
-// Screenshot is one JPEG of the active tab.
+// Screenshot is one JPEG of the active tab, with its secret fields painted
+// over (mask.go).
 func (e *Engine) Screenshot(ctx context.Context, agent string) ([]byte, error) {
 	s, err := e.session(agent)
 	if err != nil {
@@ -288,9 +289,25 @@ func (e *Engine) Screenshot(ctx context.Context, agent string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The fields are placed first, and nothing is asked of the page between
+	// that and the picture: the action lock is held.
+	secrets, err := at.secretRects(ctx, t)
+	if err != nil {
+		return nil, browserErr(ctx, err, "screenshot")
+	}
 	b, err := at.conn.Session(t.sessionID).CaptureScreenshot(ctx, "jpeg", jpegQuality)
 	if err != nil {
 		return nil, browserErr(ctx, err, "screenshot")
+	}
+	if len(secrets) == 0 {
+		return b, nil
+	}
+	scale := pixelScale(ctx, at.conn, t.sessionID)
+	if scale <= 0 {
+		return nil, errf(proto.ErrBrowser, "screenshot")
+	}
+	if b, err = maskJPEG(b, secrets, scale); err != nil {
+		return nil, errf(proto.ErrBrowser, "screenshot")
 	}
 	return b, nil
 }

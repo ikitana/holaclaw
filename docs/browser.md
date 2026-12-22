@@ -327,6 +327,12 @@ or a `chat` model with `vision = true`. For pages that are not an image,
 but displays relevant information visually, the agents can use the `look`
 tool. 
 
+A screenshot never shows a `secret` field. Those fields are painted black on
+every screenshot the browser takes, whoever it is for: a model that reads the
+screen, the agent, or a person asked to take over. A frame from another site
+that the browser has not read yet is painted black whole. A screenshot that
+can't be masked is not taken.
+
 ### The tools
 
 | Tool | What it does |

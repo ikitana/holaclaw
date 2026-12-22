@@ -8,6 +8,7 @@ import (
 	"image/jpeg"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -307,7 +308,12 @@ func testServer(t *testing.T) *httptest.Server {
 		mux.HandleFunc("/widgets", func(w http.ResponseWriter, _ *http.Request) { html(w, widgetsHTML) })
 		mux.HandleFunc("/dates", func(w http.ResponseWriter, _ *http.Request) { html(w, datesHTML) })
 		mux.HandleFunc("/frame", func(w http.ResponseWriter, _ *http.Request) { html(w, frameHTML) })
-		mux.HandleFunc("/dialog", func(w http.ResponseWriter, _ *http.Request) { html(w, dialogHTML) })
+		mux.HandleFunc("/secret-frame", func(w http.ResponseWriter, _ *http.Request) { html(w, secretFrameHTML) })
+		mux.HandleFunc("/secrets", func(w http.ResponseWriter, r *http.Request) {
+			_, port, _ := net.SplitHostPort(r.Host)
+			html(w, secretsHTML("http://localhost:"+port))
+		})
+		mux.HandleFunc("/dialog",func(w http.ResponseWriter, _ *http.Request) { html(w, dialogHTML) })
 		mux.HandleFunc("/tick", func(w http.ResponseWriter, _ *http.Request) { html(w, tickHTML) })
 		mux.HandleFunc("/botwall", func(w http.ResponseWriter, _ *http.Request) { html(w, botWallHTML) })
 		mux.HandleFunc("/select", func(w http.ResponseWriter, _ *http.Request) { html(w, selectHTML) })
@@ -914,6 +920,70 @@ func TestIntegrationScreenshot(t *testing.T) {
 	}
 	if len(img) < 1000 || img[0] != 0xFF || img[1] != 0xD8 {
 		t.Fatalf("screenshot is %d bytes and does not start with a JPEG marker", len(img))
+	}
+}
+
+// secretFrameHTML is a card field in a document that has been scrolled.
+const secretFrameHTML = `<!doctype html><html><head><title>pay</title></head>
+<body style="margin:0;height:3000px">
+<input autocomplete="cc-number" value="4111" style="position:absolute;left:30px;top:400px;width:200px;height:40px;background:#f00;border:0">
+<script>window.scrollTo(0, 350);</script>
+</body></html>`
+
+// secretsHTML draws every secret field red and the one that is not green, on
+// a scrolled page: a password of its own, a card field in an iframe with a
+// border and a padding, and one in an iframe of another site.
+func secretsHTML(otherSite string) string {
+	return `<!doctype html><html><head><title>secrets</title></head>
+<body style="margin:0;height:5000px">
+<iframe src="/secret-frame" style="position:absolute;left:100px;top:1200px;width:400px;height:200px;border:10px solid blue;padding:7px"></iframe>
+<iframe src="` + otherSite + `/secret-frame" style="position:absolute;left:600px;top:1200px;width:400px;height:200px;border:0"></iframe>
+<input type="password" value="hunter2" style="position:absolute;left:100px;top:1500px;width:200px;height:40px;background:#f00;border:0">
+<input type="text" value="Ada" style="position:absolute;left:400px;top:1500px;width:200px;height:40px;background:#0f0;border:0">
+<script>window.scrollTo(0, 1100);</script>
+</body></html>`
+}
+
+// A screenshot never shows a secret field, wherever on the page it is: the
+// same fields the observation reports with no value.
+func TestIntegrationScreenshotMasksSecretFields(t *testing.T) {
+	e := open(t, "mask", "127.0.0.1", "localhost")
+	goTo(t, e, "mask", "/secrets")
+	// Painted: red is a secret field showing, black a mask, green the field
+	// that is nobody's secret.
+	count := func() (red, black, green int) {
+		data, err := e.Screenshot(ctxT(t), "mask")
+		if err != nil {
+			t.Fatalf("Screenshot: %v", err)
+		}
+		img, err := jpeg.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatalf("the screenshot is not a JPEG: %v", err)
+		}
+		for y := img.Bounds().Min.Y; y < img.Bounds().Max.Y; y++ {
+			for x := img.Bounds().Min.X; x < img.Bounds().Max.X; x++ {
+				switch r, g, b := shade(img, x, y); {
+				case r > 150 && g < 100 && b < 100:
+					red++
+				case r < 40 && g < 40 && b < 40:
+					black++
+				case g > 150 && r < 100 && b < 100:
+					green++
+				}
+			}
+		}
+		return red, black, green
+	}
+	// The frame of the other site attaches on its own time: three fields of
+	// 200 by 40 CSS pixels are masked once it has.
+	var red, black, green int
+	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		if red, black, green = count(); black >= 3*200*40 {
+			break
+		}
+	}
+	if red != 0 || black < 3*200*40 || green < 150*30 {
+		t.Fatalf("%d red, %d black and %d green pixels: a secret field shows, or the wrong one is masked", red, black, green)
 	}
 }
 
