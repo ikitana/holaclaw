@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"fmt"
 	"time"
+
+	"holaclaw/internal/store/storedb"
 )
 
 var _ InboundStore = (*SQLite)(nil)
@@ -19,20 +21,13 @@ func (s *SQLite) ClaimInbound(ctx context.Context, channel string, keys []string
 	}
 	fresh := true
 	err := s.writeTx(ctx, func(tx *sql.Tx) error {
-		stmt, err := tx.PrepareContext(ctx,
-			`INSERT OR IGNORE INTO inbound_seen (channel, key, seen_at) VALUES (?, ?, ?)`)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = stmt.Close() }()
+		q := storedb.New(tx)
 		for _, k := range keys {
-			res, err := stmt.ExecContext(ctx, channel, inboundHash(k), ms(at))
+			n, err := q.ClaimInbound(ctx, storedb.ClaimInboundParams{Channel: channel, Key: inboundHash(k), SeenAt: ms(at)})
 			if err != nil {
 				return err
 			}
-			if n, err := res.RowsAffected(); err != nil {
-				return err
-			} else if n == 0 {
+			if n == 0 {
 				fresh = false
 			}
 		}
@@ -49,9 +44,9 @@ func (s *SQLite) ReleaseInbound(ctx context.Context, channel string, keys []stri
 		return nil
 	}
 	err := s.writeTx(ctx, func(tx *sql.Tx) error {
+		q := storedb.New(tx)
 		for _, k := range keys {
-			if _, err := tx.ExecContext(ctx,
-				`DELETE FROM inbound_seen WHERE channel = ? AND key = ?`, channel, inboundHash(k)); err != nil {
+			if err := q.ReleaseInbound(ctx, storedb.ReleaseInboundParams{Channel: channel, Key: inboundHash(k)}); err != nil {
 				return err
 			}
 		}
@@ -64,11 +59,13 @@ func (s *SQLite) ReleaseInbound(ctx context.Context, channel string, keys []stri
 }
 
 func (s *SQLite) PruneInbound(ctx context.Context, before time.Time) (int64, error) {
-	res, err := s.exec(ctx, `DELETE FROM inbound_seen WHERE seen_at < ?`, before.UnixMilli())
+	n, err := s.writeRows(func(q *storedb.Queries) (int64, error) {
+		return q.PruneInbound(ctx, before.UnixMilli())
+	})
 	if err != nil {
 		return 0, fmt.Errorf("store: prune inbound: %w", err)
 	}
-	return res.RowsAffected()
+	return n, nil
 }
 
 // inboundHash is the stored form of a dedupe key (table inbound_seen).

@@ -6,13 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
+
+	"holaclaw/internal/store/storedb"
 )
 
 var _ ConnectorStore = (*SQLite)(nil)
-
-const connectorColumns = `id, state, detail, server_name, server_version, session_id, client_id,
-	cimd_refused, auth_meta, tools, scopes, last_check, failures, token_expiry, updated_at`
 
 // PutConnector inserts or replaces the whole cache row. Empty JSON fields are
 // stored as an empty object (auth metadata) or array (tools, scopes).
@@ -29,15 +27,29 @@ func (s *SQLite) PutConnector(ctx context.Context, c Connector) error {
 	if err != nil {
 		return fmt.Errorf("store: put connector: %w", err)
 	}
-	cimd := 0
+	var cimd int64
 	if c.CIMDRefused {
 		cimd = 1
 	}
-	_, err = s.exec(ctx, `INSERT OR REPLACE INTO connectors (`+connectorColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.ID, string(c.State), c.Detail, c.ServerName, c.ServerVersion, c.SessionID, c.ClientID,
-		cimd, meta, tools, string(scopesJSON), nullTime(c.LastCheck), c.Failures,
-		nullTime(c.TokenExpiry), ms(c.UpdatedAt))
+	err = s.write(func(q *storedb.Queries) error {
+		return q.PutConnector(ctx, storedb.PutConnectorParams{
+			ID:            c.ID,
+			State:         string(c.State),
+			Detail:        c.Detail,
+			ServerName:    c.ServerName,
+			ServerVersion: c.ServerVersion,
+			SessionID:     c.SessionID,
+			ClientID:      c.ClientID,
+			CimdRefused:   cimd,
+			AuthMeta:      meta,
+			Tools:         tools,
+			Scopes:        string(scopesJSON),
+			LastCheck:     nullTime(c.LastCheck),
+			Failures:      int64(c.Failures),
+			TokenExpiry:   nullTime(c.TokenExpiry),
+			UpdatedAt:     ms(c.UpdatedAt),
+		})
+	})
 	if err != nil {
 		return fmt.Errorf("store: put connector: %w", err)
 	}
@@ -45,11 +57,14 @@ func (s *SQLite) PutConnector(ctx context.Context, c Connector) error {
 }
 
 func (s *SQLite) GetConnector(ctx context.Context, id string) (Connector, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+connectorColumns+` FROM connectors WHERE id = ?`, id)
-	c, err := scanConnector(row)
+	r, err := s.q().GetConnector(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Connector{}, ErrNotFound
 	}
+	if err != nil {
+		return Connector{}, fmt.Errorf("store: get connector: %w", err)
+	}
+	c, err := fromConnectorRow(r)
 	if err != nil {
 		return Connector{}, fmt.Errorf("store: get connector: %w", err)
 	}
@@ -57,29 +72,24 @@ func (s *SQLite) GetConnector(ctx context.Context, id string) (Connector, error)
 }
 
 func (s *SQLite) ListConnectors(ctx context.Context) ([]Connector, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+connectorColumns+` FROM connectors ORDER BY id`)
+	rows, err := s.q().ListConnectors(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("store: list connectors: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 	var out []Connector
-	for rows.Next() {
-		c, err := scanConnector(rows)
+	for _, r := range rows {
+		c, err := fromConnectorRow(r)
 		if err != nil {
 			return nil, fmt.Errorf("store: list connectors: %w", err)
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // DeleteConnector removes the row; a missing row is ErrNotFound.
 func (s *SQLite) DeleteConnector(ctx context.Context, id string) error {
-	res, err := s.exec(ctx, `DELETE FROM connectors WHERE id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("store: delete connector: %w", err)
-	}
-	n, err := res.RowsAffected()
+	n, err := s.writeRows(func(q *storedb.Queries) (int64, error) { return q.DeleteConnector(ctx, id) })
 	if err != nil {
 		return fmt.Errorf("store: delete connector: %w", err)
 	}
@@ -89,23 +99,27 @@ func (s *SQLite) DeleteConnector(ctx context.Context, id string) error {
 	return nil
 }
 
-func scanConnector(sc interface{ Scan(...any) error }) (Connector, error) {
-	var c Connector
-	var state, meta, tools, scopes string
-	var cimd int
-	var last, expiry sql.NullInt64
-	var updated int64
-	if err := sc.Scan(&c.ID, &state, &c.Detail, &c.ServerName, &c.ServerVersion, &c.SessionID,
-		&c.ClientID, &cimd, &meta, &tools, &scopes, &last, &c.Failures, &expiry, &updated); err != nil {
-		return Connector{}, err
+// fromConnectorRow maps a generated row to a Connector.
+func fromConnectorRow(r storedb.Connector) (Connector, error) {
+	c := Connector{
+		ID:            r.ID,
+		State:         ConnectorState(r.State),
+		Detail:        r.Detail,
+		ServerName:    r.ServerName,
+		ServerVersion: r.ServerVersion,
+		SessionID:     r.SessionID,
+		ClientID:      r.ClientID,
+		CIMDRefused:   r.CimdRefused == 1,
+		AuthMeta:      json.RawMessage(r.AuthMeta),
+		Tools:         json.RawMessage(r.Tools),
+		LastCheck:     timePtr(r.LastCheck),
+		Failures:      int(r.Failures),
+		TokenExpiry:   timePtr(r.TokenExpiry),
+		UpdatedAt:     fromMS(r.UpdatedAt),
 	}
-	if err := json.Unmarshal([]byte(scopes), &c.Scopes); err != nil {
+	if err := json.Unmarshal([]byte(r.Scopes), &c.Scopes); err != nil {
 		return Connector{}, fmt.Errorf("decode scopes: %w", err)
 	}
-	c.State, c.CIMDRefused = ConnectorState(state), cimd == 1
-	c.AuthMeta, c.Tools = json.RawMessage(meta), json.RawMessage(tools)
-	c.LastCheck, c.TokenExpiry = timePtr(last), timePtr(expiry)
-	c.UpdatedAt = fromMS(updated)
 	return c, nil
 }
 
@@ -115,20 +129,4 @@ func jsonOr(raw json.RawMessage, def string) string {
 		return def
 	}
 	return string(raw)
-}
-
-// nullTime stores an optional time as unix ms, nil as NULL.
-func nullTime(t *time.Time) any {
-	if t == nil {
-		return nil
-	}
-	return t.UnixMilli()
-}
-
-func timePtr(v sql.NullInt64) *time.Time {
-	if !v.Valid {
-		return nil
-	}
-	t := fromMS(v.Int64)
-	return &t
 }

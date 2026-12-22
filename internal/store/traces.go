@@ -53,17 +53,7 @@ func (s *SQLite) ListTraces(ctx context.Context, sessionID event.ID) ([]TraceSum
 	if sessionID == "" {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT trace_id, MIN(time), MAX(time), COUNT(*),
-		       COUNT(*) FILTER (WHERE type = ?), `+usageSums+`,
-		       (SELECT type FROM events AS last
-		         WHERE last.session_id = e.session_id AND last.trace_id = e.trace_id
-		         ORDER BY last.id DESC LIMIT 1)
-		  FROM events AS e
-		 WHERE e.session_id = ?
-		 GROUP BY trace_id
-		 ORDER BY MIN(time) DESC, trace_id DESC`,
-		string(event.ToolCallEvent), string(sessionID))
+	rows, err := s.db.QueryContext(ctx, listTracesSQL, string(event.ToolCallEvent), string(sessionID))
 	if err != nil {
 		return nil, fmt.Errorf("store: list traces: %w", err)
 	}
@@ -113,30 +103,22 @@ func (s *SQLite) ListTraces(ctx context.Context, sessionID event.ID) ([]TraceSum
 // handed, and it has no business being quoted in a list of what somebody
 // asked for.
 func (s *SQLite) tracePreviews(ctx context.Context, sessionID event.ID) (map[event.ID]string, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT trace_id, text FROM messages
-		 WHERE session_id = ? AND role = 'user' AND text <> ''
-		 ORDER BY id`, string(sessionID))
+	rows, err := s.q().ListTracePreviews(ctx, string(sessionID))
 	if err != nil {
 		return nil, fmt.Errorf("store: trace previews: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 	out := map[event.ID]string{}
-	for rows.Next() {
-		var traceID, text string
-		if err := rows.Scan(&traceID, &text); err != nil {
-			return nil, fmt.Errorf("store: trace previews: %w", err)
-		}
-		if traceID == "" {
+	for _, r := range rows {
+		if r.TraceID == "" {
 			continue
 		}
 		// Ordered by id, so the first row of a trace is the one that opened
 		// it and every later one is left alone.
-		if _, seen := out[event.ID(traceID)]; !seen {
-			out[event.ID(traceID)] = clipRunes(oneLineText(text), tracePreviewRunes)
+		if _, seen := out[event.ID(r.TraceID)]; !seen {
+			out[event.ID(r.TraceID)] = clipRunes(oneLineText(r.Text), tracePreviewRunes)
 		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // oneLineText flattens a message for a row: a preview is one line wide, and a
@@ -153,60 +135,6 @@ func clipRunes(s string, n int) string {
 	return string(r[:n])
 }
 
-// usageSums is event.UsageOf summed in SQL: six aggregate columns — prompt
-// tokens, completion tokens, cost, cached tokens, reasoning tokens, unpriced
-// calls — over the rows of the group whose type is in event.UsageTypes, in
-// the order usageDest scans them. The tokens are TOTALs (zero when none);
-// cost and the details are SUMs, NULL when no event reported one, so "not
-// reported" survives the sum. A completion count missing from an event falls
-// back to the browser's old output_tokens name, a missing cost_nanousd to the
-// old float cost; a value that is not a JSON number, and an attrs object that
-// is not JSON, count as not reported rather than failing the query, as they
-// do in Go. The type list is built from the
-// Go one, so the two cannot name different events; a test holds the sums to
-// the Go helper on the same events.
-var usageSums = func() string {
-	names := make([]string, 0, len(event.UsageTypes))
-	for _, t := range event.UsageTypes {
-		// Our own constants, never input: quoted here rather than bound, so
-		// the fragment can sit in any query without shifting its arguments.
-		names = append(names, "'"+strings.ReplaceAll(string(t), "'", "''")+"'")
-	}
-	counted := "type IN (" + strings.Join(names, ", ") + ")"
-	// typed is the attribute when its JSON type is one of types, NULL
-	// otherwise; num is any number. The CASEs nest because json_type fails on
-	// an attrs object that is not JSON.
-	typed := func(name, types string) string {
-		return "(CASE WHEN json_valid(attrs) THEN CASE WHEN json_type(attrs, '$." + name +
-			"') IN (" + types + ") THEN json_extract(attrs, '$." + name + "') END END)"
-	}
-	num := func(name string) string { return typed(name, "'integer', 'real'") }
-	// cost is in nano-USD and an integer, so its SUM is exact: cost_nanousd,
-	// else the legacy USD float rounded to the nano-USD (event.UsageOf).
-	legacy := num(event.AttrLegacyCost)
-	cost := "COALESCE(" + typed(event.AttrCostNanoUSD, "'integer'") +
-		", CASE WHEN " + legacy + " >= 0 THEN CAST(ROUND(" + legacy + " * 1e9) AS INTEGER) END)"
-	prompt, unpriced := num(event.AttrPromptTokens), num(event.AttrUnpricedCalls)
-	return fmt.Sprintf(`CAST(TOTAL(%s) FILTER (WHERE %s) AS INTEGER),
-		       CAST(TOTAL(COALESCE(%s, %s)) FILTER (WHERE %s) AS INTEGER),
-		       SUM(%s) FILTER (WHERE %s),
-		       CAST(SUM(%s) FILTER (WHERE %s) AS INTEGER),
-		       CAST(SUM(%s) FILTER (WHERE %s) AS INTEGER),
-		       CAST(TOTAL(CASE WHEN %s IS NOT NULL THEN %s
-		                       WHEN %s IS NOT NULL AND %s IS NULL THEN 1 ELSE 0 END) FILTER (WHERE %s) AS INTEGER)`,
-		prompt, counted,
-		num(event.AttrCompletionTokens), num(event.AttrOutputTokens), counted,
-		cost, counted,
-		num(event.AttrCachedTokens), counted,
-		num(event.AttrReasoningTokens), counted,
-		unpriced, unpriced, prompt, cost, counted)
-}()
-
-// usageDest is where a row scans the usageSums columns into u.
-func usageDest(u *event.Usage) []any {
-	return []any{&u.PromptTokens, &u.CompletionTokens, &u.Cost, &u.CachedTokens, &u.ReasoningTokens, &u.UnpricedCalls}
-}
-
 // UsageLister is implemented by backends that can total what a session's
 // model calls cost. Like TraceLister it is optional: the API leaves the
 // session totals out without it.
@@ -220,15 +148,11 @@ type UsageLister interface {
 // SessionUsage is one grouped pass over the events, keyed by session: the
 // same rule, and the same SQL, as a trace summary's usage.
 func (s *SQLite) SessionUsage(ctx context.Context, ids ...event.ID) (map[event.ID]event.Usage, error) {
-	q := `SELECT session_id, ` + usageSums + ` FROM events WHERE session_id <> ''`
 	args := make([]any, 0, len(ids))
-	if len(ids) > 0 {
-		q += ` AND session_id IN (?` + strings.Repeat(", ?", len(ids)-1) + `)`
-		for _, id := range ids {
-			args = append(args, string(id))
-		}
+	for _, id := range ids {
+		args = append(args, string(id))
 	}
-	rows, err := s.db.QueryContext(ctx, q+` GROUP BY session_id`, args...)
+	rows, err := s.db.QueryContext(ctx, sessionUsageSQL(len(ids)), args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: session usage: %w", err)
 	}

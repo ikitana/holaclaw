@@ -43,3 +43,11 @@ sql:
         <<: *go
         package: memdb
         out: internal/memory/sqlite/memdb
+  - engine: sqlite
+    schema: internal/store/migrations
+    queries: internal/store/queries
+    gen:
+      go:
+        <<: *go
+        package: storedb
+        out: internal/store/storedb

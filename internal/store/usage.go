@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"time"
+
+	"holaclaw/internal/store/storedb"
 )
 
 const usageDay = "2006-01-02"
@@ -14,9 +16,7 @@ func (s *SQLite) TakeDaily(ctx context.Context, agent, key string, at time.Time,
 	if limit < 1 {
 		return false, nil
 	}
-	res, err := s.exec(ctx, `INSERT INTO usage_daily (agent, key, day, n) VALUES (?, ?, ?, 1)
-		ON CONFLICT (agent, key, day) DO UPDATE SET n = n + 1 WHERE n < ?`,
-		agent, key, at.UTC().Format(usageDay), limit)
+	res, err := s.exec(ctx, takeDailySQL, agent, key, at.UTC().Format(usageDay), limit)
 	if err != nil {
 		return false, err
 	}
@@ -27,7 +27,7 @@ func (s *SQLite) TakeDaily(ctx context.Context, agent, key string, at time.Time,
 // ReturnDaily gives back one use taken with TakeDaily, for an operation that
 // failed before it cost anything.
 func (s *SQLite) ReturnDaily(ctx context.Context, agent, key string, at time.Time) error {
-	_, err := s.exec(ctx, `UPDATE usage_daily SET n = n - 1 WHERE agent = ? AND key = ? AND day = ? AND n > 0`,
-		agent, key, at.UTC().Format(usageDay))
-	return err
+	return s.write(func(q *storedb.Queries) error {
+		return q.ReturnDaily(ctx, storedb.ReturnDailyParams{Agent: agent, Key: key, Day: at.UTC().Format(usageDay)})
+	})
 }
