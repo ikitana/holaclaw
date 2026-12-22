@@ -848,9 +848,10 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 
 	d := diffOf(was, after)
 	*cur = after
-	if r.track.cleared(d) || len(d.Changed) > 0 || len(res.Downloads) > 0 {
-		// A field holding something new is a form getting filled in, and a
-		// file saved is what a download was for: both are progress.
+	if r.track.cleared(d) || len(d.Changed) > 0 || len(d.Toggled) > 0 || len(res.Downloads) > 0 {
+		// A field holding something new or a box ticked is a form getting
+		// filled in, and a file saved is what a download was for: all of
+		// them are progress.
 		r.progress()
 	}
 	// A step that changed nothing failed, except a wait, a scroll or a key,

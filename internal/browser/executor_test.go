@@ -1163,6 +1163,30 @@ func TestBudget(t *testing.T) {
 			t.Errorf("move budget %v", fin["move_budget"])
 		}
 	})
+	// A form made of boxes is filled in by ticking them, and nothing else
+	// on the page moves.
+	t.Run("grows on a tick", func(t *testing.T) {
+		r := newRig(t, func(o *Options) { o.MaxMoveCalls = 2; o.MoveCallCeiling = 4 })
+		off, on := false, true
+		box := func(ref, name string, checked *bool) proto.Candidate {
+			c := candidate(ref, "checkbox", name)
+			c.Checked = checked
+			return c
+		}
+		r.side.pages["https://search.example/"] = page{
+			title: "Topics",
+			cands: []proto.Candidate{box("r1", "News", &off), box("r2", "Offers", &off)},
+			text:  "Pick the topics you want to hear about. " + strings.Repeat("filler words on the page ", 40),
+		}
+		r.side.reshuffle["r1"] = []proto.Candidate{box("r1", "News", &on), box("r2", "Offers", &off)}
+		r.side.reshuffle["r2"] = []proto.Candidate{box("r1", "News", &on), box("r2", "Offers", &on)}
+		r.chat.turns = []fakeTurn{calls(clickOn(t, "r1")), calls(clickOn(t, "r2")), calls(doneWith(t, "x"))}
+
+		res := r.run(Task{})
+		if res.Outcome != OutcomeDone || res.Stats.MoveCalls != 3 {
+			t.Fatalf("got %q / %q after %d calls", res.Outcome, res.Notes, res.Stats.MoveCalls)
+		}
+	})
 }
 
 // TestStepLimitEndsTheRun: the action budget is its own limit.
@@ -1915,5 +1939,44 @@ func TestCostCountsEveryCall(t *testing.T) {
 	}
 	if res.Stats.GenerativeCall != 2 || res.Stats.DecisionCalls != 1 {
 		t.Errorf("stats %+v", res.Stats)
+	}
+}
+
+// TestTickingABoxIsAChange: a click that ticks a box changes nothing but the
+// box's own state, and the tool result says it is ticked now rather than that
+// the click did nothing. The box was shown unticked before it was clicked.
+func TestTickingABoxIsAChange(t *testing.T) {
+	r := newRig(t, nil)
+	off, on := false, true
+	box := candidate("r1", "checkbox", "Send me offers")
+	box.Checked = &off
+	ticked := box
+	ticked.Checked = &on
+	r.side.pages["https://search.example/"] = page{
+		title: "Sign up",
+		cands: []proto.Candidate{box, candidate("r2", "button", "Continue")},
+		text: "Sign up for the newsletter: tick the box if you want our offers, " +
+			"then press the button to carry on to the next step of the form.",
+	}
+	r.side.reshuffle["r1"] = []proto.Candidate{ticked, candidate("r2", "button", "Continue")}
+	r.chat.turns = []fakeTurn{
+		calls(clickOn(t, "r1")),
+		calls(doneWith(t, "x")),
+	}
+
+	if res := r.run(Task{Intent: "subscribe to the offers"}); res.Outcome != OutcomeDone {
+		t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
+	}
+	var first strings.Builder
+	for _, m := range r.chat.moveRequests()[0].Messages {
+		first.WriteString(m.Text())
+	}
+	if !strings.Contains(first.String(), `checkbox "Send me offers" (unchecked)`) {
+		t.Errorf("the box was not shown unticked before the click: %q", first.String())
+	}
+	got := toolResults(r.chat.moveRequests()[1])
+	if len(got) == 0 || strings.Contains(got[0], "nothing on the page changed") ||
+		!strings.Contains(got[0], `checkbox "Send me offers" is now checked`) {
+		t.Errorf("tool result %q", got)
 	}
 }

@@ -632,3 +632,104 @@ func TestCostIsLeftOutWhenUnknown(t *testing.T) {
 		t.Errorf("the move's cost = %v, want none", c)
 	}
 }
+
+// TestDiffSaysWhatWasToggled: a box ticked, a box unticked, a toggle button
+// pressed and a tab no longer selected are each a change of their own, said in
+// so many words, and none of them is "nothing changed".
+func TestDiffSaysWhatWasToggled(t *testing.T) {
+	yes, no := true, false
+	state := func(c proto.Candidate, checked, pressed, selected *bool) proto.Candidate {
+		c.Checked, c.Pressed, c.Selected = checked, pressed, selected
+		return c
+	}
+	obs := func(cands ...proto.Candidate) proto.Observation {
+		return proto.Observation{URL: "u", Title: "t", Candidates: cands}
+	}
+	for _, tc := range []struct {
+		name          string
+		before, after proto.Candidate
+		want          string
+	}{
+		{"tick", state(candidate("r1", "checkbox", "Terms"), &no, nil, nil),
+			state(candidate("r1", "checkbox", "Terms"), &yes, nil, nil), `checkbox "Terms" is now checked`},
+		{"untick", state(candidate("r1", "switch", "Dark mode"), &yes, nil, nil),
+			state(candidate("r1", "switch", "Dark mode"), &no, nil, nil), `switch "Dark mode" is now unchecked`},
+		{"press", state(candidate("r1", "button", "Bold"), nil, &no, nil),
+			state(candidate("r1", "button", "Bold"), nil, &yes, nil), `button "Bold" is now pressed`},
+		{"deselect", state(candidate("r1", "tab", "Prices"), nil, nil, &yes),
+			state(candidate("r1", "tab", "Prices"), nil, nil, &no), `tab "Prices" is no longer selected`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before, after := obs(tc.before), obs(tc.after)
+			if fingerprintOf(before) == fingerprintOf(after) {
+				t.Error("the fingerprint did not move")
+			}
+			d := diffOf(before, after)
+			if d.Nothing {
+				t.Fatal("the diff says nothing changed")
+			}
+			if got := d.render(); !strings.Contains(got, tc.want) || strings.Contains(got, "hold something else") {
+				t.Errorf("the diff renders %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	// Each state is compared on its own: an option that stays checked and
+	// loses its selection has only lost its selection, and a box that goes
+	// from unticked to half ticked is not said to be anything it is not.
+	for _, tc := range []struct {
+		name          string
+		before, after proto.Candidate
+		want          string
+	}{
+		{"one of two states", state(candidate("r1", "option", "Red"), &yes, nil, &yes),
+			state(candidate("r1", "option", "Red"), &yes, nil, &no), "  option \"Red\" is no longer selected\n"},
+		{"mixed", state(candidate("r1", "checkbox", "All"), &no, nil, nil),
+			state(candidate("r1", "checkbox", "All"), nil, nil, nil), "  checkbox \"All\" is now neither checked nor unchecked\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := diffOf(obs(tc.before), obs(tc.after)).render(); got != tc.want {
+				t.Errorf("the diff renders %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	// Boxes that share a role and a name are told apart by their place: the
+	// first of three rows ticked is a tick, though the last row did not move.
+	row := func(ref string, checked *bool) proto.Candidate {
+		return state(candidate(ref, "checkbox", "Select row"), checked, nil, nil)
+	}
+	d := diffOf(obs(row("r1", &no), row("r2", &no), row("r3", &no)), obs(row("r1", &yes), row("r2", &no), row("r3", &no)))
+	if got, want := d.render(), "  checkbox \"Select row\" is now checked\n"; d.Nothing || got != want {
+		t.Errorf("a tick on one of three boxes of one name renders %q, want %q", got, want)
+	}
+
+	// A box that came or went is said once, as that, not as a toggle.
+	box := state(candidate("r1", "checkbox", "Terms"), &yes, nil, nil)
+	if d := diffOf(obs(), obs(box)); len(d.Toggled) != 0 || len(d.Added) != 1 {
+		t.Errorf("an added box: %+v", d)
+	}
+}
+
+// TestToggleFlags: a box shows whether it is ticked either way, so "tick it"
+// can be told from "it is ticked already"; only the selected tab is marked.
+func TestToggleFlags(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		c    proto.Candidate
+		want string
+	}{
+		{proto.Candidate{Ref: "r1", Role: "checkbox", Name: "Terms", Checked: &yes, Focused: true},
+			`r1: checkbox "Terms" (focused, checked)`},
+		{proto.Candidate{Ref: "r1", Role: "radio", Name: "Card", Checked: &no}, `r1: radio "Card" (unchecked)`},
+		{proto.Candidate{Ref: "r1", Role: "button", Name: "Bold", Pressed: &yes}, `r1: button "Bold" (pressed)`},
+		{proto.Candidate{Ref: "r1", Role: "button", Name: "Bold", Pressed: &no}, `r1: button "Bold" (not pressed)`},
+		{proto.Candidate{Ref: "r1", Role: "tab", Name: "Prices", Selected: &yes}, `r1: tab "Prices" (selected)`},
+		{proto.Candidate{Ref: "r1", Role: "tab", Name: "Prices", Selected: &no}, `r1: tab "Prices"`},
+		{proto.Candidate{Ref: "r1", Role: "button", Name: "Go"}, `r1: button "Go"`},
+	} {
+		if got := renderCandidate(tc.c); got != tc.want {
+			t.Errorf("renderCandidate = %q, want %q", got, tc.want)
+		}
+	}
+}

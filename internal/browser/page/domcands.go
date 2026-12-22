@@ -32,6 +32,9 @@ type domElem struct {
 	// the accessibility tree reports them too, but not always, and a page that
 	// writes aria-expanded on a div the tree calls generic still means it.
 	expanded *bool
+	checked  *bool
+	pressed  *bool
+	selected *bool
 	hasPopup string
 	invalid  bool
 	required bool
@@ -491,6 +494,21 @@ func (d *docReader) flags(i int, role string, e *domElem) {
 			e.expanded = &f
 		}
 	}
+	if v, ok := d.attr(i, "aria-checked"); ok {
+		e.checked = tristate(v)
+	}
+	if v, ok := d.attr(i, "aria-pressed"); ok {
+		e.pressed = tristate(v)
+	}
+	if v, ok := d.attr(i, "aria-selected"); ok {
+		e.selected = tristate(v)
+	}
+	if d.checkable(i) {
+		// A native box's state is the live one the snapshot reads, never an
+		// attribute: the checked attribute is only how the page started it.
+		t := d.doc.Nodes.InputChecked.Has(i)
+		e.checked = &t
+	}
 	if v, ok := d.attr(i, "aria-haspopup"); ok {
 		if s := strings.ToLower(strings.TrimSpace(v)); s != "" && s != "false" {
 			e.hasPopup = s
@@ -804,6 +822,30 @@ func (d *docReader) innerTextTo(i, limit int) string {
 		}
 	}
 	return b.String()
+}
+
+// checkable reports whether the element is a native checkbox or radio button.
+func (d *docReader) checkable(i int) bool {
+	if d.tags[i] != "input" {
+		return false
+	}
+	v, _ := d.attr(i, "type")
+	t := strings.ToLower(strings.TrimSpace(v))
+	return t == "checkbox" || t == "radio"
+}
+
+// tristate reads an ARIA toggle state: "true" and "false" are a state, and
+// "mixed", "undefined" or anything else is none.
+func tristate(v string) *bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "true":
+		t := true
+		return &t
+	case "false":
+		f := false
+		return &f
+	}
+	return nil
 }
 
 // value is what an input holds, the attribute when the snapshot says nothing.

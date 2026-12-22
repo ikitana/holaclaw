@@ -550,7 +550,7 @@ func (a *attachment) collect(ctx context.Context, sessionID string, budget int, 
 		// The tree first, the DOM for what it left unsaid: a page that writes
 		// aria-expanded on an element the tree reports without a state still
 		// means it, and the tree never says which field is a secret.
-		r, readonly := axFlags(&c, n)
+		r, readonly, mixed := axFlags(&c, n)
 		if len(r) > 0 {
 			rel[n.BackendDOMNodeID] = r
 		}
@@ -560,6 +560,11 @@ func (a *attachment) collect(ctx context.Context, sessionID string, budget int, 
 			if strings.TrimSpace(desc) == "" {
 				desc = dom.desc
 			}
+		}
+		if mixed {
+			// A half-ticked native box is neither ticked nor not, whatever
+			// yes or no the DOM has for it.
+			c.Checked = nil
 		}
 		if readonly {
 			// Chromium marks a readonly input editable — the kind of control
@@ -651,9 +656,9 @@ func setDescription(c *proto.Candidate, s string) {
 
 // axFlags reads the states the accessibility tree publishes about an element.
 // It returns the nodes its error message and description point at, which are
-// read only if the page turns out to have rejected the field, and whether the
-// tree says the element is readonly.
-func axFlags(c *proto.Candidate, n *cdp.AXNode) (rel []cdp.AXRelatedNode, readonly bool) {
+// read only if the page turns out to have rejected the field, whether the
+// tree says the element is readonly, and whether it says it is half ticked.
+func axFlags(c *proto.Candidate, n *cdp.AXNode) (rel []cdp.AXRelatedNode, readonly, mixed bool) {
 	autocomplete := ""
 	settable := false
 	for i := range n.Properties {
@@ -669,6 +674,13 @@ func axFlags(c *proto.Candidate, n *cdp.AXNode) (rel []cdp.AXRelatedNode, readon
 			if b, ok := p.Value.Value.(bool); ok {
 				c.Expanded = &b
 			}
+		case "checked":
+			c.Checked = axTristate(&p.Value)
+			mixed = strings.EqualFold(strings.TrimSpace(p.Value.Text()), "mixed")
+		case "pressed":
+			c.Pressed = axTristate(&p.Value)
+		case "selected":
+			c.Selected = axTristate(&p.Value)
 		case "hasPopup":
 			if v := strings.ToLower(p.Value.Text()); v != "" && v != "false" {
 				c.HasPopup = v
@@ -708,7 +720,7 @@ func axFlags(c *proto.Candidate, n *cdp.AXNode) (rel []cdp.AXRelatedNode, readon
 	if settable && settableRoles[c.Role] {
 		c.Editable = true
 	}
-	return rel, readonly
+	return rel, readonly, mixed
 }
 
 // settableRoles are the roles whose value is a string a person types: the
@@ -731,6 +743,16 @@ func axTruthy(v *cdp.AXValue) bool {
 	return s != "" && s != "false"
 }
 
+// axTristate reads a toggle state the tree publishes as a bool on some builds
+// and as the token itself on others ("true", "false", "mixed"). Only a plain
+// yes or no is a state: "mixed" and anything else is nil.
+func axTristate(v *cdp.AXValue) *bool {
+	if b, ok := v.Value.(bool); ok {
+		return &b
+	}
+	return tristate(v.Text())
+}
+
 // mergeFlags fills from the DOM what the accessibility tree did not say. The
 // tree wins wherever it said anything — it is the page as a person's software
 // is told it — except for Secret, which only the DOM knows and which is never
@@ -741,6 +763,15 @@ func mergeFlags(c *proto.Candidate, d *domElem) {
 	}
 	if c.HasPopup == "" {
 		c.HasPopup = d.hasPopup
+	}
+	if c.Checked == nil {
+		c.Checked = d.checked
+	}
+	if c.Pressed == nil {
+		c.Pressed = d.pressed
+	}
+	if c.Selected == nil {
+		c.Selected = d.selected
 	}
 	if !c.Invalid {
 		c.Invalid = d.invalid
