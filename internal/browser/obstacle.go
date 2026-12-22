@@ -47,11 +47,11 @@ func obstacleQuestion() provider.Question {
 	return provider.Question{Type: provider.QuestionChoice, Instructions: obstacleInstructions, Criteria: crit}
 }
 
-// checked is what an obstacle check came to: whether the question was asked,
-// its answer, "" for none it could read, and the fact the move model is told,
-// "" for nothing.
+// checked is what an obstacle check came to: whether the page went on while
+// it was waited on, whether the question was asked, its answer, "" for none it
+// could read, and the fact the move model is told, "" for nothing.
 type checked struct {
-	asked        bool
+	moved, asked bool
 	choice, fact string
 }
 
@@ -59,9 +59,9 @@ type checked struct {
 // element the move acted on, the zero Candidate for none. The page is given up
 // to obstacleWait to change and go quiet, and read again around target with a
 // shortlist of max. A page that went on meanwhile is returned with no question
-// asked. Otherwise the page is returned as after had it, under the refs of the
-// new read, and while the run has checks left the decision model is asked what
-// is in the way. A decision that fails leaves the result as it was.
+// asked. Otherwise the page is returned under the refs of the new read, with
+// what after reported, and while the run has checks left the decision model is
+// asked what is in the way. A decision that fails leaves the result as it was.
 func (e *Executor) obstacle(ctx context.Context, r *run, m Move, target proto.Candidate, max int, after proto.Observation) (proto.Observation, checked, error) {
 	if r.obstacleChecks >= maxObstacleChecks {
 		return after, checked{}, nil
@@ -81,10 +81,10 @@ func (e *Executor) obstacle(ctx context.Context, r *run, m Move, target proto.Ca
 	}
 	// The sidecar serves the refs of its latest read only: from here on the
 	// page is next, with what only after reported.
-	moved := settled(after, next)
+	moved := settled(m, target, after, next)
 	after = carried(after, next)
 	if moved {
-		return after, checked{}, nil
+		return after, checked{moved: true}, nil
 	}
 
 	r.obstacleChecks++
@@ -108,16 +108,39 @@ func (e *Executor) obstacle(ctx context.Context, r *run, m Move, target proto.Ca
 	return after, checked{asked: true}, nil
 }
 
-// settled reports whether the page went on between two reads: its address,
-// its title, its elements or its dialogs. Not what it says: the sidecar
+// settled reports whether the page went on between two reads: a new address,
+// title or dialog, or a change to the element the move acted on or to what
+// belongs to it. A change anywhere else is not the move working: a carousel
+// or a clock changes by itself. A wait acts on no element, and any change to
+// the page's elements counts for it. Not what the page says: the sidecar
 // reports a status message once, on the read after it appeared, so the second
 // read of a page that did nothing says less than the first.
-func settled(after, next proto.Observation) bool {
-	quiet := func(o proto.Observation) fingerprint {
-		o.Alerts = nil
-		return fingerprintOf(o)
+func settled(m Move, target proto.Candidate, after, next proto.Observation) bool {
+	if after.URL != next.URL || after.Title != next.Title || !slices.Equal(after.Dialogs, next.Dialogs) {
+		return true
 	}
-	return quiet(after) != quiet(next)
+	if m.Action != MoveWait {
+		return near(after.Candidates, target) != near(next.Candidates, target)
+	}
+	after.Alerts, next.Alerts = nil, nil
+	return fingerprintOf(after) != fingerprintOf(next)
+}
+
+// near is the element target on a read, with the elements that belong to it,
+// as the fingerprint words them. "" when the read does not have exactly one
+// such element, or there is no target.
+func near(cands []proto.Candidate, target proto.Candidate) string {
+	el, ok := sameElement(cands, target)
+	if !ok || target.Ref == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, c := range cands {
+		if c.Ref == el.Ref || c.In == el.Ref {
+			b.WriteString(candidateMark(c))
+		}
+	}
+	return b.String()
 }
 
 // carried is next with what only the first read after the move reported: the

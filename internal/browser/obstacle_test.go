@@ -120,6 +120,53 @@ func TestAPageThatSettlesAsksNoObstacle(t *testing.T) {
 	}
 }
 
+// TestAPageThatChangesByItselfIsNotAMoveThatWorked: a carousel that moves on
+// while the browser waits is not the click working. The click still changed
+// nothing, the question is asked and counted, and the page the model is shown
+// next is the latest one. A wait is answered by any change.
+func TestAPageThatChangesByItselfIsNotAMoveThatWorked(t *testing.T) {
+	r := newRig(t, nil)
+	shopFront(r)
+	basket, slide := candidate("r1", "button", "Add to basket"), candidate("r2", "link", "Slide 2")
+	r.side.slides = []proto.Candidate{basket, slide}
+	r.dec.script = []answers{{}, {obstacle: "banner"}}
+	r.chat.turns = []fakeTurn{calls(clickOn(t, "r1")), calls(doneWith(t, "12 EUR"))}
+
+	if res := r.run(Task{}); res.Outcome != OutcomeDone {
+		t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
+	}
+	if n := r.dec.timesAsked(QuestionObstacle); n != 1 {
+		t.Fatalf("%d obstacle questions, want 1", n)
+	}
+	req := r.chat.moveRequests()[1]
+	got := toolResults(req)[0]
+	if !strings.Contains(got, "nothing on the page changed") || strings.Contains(got, "what changed") ||
+		!strings.Contains(got, "the browser says: "+obstacleBannerFact) {
+		t.Errorf("the click's result: %q", got)
+	}
+	if shown := req.Messages[len(req.Messages)-1].Text(); !strings.Contains(shown, "Slide 2") {
+		t.Errorf("the page shown next is not the latest: %q", shown)
+	}
+
+	after := proto.Observation{Candidates: []proto.Candidate{basket}}
+	next := proto.Observation{Candidates: []proto.Candidate{basket, slide}}
+	if settled(Move{Action: MoveNavigate}, proto.Candidate{}, after, next) {
+		t.Error("a navigate that led nowhere counts a change the page made by itself")
+	}
+	if !settled(Move{Action: MoveWait}, proto.Candidate{}, after, next) {
+		t.Error("a wait does not count a change to the page")
+	}
+	item := candidate("r3", "menuitem", "Gift wrap")
+	item.In = "r1"
+	under := proto.Observation{Candidates: []proto.Candidate{basket, item}}
+	if !settled(Move{Action: MoveClick}, basket, after, under) {
+		t.Error("a click does not count what appeared under its element")
+	}
+	if !settled(Move{Action: MoveClick}, basket, after, proto.Observation{}) {
+		t.Error("a click does not count its element going away")
+	}
+}
+
 // waits is a run of n wait calls and a done: a page that is not getting
 // anywhere, with no click to ask a risk about.
 func waits(t *testing.T, n int) []fakeTurn {
@@ -349,12 +396,13 @@ func TestSettledIgnoresWhatThePageSaysOnce(t *testing.T) {
 	same := proto.Observation{URL: after.URL, Candidates: []proto.Candidate{
 		candidate("g2r1", "button", "Add"), candidate("g2r2", "button", "Checkout"),
 	}}
-	if settled(after, same) {
+	click := Move{Action: MoveClick}
+	if settled(click, after.Candidates[0], after, same) {
 		t.Fatal("a read that only lost the status message counts as the page moving on")
 	}
 	moved := same
 	moved.Title = "Basket"
-	if !settled(after, moved) {
+	if !settled(click, after.Candidates[0], after, moved) {
 		t.Fatal("a new title does not count as the page moving on")
 	}
 	got := carried(after, moved)

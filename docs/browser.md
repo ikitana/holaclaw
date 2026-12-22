@@ -434,6 +434,11 @@ keeps coming back to the same pages, the page it is shown says so too.
 nothing, right after another `wait` or while the run keeps coming back to the
 same pages.
 
+The browser first gives the page up to 3 seconds to answer. A new address,
+title or dialog counts as an answer, and so does a change to the element the
+move acted on. A change elsewhere does not, since a carousel or a clock
+changes by itself. A `wait` acts on no element, so any change answers it.
+
 When the page is still as it was, the decision model is asked what is
 stopping progress: a `modal`, a `banner`, an `overlay`, the page still
 `loading`, a robot `challenge`, a `sign_in`, or `none`. The answer goes into

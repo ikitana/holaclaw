@@ -897,7 +897,12 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 		if err != nil {
 			return out, err
 		}
-		after, d = next, diffOf(was, next)
+		// What the page changed by itself meanwhile is on the page the model
+		// is shown next, and is not what the move did.
+		after = next
+		if check.moved {
+			d = diffOf(was, next)
+		}
 	}
 	*cur = after
 	if progressed() {

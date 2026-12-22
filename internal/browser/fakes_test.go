@@ -88,6 +88,9 @@ type fakeSidecar struct {
 	home string
 	// on maps a ref (or an action kind for ref-less actions) to a behaviour.
 	on map[string]*behaviour
+	// slides is the shortlist the page swaps to by itself while it is waited
+	// on for a change: a carousel that moves on.
+	slides []proto.Candidate
 	// typed is what a type action left in an element, by url and ref.
 	typed map[string]string
 	// shot is what a screenshot returns, shotErr what it fails with, and
@@ -327,6 +330,9 @@ func (f *fakeSidecar) Act(_ context.Context, _ string, a proto.Action) (proto.Ac
 	if b != nil && b.code != "" && (!b.once || !b.used) {
 		b.used = true
 		return proto.ActResult{OK: false, Code: b.code, URL: f.url}, nil
+	}
+	if a.Kind == proto.ActWait && a.Until == proto.WaitChange && f.slides != nil {
+		f.shown = f.slides
 	}
 	f.recordType(a)
 	if b == nil {

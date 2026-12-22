@@ -85,7 +85,7 @@ func fingerprintOf(o proto.Observation) fingerprint {
 	h := fnv.New64a()
 	for _, c := range o.Candidates {
 		// Write never fails on a hash.
-		_, _ = io.WriteString(h, c.Role+"\x00"+c.Name+"\x00"+c.Value+"\x00"+invalidMark(c)+"\x00"+toggleMark(c)+"\n")
+		_, _ = io.WriteString(h, candidateMark(c))
 	}
 	// What the page is saying is part of what the page is: a submit the site
 	// rejected changes no address, no title and no control, and an error
@@ -100,6 +100,12 @@ func fingerprintOf(o proto.Observation) fingerprint {
 		_, _ = io.WriteString(h, "dialog\x00"+d+"\n")
 	}
 	return fingerprint{url: o.URL, title: o.Title, cands: h.Sum64()}
+}
+
+// candidateMark is one element as the fingerprint has it: its role, name,
+// value and states.
+func candidateMark(c proto.Candidate) string {
+	return c.Role + "\x00" + c.Name + "\x00" + c.Value + "\x00" + invalidMark(c) + "\x00" + toggleMark(c) + "\n"
 }
 
 func invalidMark(c proto.Candidate) string {
