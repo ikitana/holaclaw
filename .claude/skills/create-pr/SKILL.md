@@ -61,7 +61,7 @@ nix develop -c just docs-check
 nix develop -c just gen-check
 ```
 
-`check` builds, vets, lints and runs the full test suite. `docs-check` and `gen-check` fail when `docs/reference` or `internal/api/gen` is stale: regenerate with `just docs` or `just gen`, commit the result, and run the checks again.
+`check` builds, vets, lints and runs the full test suite. `docs-check` and `gen-check` fail when `docs/reference` or the generated code (`internal/api/gen`, the `*db` query packages) is stale: regenerate with `just docs` or `just gen`, commit the result, and run the checks again.
 
 If something fails, stop and report the failure. Open the PR anyway only if the user says so, as a draft, with the failure written in the body. If the user asks to skip the checks, the body says they weren't run.
 

@@ -6,9 +6,38 @@ This project is not looking for external code contributions at this time.
 nix develop -c just check        # build, vet, lint, test
 nix develop -c just docs         # regenerate docs/reference
 nix develop -c just docs-check   # fail on drift
+nix develop -c just gen          # regenerate the API types and the query code
+nix develop -c just gen-check    # fail on drift, or on a query that does not fit the schema
 ```
 
 `docs/reference/*` is generated; do not edit it by hand.
+
+## Database queries
+
+A package keeps its SQL in `queries/*.sql`, next to the code that runs it.
+[sqlc](https://sqlc.dev) reads the migrations in `internal/store/migrations`
+as the schema, checks every query against it, and writes the Go for them in a
+`<package>db` directory. A wrong column name, argument count or result type
+fails `just gen`, not a request at run time.
+
+To add or change a query:
+
+1. Edit the `.sql` file. A query starts with `-- name: GetTask :one`: a name
+   and what it returns (`:one`, `:many`, `:exec` or `:execrows`).
+2. Run `just gen` and commit the generated files with the query. They are
+   never edited by hand.
+3. Call the generated method: `taskdb.New(db).GetTask(ctx, id)`. `db` is the
+   `*sql.DB` or the `*sql.Tx` at hand.
+
+A new migration changes the schema the queries are checked against, so run
+`just gen` after adding one too.
+
+A package is listed in `sqlc.yaml`, one block each. sqlc is a tool of the dev
+shell: the binary does not link it, and the build stays pure Go.
+
+A few statements sqlc cannot check stay in Go, in the package's
+`handwritten_sql.go`. Add to that file only when sqlc cannot express the
+statement.
 
 ## Releasing
 
