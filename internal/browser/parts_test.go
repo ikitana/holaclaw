@@ -459,17 +459,17 @@ func TestTheScreenReadIsSentNoPageText(t *testing.T) {
 // TestTheHistoryBudgetFitsTheModel: a model with a small window folds sooner,
 // and never below a quarter of the budget.
 func TestTheHistoryBudgetFitsTheModel(t *testing.T) {
-	if got := historyBudget(provider.Model{}); got != historyTokens {
+	if got := historyBudget(provider.Model{}, moveTools); got != historyTokens {
 		t.Errorf("no context: %d", got)
 	}
-	if got := historyBudget(provider.Model{Context: 65536}); got != historyTokens {
+	if got := historyBudget(provider.Model{Context: 65536}, moveTools); got != historyTokens {
 		t.Errorf("a large window: %d", got)
 	}
-	small := historyBudget(provider.Model{Context: 8192})
+	small := historyBudget(provider.Model{Context: 8192}, moveTools)
 	if small >= 8192-moveReserve || small < historyTokens/4 {
 		t.Errorf("an 8K window: %d", small)
 	}
-	if got := historyBudget(provider.Model{Context: 4096}); got != historyTokens/4 {
+	if got := historyBudget(provider.Model{Context: 4096}, moveTools); got != historyTokens/4 {
 		t.Errorf("a 4K window: %d", got)
 	}
 }

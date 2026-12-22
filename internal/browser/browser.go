@@ -72,7 +72,7 @@ type Result struct {
 // Stats is the measurement every task carries (docs/browser.md).
 type Stats struct {
 	Steps          int
-	GenerativeCall int // move calls and screen reads
+	GenerativeCall int // move calls, screen reads and looks
 	DecisionCalls  int
 	// MoveCalls is how many turns the model was asked for: the budget a run
 	// spends deciding its moves.

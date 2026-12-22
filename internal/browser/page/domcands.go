@@ -527,12 +527,17 @@ func (d *docReader) flags(i int, role string, e *domElem) {
 		// and a field that only opens a calendar would then be typed into.
 		e.editable, e.fixed = false, true
 	}
+	e.secret = d.isSecret(i)
+}
+
+// isSecret reports whether the element is a field whose contents are the
+// page's business alone: a password, or what its autocomplete names as one.
+func (d *docReader) isSecret(i int) bool {
 	if v, ok := d.attr(i, "type"); ok && strings.EqualFold(strings.TrimSpace(v), "password") {
-		e.secret = true
+		return true
 	}
-	if v, ok := d.attr(i, "autocomplete"); ok && secretAutocomplete(v) {
-		e.secret = true
-	}
+	v, ok := d.attr(i, "autocomplete")
+	return ok && secretAutocomplete(v)
 }
 
 // typing decides whether characters can be put into an element: what a person

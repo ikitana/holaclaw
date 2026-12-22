@@ -16,6 +16,7 @@ import (
 const (
 	ShotThin     = "thin"     // a page with no text, read off the screen
 	ShotReturn   = "return"   // the picture a run returns with its answer
+	ShotLook     = "look"     // what the look tool asked about
 	ShotTakeover = "takeover" // the one a chat channel gets with a takeover request
 )
 

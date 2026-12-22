@@ -323,11 +323,15 @@ is shown it.
 
 A page with almost no text, such as a direct image URL or a chart, is read
 off a screenshot when the agent has a model that can see: the `vision` role,
-or a `chat` model with `vision = true`. What it read is shown with the page,
-inside the fence. The same reading comes back each time the page is shown
-again, until the run does something to it other than wait. After that, a new
-screenshot is read, since a click can redraw a chart. Without such a model the
-page is shown as it is.
+or a `chat` model with `vision = true`. For pages that are not an image,
+but displays relevant information visually, the agents can use the `look`
+tool. 
+
+A screenshot never shows a `secret` field. Those fields are painted black on
+every screenshot the browser takes, whoever it is for: a model that reads the
+screen, the agent, or a person asked to take over. A frame from another site
+that the browser has not read yet is painted black whole. A screenshot that
+can't be masked is not taken.
 
 ### The tools
 
@@ -343,6 +347,7 @@ page is shown as it is.
 | `navigate(url)` | opens an `http` or `https` address |
 | `find(query)` | looks for elements and text anywhere on the page, the ones the shortlist leaves out included |
 | `read(from?)` | gives the page as markdown, 3 KB at a time, starting at `from` (the top by default) |
+| `look(question)` | asks what the screen shows, and gets a short answer in words. Offered only when the agent has a model that can see |
 | `done(answer, screenshot?)` | ends the run with the answer (§5) |
 | `blocked(kind)` | a `login`, a `captcha` or a `2fa` code needs a person (§7) |
 | `give_up(why)` | nothing on the site can carry out the request: `not_found`, `not_possible` or `stuck` |
@@ -427,8 +432,8 @@ keeps coming back to the same pages, the page it is shown says so too.
 model did. Only the latest page is kept in full. A page it has left shrinks to
 its address, its title and the first 300 bytes of its text. The model is told
 to write down what it needs from a page before it leaves, and its own text
-stays in the conversation. What `find` and `read` returned is dropped once
-the page changes.
+stays in the conversation. What `find`, `read` and `look` returned is dropped
+once the page changes.
 
 Past 12K tokens, the oldest turns fold into one line per call, plus the first
 300 bytes of what the model wrote in that turn. A model whose `context` is too
@@ -502,7 +507,7 @@ The rule of the whole design, and the reason it fits a small context:
 | Rules and the sidecar | facts: what is on the page, what changed, whether a box is expanded or invalid, whether the run is circling, whether a page is thin, which element a ref names now, whether a call is inside its schema and the allow-list | the DOM, the accessibility tree, the layout, the run's own history |
 | Decision model (`decide`) | judgments among things offered: what a step commits, which suggestion a box should take | a fenced state (the request, the page's address and title, the step and the element it acts on) and closed criteria; never free text back |
 | The browser's model (`plan`, else `chat`) | the tool calls, and the answer | the request, the fenced pages, its own earlier turns |
-| `vision` | what a page with no text shows | a screenshot and the request |
+| `vision` | what a page with no text shows, and what the screen shows when `look` asks | a screenshot, with the request or the question `look` asked |
 | The main agent (`chat`) | whether to browse, what to ask for, what to do with the answer | the tool's description and the compact result, tainted |
 
 Without a `decide` role, the chat model judges each click's risk, one chat
@@ -694,9 +699,10 @@ except on the stream), never a body.
   Also waits (`action: wait`, `until`, `quiet`) and `held: queued`
   (`why: another_run`) for a run waiting for the browser.
 - `browser.screenshot`: one per screenshot taken, whatever took it: `why`
-  (`thin` for a page with no text read off the screen, `return` for the one a
-  run returns, `takeover` for the one a chat channel gets with a takeover
-  request), `size` in bytes, `took_ms`, the page's `url` and `title` (absent
+  (`thin` for a page with no text read off the screen, `look` for one the
+  `look` tool asked about, `return` for the one a run returns, `takeover` for
+  the one a chat channel gets with a takeover request), `size` in bytes,
+  `took_ms`, the page's `url` and `title` (absent
   on a takeover's), and `attached` (whether it was returned to the agent).
   Never the image, nor anything read off it.
 - `browser.blocked`: `why`, one of `not_allowed`, `approval_refused`, `login`,
