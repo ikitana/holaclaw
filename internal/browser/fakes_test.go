@@ -7,6 +7,7 @@ import (
 	"html"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -87,6 +88,9 @@ type fakeSidecar struct {
 	home string
 	// on maps a ref (or an action kind for ref-less actions) to a behaviour.
 	on map[string]*behaviour
+	// slides is the shortlist the page swaps to by itself while it is waited
+	// on for a change: a carousel that moves on.
+	slides []proto.Candidate
 	// typed is what a type action left in an element, by url and ref.
 	typed map[string]string
 	// shot is what a screenshot returns, shotErr what it fails with, and
@@ -111,6 +115,12 @@ type fakeSidecar struct {
 	// been acted on, refs and all — what the real sidecar does when an element
 	// enters document order and every ref after it is minted afresh.
 	reshuffle map[string][]proto.Candidate
+	// mints says every read mints its refs afresh, as the real sidecar does:
+	// "g", the read's number and "-" before the page's own ref, and an action
+	// on a ref of an older read fails as stale. gen is the latest read's
+	// number.
+	mints bool
+	gen   int
 	// shown is that replacement, once it has happened.
 	shown []proto.Candidate
 	// grown is what those additions have added to the current page so far.
@@ -200,6 +210,9 @@ func (f *fakeSidecar) Observe(_ context.Context, _ string, req proto.ObserveRequ
 	f.maxCands = append(f.maxCands, req.MaxCandidates)
 	f.observed = append(f.observed, f.url)
 	f.around = append(f.around, req.TextAround)
+	if f.mints {
+		req.TextAround, _ = f.minted(req.TextAround)
+	}
 	p := f.pages[f.url]
 	base := p.cands
 	if f.shown != nil {
@@ -265,13 +278,33 @@ func (f *fakeSidecar) Observe(_ context.Context, _ string, req proto.ObserveRequ
 			o.Text = f.written
 		}
 	}
+	if f.mints {
+		f.gen++
+		for i := range o.Candidates {
+			o.Candidates[i].Ref = "g" + strconv.Itoa(f.gen) + "-" + o.Candidates[i].Ref
+		}
+	}
 	return o, nil
+}
+
+// minted is the page's own ref behind one a read minted, and whether that
+// read is the latest.
+func (f *fakeSidecar) minted(ref string) (string, bool) {
+	gen := "g" + strconv.Itoa(f.gen) + "-"
+	return strings.TrimPrefix(ref, gen), strings.HasPrefix(ref, gen)
 }
 
 func (f *fakeSidecar) Act(_ context.Context, _ string, a proto.Action) (proto.ActResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.acts = append(f.acts, a)
+	if f.mints && a.Ref != "" {
+		ref, current := f.minted(a.Ref)
+		if !current {
+			return proto.ActResult{OK: false, Code: proto.ErrStaleRef, URL: f.url}, nil
+		}
+		a.Ref = ref
+	}
 	key := a.Ref
 	if key == "" {
 		key = string(a.Kind)
@@ -297,6 +330,9 @@ func (f *fakeSidecar) Act(_ context.Context, _ string, a proto.Action) (proto.Ac
 	if b != nil && b.code != "" && (!b.once || !b.used) {
 		b.used = true
 		return proto.ActResult{OK: false, Code: b.code, URL: f.url}, nil
+	}
+	if a.Kind == proto.ActWait && a.Until == proto.WaitChange && f.slides != nil {
+		f.shown = f.slides
 	}
 	f.recordType(a)
 	if b == nil {
@@ -481,10 +517,12 @@ type answers struct {
 	risk string
 	// pick is which of a box's own suggestions the request meant, for the
 	// one call that offers them.
-	pick  string
-	cost  provider.NanoUSD
-	usage provider.Usage
-	set   bool
+	pick string
+	// obstacle is what stops a run getting anywhere; "" answers none.
+	obstacle string
+	cost     provider.NanoUSD
+	usage    provider.Usage
+	set      bool
 }
 
 type fakeDecider struct {
@@ -579,6 +617,13 @@ func buildAnswers(a answers, qs map[string]provider.Question) map[string]provide
 			ref = firstRef(q)
 		}
 		out[QuestionPick] = provider.Answer{Type: provider.QuestionChoice, Choice: ref}
+	}
+	if _, asked := qs[QuestionObstacle]; asked {
+		choice := a.obstacle
+		if choice == "" {
+			choice = "none"
+		}
+		out[QuestionObstacle] = provider.Answer{Type: provider.QuestionChoice, Choice: choice}
 	}
 	if _, asked := qs[QuestionRisk]; asked {
 		risk := a.risk
@@ -861,7 +906,6 @@ func (f *fakeSidecar) aroundRefs() []string {
 func containsFold(s, sub string) bool {
 	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
 }
-
 
 // calls is one scripted turn of tool calls.
 func calls(cs ...provider.ToolCall) fakeTurn { return fakeTurn{calls: cs} }

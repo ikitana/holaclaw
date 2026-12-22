@@ -22,8 +22,9 @@ without slowing the agent down.
   unchecked either: commands, writes, calls to outside services (§4);
 - reads the web, connectors or other content it shouldn't take orders from,
   and holds anything private (§5);
-- uses the browser, where it judges each click's risk in one fast call and
-  picks from the suggestions a box offers (§6).
+- uses the browser, where it judges each click's risk in one fast call,
+  picks from the suggestions a box offers, and says what blocks a stuck run
+  (§6).
 
 An agent that only chats, or whose every tool call you approve yourself,
 doesn't need one.
@@ -124,7 +125,7 @@ decide = "jev"
 |---|---|---|
 | `guard` | scores each tool call the policy doesn't settle | §4 |
 | `guard`, else `decide` | scores each untrusted tool result | §5 |
-| `decide` | judges a browser step's risk and picks a box's suggestion | §6 |
+| `decide` | judges a browser step's risk, picks a box's suggestion, and says what blocks a stuck run | §6 |
 
 `decide` accepts only a decision model. `guard` also accepts a chat model,
 which is slower and answers only allow, ask or destructive. Any other role given a
@@ -182,14 +183,16 @@ details are in [security.md §7](../security.md#7-untrusted-content).
 
 ## 6. Answer the browser's questions
 
-With the [browser](../browser.md) on, `decide` answers two narrow questions.
+With the [browser](../browser.md) on, `decide` answers three narrow questions.
 Before a click, a submit or the Enter key, it says what the step would
 commit, so a purchase asks for your approval. When a box answers what was
-typed with a list of suggestions, it picks the one the request means.
+typed with a list of suggestions, it picks the one the request means. When a
+run stops getting anywhere, it says what is in the way, such as a banner or a
+page still loading.
 
-Without it, the chat model judges the risk, one chat call per click, and the
-browser's own model picks the suggestion. `holaclaw check` warns with
-`BRW006`.
+Without it, the chat model judges the risk, one chat call per click, and what
+is in the way. The browser's own model picks the suggestion. `holaclaw check`
+warns with `BRW006`.
 
 ```toml
 # agents/main/agent.toml
@@ -265,8 +268,11 @@ A decision model on a cloud endpoint is sent, on every call:
   bytes of the call's arguments (paths, URLs, commands);
 - **as the taint scorer**: the untrusted result itself, up to 256 KiB;
 - **for the browser**: the request, the page's address and title, the step,
-  the element it acts on,
-  and the suggestions a box offers.
+  the element it acts on, and the suggestions a box offers. When a run stops
+  getting anywhere, up to 3 times a run, it is also sent the page as the
+  browser's model sees it: its elements, what its fields hold (never a
+  password field), what it says, and up to 4 KB of its text. Without a
+  `decide` role, the chat model is sent the same.
 
 Give the roles only to agents whose tool calls and pages may go to that
 provider.

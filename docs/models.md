@@ -153,7 +153,7 @@ Roles live in the agent's `agent.toml`, under `[models]`, each naming a
 | `fallback` | a second chat model, tried when the first keeps failing (§5) | chat | a failed call fails the run |
 | `summarize` | compaction: condensing the old part of a conversation ([context.md §4](context.md#4-compaction)) | chat | the `chat` model |
 | `guard` | classifies each tool call the policy doesn't settle ([security.md §6](security.md#6-the-guard-model)) | decisions or chat | the policy alone decides |
-| `decide` | the browser's narrow questions: a step's risk and which suggestion to pick ([browser.md](browser.md#6-who-decides-what)) | decisions | the `chat` model judges the risk, and the browser's model picks suggestions itself |
+| `decide` | the browser's narrow questions: a step's risk, which suggestion to pick, and what blocks a stuck run ([browser.md](browser.md#6-who-decides-what)) | decisions | the `chat` model judges the risk and what blocks a run, and the browser's model picks suggestions itself |
 | `plan` | drives the browser with tool calls; needs `tools = true` | chat | the `chat` model |
 | `vision` | describes images for a chat model without `vision` (§6), and reads the screen for the browser | chat | images are refused, unless the chat model has `vision` |
 | `transcribe` | turns audio into text (§6) | chat, on an OpenAI-compatible provider | audio is refused |

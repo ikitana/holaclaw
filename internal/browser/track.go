@@ -53,7 +53,13 @@ func newTrack() *track {
 // one the run has never been at — the plainest progress there is.
 func (t *track) observed(o proto.Observation, movesCall int) bool {
 	t.calls = movesCall
-	t.fps = append(t.fps, fingerprintOf(o))
+	fp := fingerprintOf(o)
+	if n := len(t.fps); n > 0 && t.fps[n-1] == fp && t.at[n-1] == movesCall {
+		// The same page read again on the same call, a page waited on that
+		// did not move: one reading, or the pattern of a circle is hidden.
+		return false
+	}
+	t.fps = append(t.fps, fp)
 	t.at = append(t.at, movesCall)
 	if len(t.fps) > trackedPages {
 		t.fps, t.at = t.fps[len(t.fps)-trackedPages:], t.at[len(t.at)-trackedPages:]

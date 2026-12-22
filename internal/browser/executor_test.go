@@ -495,7 +495,10 @@ func TestARiskyClickAsksForAnApproval(t *testing.T) {
 		if acts := acted(r); len(acts) != 1 || acts[0].Ref != "r1" {
 			t.Fatalf("actions %+v", acts)
 		}
-		step := r.attrs(r.typed(event.BrowserStep)[0])
+		// The click changed nothing, so the obstacle check's wait is on the
+		// timeline too: the click is the last step.
+		steps := r.typed(event.BrowserStep)
+		step := r.attrs(steps[len(steps)-1])
 		if step["risk"] != string(RiskPurchase) {
 			t.Errorf("the step does not carry the risk: %v", step)
 		}

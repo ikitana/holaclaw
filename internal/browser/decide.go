@@ -9,17 +9,19 @@ import (
 	"holaclaw/internal/provider"
 )
 
-// The decision model's two jobs (docs/browser.md): before a move that commits
-// something, what it would commit; and when a box answers what was typed with
-// a list of its own suggestions, which of them the request means. Both are
+// The decision model's three jobs (docs/browser.md): before a move that
+// commits something, what it would commit; when a box answers what was typed
+// with a list of its own suggestions, which of them the request means; and
+// when a run stops getting anywhere, what is in its way (obstacle.go). All are
 // answered against closed sets, with the guard's discipline
 // (internal/guard/decide.go): an answer that is not a member of the set the
 // executor sent is not an answer, and nothing is acted on it.
 
 // Question names.
 const (
-	QuestionRisk = "risk"
-	QuestionPick = "pick"
+	QuestionRisk     = "risk"
+	QuestionPick     = "pick"
+	QuestionObstacle = "obstacle"
 )
 
 // RefNone is the pick answer that means "none of the suggestions fits". It is
@@ -75,14 +77,13 @@ func (e *Executor) bind(ctx context.Context, r *run, m Move, obs proto.Observati
 	}
 	state := pageRule + "\n\nrequest: " + oneLine(r.task.Intent, 4000) + "\n\n" + fencePage(page.String())
 
-	ans, err := e.ask(ctx, r, state, map[string]provider.Question{QuestionRisk: riskQuestion()})
+	a, err := e.ask(ctx, r, state, QuestionRisk, riskQuestion())
 	if err != nil {
 		return bound{}, err
 	}
 	// An unreadable answer to a question that was asked is no answer at all:
 	// nothing is carried out on it.
-	a, ok := ans[QuestionRisk]
-	if !ok || a.Choice == "" {
+	if a.Choice == "" {
 		return bound{Risk: RiskNone, Invalid: true}, nil
 	}
 	k, valid := riskOf(a.Choice)
@@ -155,64 +156,68 @@ func (e *Executor) pick(ctx context.Context, r *run, obs proto.Observation, box 
 	page.WriteString(renderAlerts(obs, ""))
 	state := pageRule + "\n\nrequest: " + oneLine(r.task.Intent, 4000) + "\n\n" + fencePage(page.String())
 
-	ans, err := e.ask(ctx, r, state, map[string]provider.Question{QuestionPick: pickQuestion(opts, obs.Candidates)})
+	a, err := e.ask(ctx, r, state, QuestionPick, pickQuestion(opts, obs.Candidates))
 	if err != nil {
 		return "", err
 	}
-	choice := ans[QuestionPick].Choice
+	choice := a.Choice
 	if _, ok := candidateByRef(opts, choice); !ok {
 		return RefNone, nil
 	}
 	return choice, nil
 }
 
-// ask is one decision round trip: the decision model, or — with no `decide`
-// role — the chat model through a strict JSON prompt. Either way the answers
-// go through the same validation, because the closed sets are what makes a
-// model's text safe to act on and the backend does not change that. Without a
-// decision model only the risk question is ever asked here: a box's
-// suggestions go to the move model instead.
-func (e *Executor) ask(ctx context.Context, r *run, state string, qs map[string]provider.Question) (map[string]provider.Answer, error) {
+// ask is one decision round trip on one question: the decision model, or —
+// with no `decide` role — the chat model through a strict JSON prompt. Either
+// way the answer goes through the same validation, because the closed sets are
+// what makes a model's text safe to act on and the backend does not change
+// that. An unreadable reply is an answer with no choice. Without a decision
+// model a box's suggestions are never asked here: they go to the move model
+// instead.
+func (e *Executor) ask(ctx context.Context, r *run, state, name string, q provider.Question) (provider.Answer, error) {
 	if e.o.Decider == nil {
-		return e.askByChat(ctx, r, state)
+		return e.askByChat(ctx, r, state, name)
 	}
 	resp, err := e.o.Decider.Decide(ctx, provider.DecisionRequest{
-		Model: e.o.DecideModel, State: state, Questions: qs,
+		Model: e.o.DecideModel, State: state, Questions: map[string]provider.Question{name: q},
 	})
 	r.stats.DecisionCalls++
 	if resp != nil {
 		r.count(resp.Usage) // an invalid reply comes with its usage too
 	}
-	if err != nil {
-		return nil, err
+	if err != nil || resp == nil {
+		return provider.Answer{}, err
 	}
-	if resp == nil {
-		return map[string]provider.Answer{}, nil
-	}
-	return resp.Answers, nil
+	return resp.Answers[name], nil
 }
 
-// chatAnswer is the JSON the fallback asks for.
-type chatAnswer struct {
-	Risk string `json:"risk"`
+// fallbackSystems is the chat model's brief for each question the
+// no-decide-role fallback answers.
+var fallbackSystems = map[string]string{
+	QuestionRisk:     decideFallbackSystem,
+	QuestionObstacle: obstacleFallbackSystem,
 }
 
-// askByChat is the no-decide-role fallback for the risk question.
-func (e *Executor) askByChat(ctx context.Context, r *run, state string) (map[string]provider.Answer, error) {
-	resp, err := e.chat(ctx, e.o.ChatModel, e.o.Chat, decideFallbackSystem, decideReserve,
+// askByChat is the no-decide-role fallback: one JSON object, whose key named
+// after the question holds the choice.
+func (e *Executor) askByChat(ctx context.Context, r *run, state, name string) (provider.Answer, error) {
+	resp, err := e.chat(ctx, e.o.ChatModel, e.o.Chat, fallbackSystems[name], decideReserve,
 		provider.TextMessage(provider.RoleUser, state))
 	r.stats.DecisionCalls++
 	if err != nil {
-		return nil, err
+		return provider.Answer{}, err
 	}
 	r.count(resp.Usage)
-	var a chatAnswer
+	var a map[string]any
 	if err := json.Unmarshal([]byte(jsonObject(resp.Text)), &a); err != nil {
-		return map[string]provider.Answer{}, nil
+		return provider.Answer{}, nil
 	}
-	return map[string]provider.Answer{
-		QuestionRisk: {Type: provider.QuestionChoice, Choice: a.Risk},
-	}, nil
+	for k, v := range a {
+		if s, ok := v.(string); ok && strings.EqualFold(k, name) {
+			return provider.Answer{Type: provider.QuestionChoice, Choice: s}, nil
+		}
+	}
+	return provider.Answer{}, nil
 }
 
 // jsonObject extracts the outermost {...} of a model answer, tolerating a

@@ -385,6 +385,9 @@ func (e *Executor) loop(ctx context.Context, r *run) (Result, error) {
 					return Result{}, err
 				}
 				ev.Calls = append(ev.Calls, out.traced)
+				if out.checked {
+					ev.Checks++
+				}
 				if out.end != nil {
 					switch tc.Name {
 					case toolDone:
@@ -508,6 +511,8 @@ type callOut struct {
 	traced calledAttr
 	args   callArgs
 	move   Move
+	// checked says the call asked the obstacle question.
+	checked bool
 }
 
 // call carries out one tool call.
@@ -543,7 +548,8 @@ func (e *Executor) call(ctx context.Context, r *run, c *conv, cur *proto.Observa
 		if why == BlockCaptcha {
 			if cleared, err := e.challengeCleared(ctx, r, cur, &out); err != nil || cleared || out.end != nil {
 				return out, err
-			}		}
+			}
+		}
 		res, cont := e.person(ctx, r, why, takeovers)
 		if !cont {
 			out.end = &res
@@ -644,6 +650,7 @@ func (e *Executor) handedBack(ctx context.Context, r *run, cur *proto.Observatio
 // what changed, in fixed words around the page's own.
 func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observation, m Move, out callOut) (callOut, error) {
 	start := e.now()
+	progresses := r.progresses
 	if r.stats.Steps >= e.o.MaxSteps {
 		res := r.result(OutcomeFailed, notesSteps)
 		out.end = &res
@@ -769,7 +776,8 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 		return out, nil
 	}
 
-	after, err := e.reobserve(ctx, r, ref, wideAfter(ref, before, res))
+	wide := wideAfter(ref, before, res)
+	after, err := e.reobserve(ctx, r, ref, wide)
 	if ended(err) {
 		res := r.result(OutcomeFailed, notesTime)
 		out.end = &res
@@ -807,8 +815,8 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 				}
 			}
 			if cres.OK {
-				clicked, opened = true, true
-				next, err := e.reobserve(ctx, r, box.Ref, proto.MaxCandidates)
+				clicked, opened, wide = true, true, proto.MaxCandidates
+				next, err := e.reobserve(ctx, r, box.Ref, wide)
 				if ended(err) {
 					res := r.result(OutcomeFailed, notesTime)
 					out.end = &res
@@ -847,13 +855,6 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	}
 
 	d := diffOf(was, after)
-	*cur = after
-	if r.track.cleared(d) || len(d.Changed) > 0 || len(d.Toggled) > 0 || len(res.Downloads) > 0 {
-		// A field holding something new or a box ticked is a form getting
-		// filled in, and a file saved is what a download was for: all of
-		// them are progress.
-		r.progress()
-	}
 	// A step that changed nothing failed, except a wait, a scroll or a key,
 	// which may only move the view or the focus, a click that saved a file,
 	// and characters typed into a secret field, whose value is never read
@@ -865,10 +866,57 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	// A select may choose the option already chosen.
 	quiet := m.Action == MoveWait || m.Action == MoveScroll || m.Action == MoveKey ||
 		m.Action == MoveSelect && !clickedOpen
-	failed := clicked && d.Nothing || d.Nothing && len(res.Downloads) == 0 && !quiet && !secret
+	nothing := func() bool {
+		return clicked && d.Nothing || d.Nothing && len(res.Downloads) == 0 && !quiet && !secret
+	}
+	// A field holding something new or a box ticked is a form getting filled
+	// in, and a file saved is what a download was for: all of them are
+	// progress.
+	progressed := func() bool {
+		return r.track.cleared(d) || len(d.Changed) > 0 || len(d.Toggled) > 0 || len(res.Downloads) > 0
+	}
+	// A move that got the run nowhere: one that changed nothing, or a wait
+	// that changed nothing after another wait or on pages the run keeps
+	// coming back to. A scroll or a key may move only the view or the focus,
+	// and never counts; a move the page answered in any way does not either.
+	// The page is given time to settle, and what is in the way asked about if
+	// it did not (obstacle.go).
+	waitedAgain := m.Action == MoveWait && r.waited
+	r.waited = m.Action == MoveWait
+	stalled := m.Action == MoveWait && d.Nothing && (waitedAgain || r.track.circling())
+	var check checked
+	if r.progresses == progresses && !progressed() && !fx.busy() && (nothing() || stalled) {
+		target, _ := candidateByRef(before.Candidates, ref)
+		var next proto.Observation
+		next, check, err = e.obstacle(ctx, r, m, target, wide, after)
+		if ended(err) {
+			res := r.result(OutcomeFailed, notesTime)
+			out.end = &res
+			return out, nil
+		}
+		if err != nil {
+			return out, err
+		}
+		// What the page changed by itself meanwhile is on the page the model
+		// is shown next, and is not what the move did.
+		after = next
+		if check.moved {
+			d = diffOf(was, next)
+		}
+	}
+	*cur = after
+	if progressed() {
+		r.progress()
+	}
+	failed := nothing()
 	again := ""
 	if failed {
 		again = failedAgain(r, before, ref)
+	}
+	if check.fact != "" {
+		// What is in the way, as the decision model sees it: a fact for the
+		// move model to act on, never an action of the browser's own.
+		again += "\nthe browser says: " + check.fact
 	}
 
 	var effect, extra string
@@ -924,6 +972,7 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 		effect += "; Enter was not pressed, since the box offers a list: press it now if the request needs it"
 	}
 	out.text = describeMove(m) + ": " + effect + again + extra
+	out.checked, out.traced.Obstacle = check.asked, check.choice
 	out.changed = !d.Nothing
 
 	r.stats.Rungs[rungMove]++
