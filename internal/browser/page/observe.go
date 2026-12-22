@@ -539,7 +539,7 @@ func (a *attachment) collect(ctx context.Context, sessionID string, budget int, 
 		// The tree first, the DOM for what it left unsaid: a page that writes
 		// aria-expanded on an element the tree reports without a state still
 		// means it, and the tree never says which field is a secret.
-		r, readonly := axFlags(&c, n)
+		r, readonly, mixed := axFlags(&c, n)
 		if len(r) > 0 {
 			rel[n.BackendDOMNodeID] = r
 		}
@@ -549,6 +549,11 @@ func (a *attachment) collect(ctx context.Context, sessionID string, budget int, 
 			if strings.TrimSpace(desc) == "" {
 				desc = dom.desc
 			}
+		}
+		if mixed {
+			// A half-ticked native box is neither ticked nor not, whatever
+			// yes or no the DOM has for it.
+			c.Checked = nil
 		}
 		if readonly {
 			// Chromium marks a readonly input editable — the kind of control
@@ -640,9 +645,9 @@ func setDescription(c *proto.Candidate, s string) {
 
 // axFlags reads the states the accessibility tree publishes about an element.
 // It returns the nodes its error message and description point at, which are
-// read only if the page turns out to have rejected the field, and whether the
-// tree says the element is readonly.
-func axFlags(c *proto.Candidate, n *cdp.AXNode) (rel []cdp.AXRelatedNode, readonly bool) {
+// read only if the page turns out to have rejected the field, whether the
+// tree says the element is readonly, and whether it says it is half ticked.
+func axFlags(c *proto.Candidate, n *cdp.AXNode) (rel []cdp.AXRelatedNode, readonly, mixed bool) {
 	autocomplete := ""
 	settable := false
 	for i := range n.Properties {
@@ -660,6 +665,7 @@ func axFlags(c *proto.Candidate, n *cdp.AXNode) (rel []cdp.AXRelatedNode, readon
 			}
 		case "checked":
 			c.Checked = axTristate(&p.Value)
+			mixed = strings.EqualFold(strings.TrimSpace(p.Value.Text()), "mixed")
 		case "pressed":
 			c.Pressed = axTristate(&p.Value)
 		case "selected":
@@ -703,7 +709,7 @@ func axFlags(c *proto.Candidate, n *cdp.AXNode) (rel []cdp.AXRelatedNode, readon
 	if settable && settableRoles[c.Role] {
 		c.Editable = true
 	}
-	return rel, readonly
+	return rel, readonly, mixed
 }
 
 // settableRoles are the roles whose value is a string a person types: the

@@ -1057,6 +1057,30 @@ func TestBudget(t *testing.T) {
 			t.Errorf("move budget %v", fin["move_budget"])
 		}
 	})
+	// A form made of boxes is filled in by ticking them, and nothing else
+	// on the page moves.
+	t.Run("grows on a tick", func(t *testing.T) {
+		r := newRig(t, func(o *Options) { o.MaxMoveCalls = 2; o.MoveCallCeiling = 4 })
+		off, on := false, true
+		box := func(ref, name string, checked *bool) proto.Candidate {
+			c := candidate(ref, "checkbox", name)
+			c.Checked = checked
+			return c
+		}
+		r.side.pages["https://search.example/"] = page{
+			title: "Topics",
+			cands: []proto.Candidate{box("r1", "News", &off), box("r2", "Offers", &off)},
+			text:  "Pick the topics you want to hear about. " + strings.Repeat("filler words on the page ", 40),
+		}
+		r.side.reshuffle["r1"] = []proto.Candidate{box("r1", "News", &on), box("r2", "Offers", &off)}
+		r.side.reshuffle["r2"] = []proto.Candidate{box("r1", "News", &on), box("r2", "Offers", &on)}
+		r.chat.turns = []fakeTurn{calls(clickOn(t, "r1")), calls(clickOn(t, "r2")), calls(doneWith(t, "x"))}
+
+		res := r.run(Task{})
+		if res.Outcome != OutcomeDone || res.Stats.MoveCalls != 3 {
+			t.Fatalf("got %q / %q after %d calls", res.Outcome, res.Notes, res.Stats.MoveCalls)
+		}
+	})
 }
 
 // TestStepLimitEndsTheRun: the action budget is its own limit.

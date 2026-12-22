@@ -309,11 +309,12 @@ is shown it.
   controls are listed, so a cookie banner is dismissed before anything behind
   it is tried.
 - **Each candidate** carries what the page itself says about it: role, name,
-  value, `expanded`, `haspopup`, `invalid`, `required`, `editable` (false for
-  a read-only field), `disabled`, `focused`, `offscreen`, `description`, `in`
-  (the element it belongs to, so options nest under their combobox), `new`
-  (not on the previous observation), and `secret` for password and card
-  fields, whose value and description are never filled in.
+  value, `expanded`, `checked`, `pressed`, `selected`, `haspopup`, `invalid`,
+  `required`, `editable` (false for a read-only field), `disabled`,
+  `focused`, `offscreen`, `description`, `in` (the element it belongs to, so
+  options nest under their combobox), `new` (not on the previous
+  observation), and `secret` for password and card fields, whose value and
+  description are never filled in.
 - **Hand-cursor elements.** An element with no role and no handler, but a
   pointer cursor and a short name, a calendar's day cell say, is admitted as a
   button when it is new on the same tab and URL. It stays while it stays on
@@ -385,9 +386,9 @@ with the page's own words inside the fence:
 
 - what changed: a new address or title, a dialog that opened or closed, what
   the page now says or no longer says, a field marked invalid or no longer
-  invalid, the elements that appeared, went away or hold something else, or
-  only the page's text. The text counts only on a page short enough to be
-  shown whole;
+  invalid, a box ticked or unticked, the elements that appeared, went away
+  or hold something else, or only the page's text. The text counts only on a
+  page short enough to be shown whole;
 - the suggestion the browser picked for a box, or the suggestions to click;
 - that Enter was held back in a box that offers a list;
 - the files it saved, by name;
@@ -436,8 +437,9 @@ A `type` into such a box never submits with Enter, so the pick comes first. A
 whenever it runs out while the last progress is no more than two turns back,
 up to 25. Progress is a fact about the page, never the model's account of
 itself: an address never visited, an alert or invalid mark gone after a step,
-a field holding something new, a suggestion taken, or a file saved. A run
-that spends its budget ends `failed` and says where it stopped.
+a field holding something new, a box ticked or unticked, a suggestion taken,
+or a file saved. A run that spends its budget ends `failed` and says where it
+stopped.
 
 ## 5. The answer
 

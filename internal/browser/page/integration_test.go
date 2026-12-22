@@ -178,8 +178,8 @@ document.getElementById("order").addEventListener("click", function (e) {
 </body></html>`
 
 // togglesHTML holds the boxes a click ticks and nothing else changes: a native
-// checkbox, one ticked already, a checkbox built out of a div and a toggle
-// button. Their state is the whole of what a click on them does.
+// checkbox, one ticked already, one half ticked, a checkbox built out of a div
+// and a toggle button. Their state is the whole of what a click on them does.
 const togglesHTML = `<!doctype html><html><head><title>toggles</title></head>
 <body style="margin:0">
 <input id="offers" type="checkbox" style="position:absolute;left:20px;top:20px;width:20px;height:20px">
@@ -187,7 +187,9 @@ const togglesHTML = `<!doctype html><html><head><title>toggles</title></head>
 <input id="terms" type="checkbox" checked aria-label="Accept the terms" style="position:absolute;left:20px;top:60px;width:20px;height:20px">
 <div id="news" role="checkbox" aria-checked="false" tabindex="0" style="position:absolute;left:20px;top:100px;width:200px;height:30px">Newsletter</div>
 <button id="bold" aria-pressed="false" style="position:absolute;left:20px;top:150px;width:120px;height:30px">Bold</button>
+<input id="all" type="checkbox" aria-label="Select all" style="position:absolute;left:20px;top:200px;width:20px;height:20px">
 <script>
+document.getElementById("all").indeterminate = true;
 document.getElementById("news").addEventListener("click", function () {
   this.setAttribute("aria-checked", String(this.getAttribute("aria-checked") !== "true"));
 });

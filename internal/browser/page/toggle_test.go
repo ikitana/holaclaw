@@ -82,6 +82,10 @@ func TestCollectReadsToggleStates(t *testing.T) {
 	prices := b.el(body, "div", "role", "tab", "aria-label", "Prices", "tabindex", "0")
 	news := b.el(body, "input", "type", "checkbox", "aria-label", "News")
 	b.inputChecked(news)
+	// A native box the page set half ticked: the tree says so, and the DOM's
+	// yes or no on it is not the answer.
+	some := b.el(body, "input", "type", "checkbox", "aria-label", "Some")
+	b.inputChecked(some)
 	snap, _ := b.build()
 
 	nodes := []map[string]any{
@@ -91,6 +95,7 @@ func TestCollectReadsToggleStates(t *testing.T) {
 		axProp(axNode("button", "Bold", backendOf(bold), nil), "pressed", "true"),
 		axNode("tab", "Prices", backendOf(prices), map[string]bool{"selected": true}),
 		axNode("checkbox", "News", backendOf(news), nil),
+		axProp(axNode("checkbox", "Some", backendOf(some), nil), "checked", "mixed"),
 	}
 	got, _, _ := collectOf(t, nodes, snap, 0, 0)
 	byN := byName(got)
@@ -104,6 +109,7 @@ func TestCollectReadsToggleStates(t *testing.T) {
 		{"Bold", "unset", "true", "unset"},
 		{"Prices", "unset", "unset", "true"},
 		{"News", "true", "unset", "unset"},
+		{"Some", "unset", "unset", "unset"},
 	} {
 		c := byN[tc.name]
 		if tri(c.Checked) != tc.checked || tri(c.Pressed) != tc.pressed || tri(c.Selected) != tc.selected {
@@ -114,9 +120,9 @@ func TestCollectReadsToggleStates(t *testing.T) {
 }
 
 // The toggle states of a running page: a native checkbox, whose state no
-// attribute says, one ticked before anything was clicked, an aria-checked
-// checkbox and an aria-pressed button. A click flips each, and a second one
-// flips it back.
+// attribute says, one ticked before anything was clicked, one the page set
+// half ticked, an aria-checked checkbox and an aria-pressed button. A click
+// flips each, and a second one flips it back.
 func TestIntegrationObserveToggles(t *testing.T) {
 	e := open(t, "alpha")
 	goTo(t, e, "alpha", "/toggles")
@@ -132,6 +138,7 @@ func TestIntegrationObserveToggles(t *testing.T) {
 	obs := observe(t, e, "alpha", proto.ObserveRequest{MaxCandidates: proto.MaxCandidates})
 	want(obs, "checkbox", "Send me offers", "checked", "false")
 	want(obs, "checkbox", "Accept the terms", "checked", "true")
+	want(obs, "checkbox", "Select all", "checked", "unset")
 	want(obs, "checkbox", "Newsletter", "checked", "false")
 	want(obs, "button", "Bold", "pressed", "false")
 	if c := candidateNamed(t, obs, "button", "Bold"); c.Checked != nil {

@@ -660,6 +660,36 @@ func TestDiffSaysWhatWasToggled(t *testing.T) {
 		})
 	}
 
+	// Each state is compared on its own: an option that stays checked and
+	// loses its selection has only lost its selection, and a box that goes
+	// from unticked to half ticked is not said to be anything it is not.
+	for _, tc := range []struct {
+		name          string
+		before, after proto.Candidate
+		want          string
+	}{
+		{"one of two states", state(candidate("r1", "option", "Red"), &yes, nil, &yes),
+			state(candidate("r1", "option", "Red"), &yes, nil, &no), "  option \"Red\" is no longer selected\n"},
+		{"mixed", state(candidate("r1", "checkbox", "All"), &no, nil, nil),
+			state(candidate("r1", "checkbox", "All"), nil, nil, nil), "  checkbox \"All\" is now neither checked nor unchecked\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := diffOf(obs(tc.before), obs(tc.after)).render(); got != tc.want {
+				t.Errorf("the diff renders %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	// Boxes that share a role and a name are told apart by their place: the
+	// first of three rows ticked is a tick, though the last row did not move.
+	row := func(ref string, checked *bool) proto.Candidate {
+		return state(candidate(ref, "checkbox", "Select row"), checked, nil, nil)
+	}
+	d := diffOf(obs(row("r1", &no), row("r2", &no), row("r3", &no)), obs(row("r1", &yes), row("r2", &no), row("r3", &no)))
+	if got, want := d.render(), "  checkbox \"Select row\" is now checked\n"; d.Nothing || got != want {
+		t.Errorf("a tick on one of three boxes of one name renders %q, want %q", got, want)
+	}
+
 	// A box that came or went is said once, as that, not as a toggle.
 	box := state(candidate("r1", "checkbox", "Terms"), &yes, nil, nil)
 	if d := diffOf(obs(), obs(box)); len(d.Toggled) != 0 || len(d.Added) != 1 {
