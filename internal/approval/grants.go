@@ -4,11 +4,10 @@ import (
 	"context"
 	"fmt"
 
+	"holaclaw/internal/approval/approvaldb"
 	"holaclaw/internal/event"
 	"holaclaw/internal/tool"
 )
-
-const grantColumns = `id, agent, tool, pattern, scope, session_id, task_id, user_id, created_by, created_at`
 
 // AddGrant persists g, filling ID and CreatedAt when empty. A session or
 // always grant covers one person, so it needs a UserID.
@@ -31,9 +30,20 @@ func (s *Service) AddGrant(ctx context.Context, g tool.Grant) (tool.Grant, error
 	if g.CreatedAt.IsZero() {
 		g.CreatedAt = s.now()
 	}
-	_, err := s.exec(ctx, `INSERT INTO grants (`+grantColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		string(g.ID), g.Agent, g.Tool, g.Pattern, string(g.Scope),
-		string(g.SessionID), string(g.TaskID), string(g.UserID), string(g.CreatedBy), ms(g.CreatedAt))
+	err := s.write(func(q *approvaldb.Queries) error {
+		return q.InsertGrant(ctx, approvaldb.InsertGrantParams{
+			ID:        string(g.ID),
+			Agent:     g.Agent,
+			Tool:      g.Tool,
+			Pattern:   g.Pattern,
+			Scope:     string(g.Scope),
+			SessionID: string(g.SessionID),
+			TaskID:    string(g.TaskID),
+			UserID:    string(g.UserID),
+			CreatedBy: string(g.CreatedBy),
+			CreatedAt: ms(g.CreatedAt),
+		})
+	})
 	if err != nil {
 		return tool.Grant{}, fmt.Errorf("approval: add grant: %w", err)
 	}
@@ -42,44 +52,34 @@ func (s *Service) AddGrant(ctx context.Context, g tool.Grant) (tool.Grant, error
 
 // ListGrants returns every grant of one agent, newest first.
 func (s *Service) ListGrants(ctx context.Context, agent string) ([]tool.Grant, error) {
-	return s.queryGrants(ctx, `agent = ?`, agent)
+	return grantsFromRows(s.q().ListGrantsByAgent(ctx, agent))
 }
 
 // PersonalGrants returns the session and always grants of one person, or of
 // everyone when userID is empty, newest first: what FlushGrants would delete.
 func (s *Service) PersonalGrants(ctx context.Context, userID event.ID) ([]tool.Grant, error) {
-	where, args := sqlFragment(`scope IN ('session','always')`), []any(nil)
-	if userID != "" {
-		where, args = where+` AND user_id = ?`, []any{string(userID)}
+	if userID == "" {
+		return grantsFromRows(s.q().ListPersonalGrants(ctx))
 	}
-	return s.queryGrants(ctx, where, args...)
+	return grantsFromRows(s.q().ListPersonalGrantsByUser(ctx, string(userID)))
 }
 
-// queryGrants returns the grants that match where, newest first.
-func (s *Service) queryGrants(ctx context.Context, where sqlFragment, args ...any) ([]tool.Grant, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+grantColumns+` FROM grants WHERE `+string(where)+` ORDER BY created_at DESC, id DESC`, args...)
+// grantsFromRows maps the result of a list query.
+func grantsFromRows(rows []approvaldb.Grant, err error) ([]tool.Grant, error) {
 	if err != nil {
 		return nil, fmt.Errorf("approval: list grants: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 	var out []tool.Grant
-	for rows.Next() {
-		g, err := scanGrant(rows)
-		if err != nil {
-			return nil, fmt.Errorf("approval: list grants: %w", err)
-		}
-		out = append(out, g)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("approval: list grants: %w", err)
+	for _, r := range rows {
+		out = append(out, grantFromRow(r))
 	}
 	return out, nil
 }
 
 // RevokeGrant deletes one grant. Revoking an unknown grant is not an error.
 func (s *Service) RevokeGrant(ctx context.Context, id event.ID) error {
-	if _, err := s.exec(ctx, `DELETE FROM grants WHERE id = ?`, string(id)); err != nil {
+	err := s.write(func(q *approvaldb.Queries) error { return q.DeleteGrant(ctx, string(id)) })
+	if err != nil {
 		return fmt.Errorf("approval: revoke grant: %w", err)
 	}
 	return nil
@@ -89,15 +89,18 @@ func (s *Service) RevokeGrant(ctx context.Context, id event.ID) error {
 // everyone when userID is empty, and reports how many went. Task grants stay:
 // they belong to their task and go with it.
 func (s *Service) FlushGrants(ctx context.Context, userID event.ID) (int, error) {
-	q, args := `DELETE FROM grants WHERE scope IN ('session','always')`, []any(nil)
-	if userID != "" {
-		q, args = q+` AND user_id = ?`, []any{string(userID)}
-	}
-	res, err := s.exec(ctx, q, args...)
+	var n int64
+	err := s.write(func(q *approvaldb.Queries) (err error) {
+		if userID == "" {
+			n, err = q.DeletePersonalGrants(ctx)
+		} else {
+			n, err = q.DeletePersonalGrantsByUser(ctx, string(userID))
+		}
+		return err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("approval: flush grants: %w", err)
 	}
-	n, _ := res.RowsAffected()
 	return int(n), nil
 }
 
@@ -110,22 +113,14 @@ func (s *Service) FlushGrants(ctx context.Context, userID event.ID) (int, error)
 // match: grants only ever relax a decision, so failing closed means asking the
 // human.
 func (s *Service) MatchGrant(ctx context.Context, agent, toolName, sessionID, taskID, userID, pattern string) (tool.Grant, bool) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+grantColumns+` FROM grants
-		WHERE agent = ?1 AND tool = ?2 AND (
-			(scope = 'always' AND ?3 != '' AND user_id = ?3) OR
-			(scope = 'session' AND ?3 != '' AND user_id = ?3 AND ?4 != '' AND session_id = ?4) OR
-			(scope = 'task' AND ?5 != '' AND task_id = ?5))
-		ORDER BY created_at DESC, id DESC`,
-		agent, toolName, userID, sessionID, taskID)
+	rows, err := s.q().ListMatchingGrants(ctx, approvaldb.ListMatchingGrantsParams{
+		Agent: agent, Tool: toolName, UserID: userID, SessionID: sessionID, TaskID: taskID,
+	})
 	if err != nil {
 		return tool.Grant{}, false
 	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		g, err := scanGrant(rows)
-		if err != nil {
-			return tool.Grant{}, false
-		}
+	for _, r := range rows {
+		g := grantFromRow(r)
 		if g.Pattern != "" && !tool.MatchCommand(g.Pattern, pattern) {
 			continue
 		}
@@ -134,15 +129,18 @@ func (s *Service) MatchGrant(ctx context.Context, agent, toolName, sessionID, ta
 	return tool.Grant{}, false
 }
 
-func scanGrant(sc interface{ Scan(...any) error }) (tool.Grant, error) {
-	var g tool.Grant
-	var id, scope, session, task, user, by string
-	var created int64
-	if err := sc.Scan(&id, &g.Agent, &g.Tool, &g.Pattern, &scope, &session, &task, &user, &by, &created); err != nil {
-		return tool.Grant{}, err
+// grantFromRow maps a generated row to a Grant.
+func grantFromRow(r approvaldb.Grant) tool.Grant {
+	return tool.Grant{
+		ID:        event.ID(r.ID),
+		Agent:     r.Agent,
+		Tool:      r.Tool,
+		Pattern:   r.Pattern,
+		Scope:     tool.GrantScope(r.Scope),
+		SessionID: event.ID(r.SessionID),
+		TaskID:    event.ID(r.TaskID),
+		UserID:    event.ID(r.UserID),
+		CreatedBy: event.ID(r.CreatedBy),
+		CreatedAt: fromMS(r.CreatedAt),
 	}
-	g.ID, g.Scope = event.ID(id), tool.GrantScope(scope)
-	g.SessionID, g.TaskID, g.UserID, g.CreatedBy = event.ID(session), event.ID(task), event.ID(user), event.ID(by)
-	g.CreatedAt = fromMS(created)
-	return g, nil
 }

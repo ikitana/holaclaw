@@ -19,3 +19,11 @@ sql:
         <<: *go
         package: channeldb
         out: internal/channel/channeldb
+  - engine: sqlite
+    schema: internal/store/migrations
+    queries: internal/approval/queries
+    gen:
+      go:
+        <<: *go
+        package: approvaldb
+        out: internal/approval/approvaldb
