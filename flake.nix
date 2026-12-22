@@ -97,6 +97,10 @@
           # already on PATH via the shellHook).
           oapi-codegen
 
+          # SQL: queries/*.sql are compiled to Go and checked against the
+          # migrations (sqlc.yaml).
+          sqlc
+
           # Misc
           sqlite           # CLI to inspect the store
           just

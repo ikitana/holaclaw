@@ -30,13 +30,20 @@ check: build vet lint test
 bin:
     go build -trimpath -ldflags "-s -w" -o bin/holaclaw ./cmd/holaclaw
 
-# Regenerate API types from api/openapi.yaml.
+# Regenerate the API types from api/openapi.yaml, and the query code from
+# each package's queries/*.sql (sqlc.yaml).
 gen:
     oapi-codegen -config internal/api/gen/cfg.yaml api/openapi.yaml
+    sqlc generate
 
-# Fails when generated code is stale.
+# Fails when generated code is stale, or a query does not fit the schema.
 gen-check: gen
-    git diff --exit-code -- internal/api/gen
+    #!/usr/bin/env bash
+    set -euo pipefail
+    paths=(internal/api/gen ':(glob)internal/**/*db/*.go')
+    git diff --exit-code -- "${paths[@]}"
+    new="$(git ls-files --others --exclude-standard -- "${paths[@]}")"
+    [ -z "$new" ] || { echo "generated but not committed:"; echo "$new"; exit 1; }
 
 # Static release binaries (pure Go, no CGO).
 release version="dev":

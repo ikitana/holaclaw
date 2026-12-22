@@ -8,6 +8,7 @@ import (
 	"holaclaw/internal/event"
 	"holaclaw/internal/session"
 	"holaclaw/internal/store"
+	"holaclaw/internal/task/taskdb"
 )
 
 // maxSleep bounds how long the scheduler sleeps between checks even when the
@@ -177,8 +178,9 @@ func (s *Service) Recover(ctx context.Context) error {
 // enabled so the re-armed tasks are picked up at once.
 func (s *Service) RecoverCreator(ctx context.Context, id event.ID) error {
 	now := s.now()
-	late, err := s.query(ctx, `WHERE status = 'active' AND next_run IS NOT NULL AND next_run <= ? AND created_by = ?
-		ORDER BY next_run, id`, ms(now), string(id))
+	late, err := fromRows(s.q().ListLateTasksByCreator(ctx, taskdb.ListLateTasksByCreatorParams{
+		Now: msRef(now), CreatedBy: string(id),
+	}))
 	if err != nil {
 		return err
 	}

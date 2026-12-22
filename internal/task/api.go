@@ -14,7 +14,7 @@ import (
 
 // ListTasks returns every task, newest first.
 func (s *Service) ListTasks(ctx context.Context) ([]gen.Task, error) {
-	rows, err := s.query(ctx, `ORDER BY created_at DESC, id DESC`)
+	rows, err := fromRows(s.q().ListTasks(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -142,20 +142,8 @@ func utcPtr(t *time.Time) *time.Time {
 // grants. The daemon calls it when the user is deleted: a task must not keep
 // firing, with live grants, on behalf of someone who no longer exists.
 func (s *Service) CancelByUser(ctx context.Context, identityID event.ID) (int, error) {
-	rows, err := s.d.DB.QueryContext(ctx, `SELECT id FROM tasks WHERE created_by = ? AND status = 'active'`, string(identityID))
+	ids, err := s.q().ListActiveTaskIDsByCreator(ctx, string(identityID))
 	if err != nil {
-		return 0, err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return 0, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Close(); err != nil {
 		return 0, err
 	}
 	for _, id := range ids {
@@ -188,7 +176,7 @@ func (s *Service) ListFromTool(ctx context.Context, c tool.Call) ([]Task, error)
 	case c.UserID == "":
 		return nil, nil
 	}
-	return s.query(ctx, `WHERE status = 'active' AND created_by = ? ORDER BY created_at, id`, string(c.UserID))
+	return fromRows(s.q().ListActiveTasksByCreator(ctx, string(c.UserID)))
 }
 
 // CancelFromTool cancels a task on behalf of a running agent. A user cancels
