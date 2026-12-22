@@ -2,14 +2,12 @@ package sqlite
 
 import (
 	"context"
-	"database/sql"
 	"sort"
 	"strings"
-	"time"
 	"unicode"
 
-	"holaclaw/internal/event"
 	"holaclaw/internal/memory"
+	"holaclaw/internal/memory/sqlite/memdb"
 )
 
 // Retrieval is deterministic and calls no chat model (docs/memory.md): FTS5
@@ -92,92 +90,137 @@ func (s *Store) Search(ctx context.Context, q memory.Query) ([]memory.Hit, error
 	return s.rank(ctx, cands, limit), nil
 }
 
-// scope builds the agent + partition + layer + about filter for a query,
-// qualified with the table alias. The partition rule is not optional and
-// there is no code path that omits it.
-func scope(q memory.Query, alias string) (string, []any) {
-	a := alias
-	where := a + `agent = ? AND (` + a + `"partition" = ? OR (` + a + `layer = 'note' AND ` + a + `visibility = 'shared'))`
-	args := []any{q.Agent, q.Partition}
-	if len(q.Layers) > 0 {
-		marks := make([]string, 0, len(q.Layers))
-		for _, l := range q.Layers {
-			marks = append(marks, "?")
-			args = append(args, string(l))
+// layerNames is the layer filter of a query, as the statements bind it. No
+// layers means every layer, and picks the statement without the filter.
+func layerNames(q memory.Query) []string {
+	names := make([]string, 0, len(q.Layers))
+	for _, l := range q.Layers {
+		names = append(names, string(l))
+	}
+	return names
+}
+
+// aboutFilter is the optional filter on who an item is about: nil for none.
+func aboutFilter(q memory.Query) *string {
+	about := strings.TrimSpace(q.About)
+	if about == "" {
+		return nil
+	}
+	return &about
+}
+
+// The statements below carry the agent + partition + layer + about filter of
+// a query. The partition rule is not optional and there is no statement that
+// omits it.
+
+// recentItems lists the most recent items the query can see.
+func (s *Store) recentItems(ctx context.Context, q memory.Query) ([]memory.Item, error) {
+	layers, about := layerNames(q), aboutFilter(q)
+	var out []memory.Item
+	if len(layers) == 0 {
+		rows, err := s.q().ListRecentItems(ctx, memdb.ListRecentItemsParams{
+			Agent: q.Agent, Partition: q.Partition, About: about, K: candidateK,
+		})
+		if err != nil {
+			return nil, err
 		}
-		where += ` AND ` + a + `layer IN (` + strings.Join(marks, ",") + `)`
+		for _, r := range rows {
+			out = append(out, fromRow(itemRow(r)))
+		}
+		return out, nil
 	}
-	if about := strings.TrimSpace(q.About); about != "" {
-		where += ` AND lower(` + a + `about) = lower(?)`
-		args = append(args, about)
+	rows, err := s.listRecentItemsInLayers(ctx, q, layers)
+	if err != nil {
+		return nil, err
 	}
-	return where, args
+	for _, r := range rows {
+		out = append(out, fromRow(r))
+	}
+	return out, nil
+}
+
+// matchItems is the BM25 top-K of an FTS5 MATCH expression, best first.
+func (s *Store) matchItems(ctx context.Context, q memory.Query, match string) ([]memdb.MatchItemsRow, error) {
+	layers, about := layerNames(q), aboutFilter(q)
+	if len(layers) == 0 {
+		return s.q().MatchItems(ctx, memdb.MatchItemsParams{
+			Match: match, Agent: q.Agent, Partition: q.Partition, About: about, K: candidateK,
+		})
+	}
+	return s.matchItemsInLayers(ctx, q, match, layers)
+}
+
+// embeddedItems lists the items the query can see that have a vector of the
+// current model.
+func (s *Store) embeddedItems(ctx context.Context, q memory.Query) ([]memory.Item, error) {
+	layers, about := layerNames(q), aboutFilter(q)
+	var out []memory.Item
+	if len(layers) == 0 {
+		rows, err := s.q().ListEmbeddedItems(ctx, memdb.ListEmbeddedItemsParams{
+			Model: s.opts.EmbedModel.ID, Agent: q.Agent, Partition: q.Partition, About: about,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			out = append(out, fromRow(itemRow(r)))
+		}
+		return out, nil
+	}
+	rows, err := s.q().ListEmbeddedItemsInLayers(ctx, memdb.ListEmbeddedItemsInLayersParams{
+		Model: s.opts.EmbedModel.ID, Agent: q.Agent, Partition: q.Partition, Layers: layers, About: about,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		out = append(out, fromRow(itemRow(r)))
+	}
+	return out, nil
 }
 
 // ftsCandidates fills cands from the BM25 top-K, or from the most recent
 // items when the query is empty after sanitising.
 func (s *Store) ftsCandidates(ctx context.Context, q memory.Query, cands map[string]*candidate) error {
 	match := ftsQuery(q.Text)
-	var rows *sql.Rows
-	var err error
 	if match == "" {
-		where, args := scope(q, "")
-		rows, err = s.db.QueryContext(ctx,
-			`SELECT `+itemCols+`, 0 FROM memory_items WHERE `+where+
-				` ORDER BY created_at DESC, id DESC LIMIT ?`,
-			append(args, candidateK)...)
-	} else {
-		where, args := scope(q, "i.")
-		rows, err = s.db.QueryContext(ctx,
-			`SELECT `+prefixCols("i.")+`, bm25(memory_fts) AS score
-			   FROM memory_fts JOIN memory_items i ON i.rowid = memory_fts.rowid
-			  WHERE memory_fts MATCH ? AND `+where+
-				` ORDER BY score LIMIT ?`,
-			append(append([]any{match}, args...), candidateK)...)
-	}
-	if err != nil {
-		return err
-	}
-	defer rows.Close() //nolint:errcheck // read-only
-	for rows.Next() {
-		it, score, err := scanScored(rows)
+		items, err := s.recentItems(ctx, q)
 		if err != nil {
 			return err
 		}
-		c := &candidate{item: it, hasF: true}
-		if match != "" {
-			c.fts = -score // bm25 is negative; smaller is better
+		for _, it := range items {
+			cands[string(it.ID)] = &candidate{item: it, hasF: true}
 		}
-		cands[string(it.ID)] = c
+		return nil
 	}
-	return rows.Err()
+	rows, err := s.matchItems(ctx, q, match)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		it := fromRow(itemRow{
+			ID: r.ID, Layer: r.Layer, Text: r.Text, About: r.About, Visibility: r.Visibility,
+			Agent: r.Agent, Partition: r.Partition, UserID: r.UserID, Role: r.Role,
+			SessionID: r.SessionID, TraceID: r.TraceID, CreatedAt: r.CreatedAt, Tainted: r.Tainted,
+		})
+		// bm25 is negative; smaller is better
+		cands[string(it.ID)] = &candidate{item: it, hasF: true, fts: -r.Score}
+	}
+	return nil
 }
 
 // vecCandidates scores every visible vector of the current model in Go
 // (brute-force cosine, no CGO) and keeps the best.
 func (s *Store) vecCandidates(ctx context.Context, q memory.Query, qvec []float32, cands map[string]*candidate) error {
-	where, args := scope(q, "i.")
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+prefixCols("i.")+`, 0 FROM memory_items i
-		   JOIN memory_vectors v ON v.item_id = i.id
-		  WHERE v.model = ? AND `+where,
-		append([]any{s.opts.EmbedModel.ID}, args...)...)
+	embedded, err := s.embeddedItems(ctx, q)
 	if err != nil {
 		return err
 	}
-	defer rows.Close() //nolint:errcheck // read-only
 	items := map[string]memory.Item{}
 	var ids []string
-	for rows.Next() {
-		it, _, err := scanScored(rows)
-		if err != nil {
-			return err
-		}
+	for _, it := range embedded {
 		ids = append(ids, string(it.ID))
 		items[string(it.ID)] = it
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	vecs := s.loadVectors(ctx, ids)
 	type scored struct {
@@ -260,38 +303,4 @@ func (s *Store) rank(ctx context.Context, cands map[string]*candidate, limit int
 		hits = append(hits, memory.Hit{Item: cands[p.ID].item, Score: p.Score})
 	}
 	return hits
-}
-
-// scanScored reads an item row followed by one score column.
-func scanScored(rows *sql.Rows) (memory.Item, float64, error) {
-	var (
-		it                     memory.Item
-		id, layer, vis         string
-		agent, part, user      string
-		role, session, traceID string
-		created                int64
-		tainted                int64
-		score                  float64
-	)
-	if err := rows.Scan(&id, &layer, &it.Text, &it.About, &vis, &agent, &part,
-		&user, &role, &session, &traceID, &created, &tainted, &score); err != nil {
-		return memory.Item{}, 0, err
-	}
-	it.ID, it.Layer, it.Visibility = event.ID(id), memory.Layer(layer), memory.Visibility(vis)
-	it.Tainted = tainted != 0
-	it.Prov = memory.Provenance{
-		Agent: agent, Partition: part, UserID: event.ID(user), Role: role,
-		SessionID: event.ID(session), TraceID: event.ID(traceID),
-		Time: time.UnixMilli(created).UTC(),
-	}
-	return it, score, nil
-}
-
-// prefixCols qualifies itemCols with a table alias.
-func prefixCols(alias string) string {
-	parts := strings.Split(itemCols, ", ")
-	for i, p := range parts {
-		parts[i] = alias + p
-	}
-	return strings.Join(parts, ", ")
 }

@@ -8,6 +8,7 @@ import (
 	"math"
 
 	"holaclaw/internal/event"
+	"holaclaw/internal/memory/sqlite/memdb"
 	"holaclaw/internal/provider"
 )
 
@@ -68,14 +69,12 @@ const (
 // embedItem embeds one stored item, through the cache. The call is recorded
 // in the trace that wrote the item.
 func (s *Store) embedItem(ctx context.Context, id event.ID) {
-	var text, trace, session string
-	err := s.db.QueryRowContext(ctx, `SELECT text, trace_id, session_id FROM memory_items WHERE id = ?`,
-		string(id)).Scan(&text, &trace, &session)
+	r, err := s.q().GetItemText(ctx, string(id))
 	if err != nil {
 		return // deleted meanwhile, or the database is gone; nothing to do
 	}
-	vecs, err := s.embedTexts(ctx, []string{text},
-		embedFor{trace: event.ID(trace), session: event.ID(session), purpose: purposeItem})
+	vecs, err := s.embedTexts(ctx, []string{r.Text},
+		embedFor{trace: event.ID(r.TraceID), session: event.ID(r.SessionID), purpose: purposeItem})
 	if err != nil || len(vecs) != 1 {
 		return
 	}
@@ -162,16 +161,14 @@ func (s *Store) embedTexts(ctx context.Context, texts []string, f embedFor) ([][
 }
 
 func (s *Store) cacheGet(ctx context.Context, text string) ([]float32, bool) {
-	var blob []byte
-	var dims int
-	err := s.db.QueryRowContext(ctx,
-		`SELECT dims, vec FROM embedding_cache WHERE provider = ? AND model = ? AND hash = ?`,
-		s.opts.EmbedModel.Provider, s.opts.EmbedModel.ID, textHash(text)).Scan(&dims, &blob)
+	r, err := s.q().GetCachedEmbedding(ctx, memdb.GetCachedEmbeddingParams{
+		Provider: s.opts.EmbedModel.Provider, Model: s.opts.EmbedModel.ID, Hash: textHash(text),
+	})
 	if err != nil {
 		return nil, false
 	}
-	v := decodeVec(blob)
-	if len(v) != dims || len(v) == 0 {
+	v := decodeVec(r.Vec)
+	if int64(len(v)) != r.Dims || len(v) == 0 {
 		return nil, false
 	}
 	return v, true
@@ -183,9 +180,10 @@ func (s *Store) cachePut(ctx context.Context, text string, v []float32) {
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_, _ = s.db.ExecContext(ctx,
-		`INSERT OR REPLACE INTO embedding_cache (provider, model, hash, dims, vec, created_at) VALUES (?,?,?,?,?,?)`,
-		s.opts.EmbedModel.Provider, s.opts.EmbedModel.ID, textHash(text), len(v), encodeVec(v), s.now().UnixMilli())
+	_ = s.q().PutCachedEmbedding(ctx, memdb.PutCachedEmbeddingParams{
+		Provider: s.opts.EmbedModel.Provider, Model: s.opts.EmbedModel.ID, Hash: textHash(text),
+		Dims: int64(len(v)), Vec: encodeVec(v), CreatedAt: s.now().UnixMilli(),
+	})
 }
 
 func (s *Store) storeVector(ctx context.Context, id event.ID, v []float32) {
@@ -194,9 +192,9 @@ func (s *Store) storeVector(ctx context.Context, id event.ID, v []float32) {
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	_, _ = s.db.ExecContext(ctx,
-		`INSERT OR REPLACE INTO memory_vectors (item_id, model, dims, vec) VALUES (?,?,?,?)`,
-		string(id), s.opts.EmbedModel.ID, len(v), encodeVec(v))
+	_ = s.q().PutVector(ctx, memdb.PutVectorParams{
+		ItemID: string(id), Model: s.opts.EmbedModel.ID, Dims: int64(len(v)), Vec: encodeVec(v),
+	})
 }
 
 // Reindex re-embeds every item of the agent that has no vector for the
@@ -213,28 +211,17 @@ func (s *Store) Reindex(ctx context.Context, agent string) error {
 	// their own, so what it cost is in one place.
 	f := embedFor{trace: event.NewID(), purpose: purposeReindex}
 	for {
-		rows, err := s.db.QueryContext(ctx,
-			`SELECT i.id, i.text FROM memory_items i
-			   LEFT JOIN memory_vectors v ON v.item_id = i.id AND v.model = ?
-			  WHERE i.agent = ? AND v.item_id IS NULL
-			  ORDER BY i.id LIMIT ?`,
-			s.opts.EmbedModel.ID, agent, reindexBatch)
+		rows, err := s.q().ListPendingItems(ctx, memdb.ListPendingItemsParams{
+			Model: s.opts.EmbedModel.ID, Agent: agent, Limit: reindexBatch,
+		})
 		if err != nil {
 			return err
 		}
 		var ids []event.ID
 		var texts []string
-		for rows.Next() {
-			var id, text string
-			if err := rows.Scan(&id, &text); err != nil {
-				rows.Close() //nolint:errcheck // read-only
-				return err
-			}
-			ids = append(ids, event.ID(id))
-			texts = append(texts, text)
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return err
+		for _, r := range rows {
+			ids = append(ids, event.ID(r.ID))
+			texts = append(texts, r.Text)
 		}
 		if len(ids) == 0 {
 			return nil
@@ -255,44 +242,16 @@ func (s *Store) loadVectors(ctx context.Context, ids []string) map[string][]floa
 	if !s.embeds() || len(ids) == 0 {
 		return out
 	}
-	q := `SELECT item_id, dims, vec FROM memory_vectors WHERE model = ? AND item_id IN (` +
-		placeholders(len(ids)) + `)`
-	args := make([]any, 0, len(ids)+1)
-	args = append(args, s.opts.EmbedModel.ID)
-	for _, id := range ids {
-		args = append(args, id)
-	}
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.q().ListVectors(ctx, memdb.ListVectorsParams{Model: s.opts.EmbedModel.ID, ItemIds: ids})
 	if err != nil {
 		return out
 	}
-	defer rows.Close() //nolint:errcheck // read-only
-	for rows.Next() {
-		var id string
-		var dims int
-		var blob []byte
-		if err := rows.Scan(&id, &dims, &blob); err != nil {
-			return out
-		}
-		if v := decodeVec(blob); len(v) == dims && len(v) > 0 {
-			out[id] = v
+	for _, r := range rows {
+		if v := decodeVec(r.Vec); int64(len(v)) == r.Dims && len(v) > 0 {
+			out[r.ItemID] = v
 		}
 	}
 	return out
-}
-
-func placeholders(n int) string {
-	if n <= 0 {
-		return ""
-	}
-	b := make([]byte, 0, n*2-1)
-	for i := 0; i < n; i++ {
-		if i > 0 {
-			b = append(b, ',')
-		}
-		b = append(b, '?')
-	}
-	return string(b)
 }
 
 // encodeVec writes float32s little-endian, as the schema documents.

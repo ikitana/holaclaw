@@ -35,3 +35,11 @@ sql:
         <<: *go
         package: authdb
         out: internal/auth/authdb
+  - engine: sqlite
+    schema: internal/store/migrations
+    queries: internal/memory/sqlite/queries
+    gen:
+      go:
+        <<: *go
+        package: memdb
+        out: internal/memory/sqlite/memdb

@@ -22,6 +22,7 @@ import (
 
 	"holaclaw/internal/event"
 	"holaclaw/internal/memory"
+	"holaclaw/internal/memory/sqlite/memdb"
 	"holaclaw/internal/provider"
 	"holaclaw/internal/tokens"
 )
@@ -166,6 +167,10 @@ func (s *Store) embeds() bool { return s.opts.Embedder != nil && s.opts.EmbedMod
 
 func (s *Store) now() time.Time { return s.opts.Now().UTC() }
 
+// The statements are in queries/*.sql. sqlc checks them against the
+// migrations and generates memdb from them (`just gen`).
+func (s *Store) q() *memdb.Queries { return memdb.New(s.db) }
+
 // Write stores an item and enqueues its embedding. Provenance comes from the
 // caller's trusted state; nothing here is model-settable.
 func (s *Store) Write(ctx context.Context, it memory.Item) (event.ID, error) {
@@ -199,10 +204,9 @@ func (s *Store) Write(ctx context.Context, it memory.Item) (event.ID, error) {
 	defer s.writeMu.Unlock()
 
 	if it.Layer == memory.LayerRecall {
-		var existing string
-		err := s.db.QueryRowContext(ctx,
-			`SELECT id FROM memory_items WHERE agent = ? AND "partition" = ? AND layer = 'recall' AND source_hash = ?`,
-			it.Prov.Agent, it.Prov.Partition, hash).Scan(&existing)
+		existing, err := s.q().GetRecallIDByHash(ctx, memdb.GetRecallIDByHashParams{
+			Agent: it.Prov.Agent, Partition: it.Prov.Partition, SourceHash: hash,
+		})
 		switch {
 		case err == nil:
 			return event.ID(existing), nil // already ingested
@@ -215,13 +219,23 @@ func (s *Store) Write(ctx context.Context, it memory.Item) (event.ID, error) {
 	}
 
 	id := event.NewIDAt(when)
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO memory_items
-		   (id, agent, layer, text, about, visibility, "partition", user_id, role, session_id, trace_id, created_at, tokens, source_hash, tainted)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		string(id), it.Prov.Agent, string(it.Layer), it.Text, it.About, string(vis),
-		it.Prov.Partition, string(it.Prov.UserID), it.Prov.Role, string(it.Prov.SessionID),
-		string(it.Prov.TraceID), when.UnixMilli(), nTokens, hash, boolInt(it.Tainted))
+	err := s.q().InsertItem(ctx, memdb.InsertItemParams{
+		ID:         string(id),
+		Agent:      it.Prov.Agent,
+		Layer:      string(it.Layer),
+		Text:       it.Text,
+		About:      it.About,
+		Visibility: string(vis),
+		Partition:  it.Prov.Partition,
+		UserID:     string(it.Prov.UserID),
+		Role:       it.Prov.Role,
+		SessionID:  string(it.Prov.SessionID),
+		TraceID:    string(it.Prov.TraceID),
+		CreatedAt:  when.UnixMilli(),
+		Tokens:     int64(nTokens),
+		SourceHash: hash,
+		Tainted:    boolInt(it.Tainted),
+	})
 	if err != nil {
 		return "", fmt.Errorf("memory: write: %w", err)
 	}
@@ -233,13 +247,11 @@ func (s *Store) Write(ctx context.Context, it memory.Item) (event.ID, error) {
 // agent over its budget, so the caller consolidates instead of growing the
 // prompt.
 func (s *Store) checkBudget(ctx context.Context, agent string, add int) error {
-	var used int
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(tokens),0) FROM memory_items WHERE agent = ? AND layer = 'note'`,
-		agent).Scan(&used); err != nil {
+	sum, err := s.q().SumNoteTokens(ctx, agent)
+	if err != nil {
 		return err
 	}
-	if used+add > s.opts.NoteBudgetTokens {
+	if used := int(sum); used+add > s.opts.NoteBudgetTokens {
 		return fmt.Errorf("%w (%d + %d > %d tokens)", memory.ErrBudget, used, add, s.opts.NoteBudgetTokens)
 	}
 	return nil
@@ -271,14 +283,14 @@ func (s *Store) Get(ctx context.Context, agent, partition string, id event.ID) (
 	if err := checkScope(agent, partition); err != nil {
 		return memory.Item{}, err
 	}
-	row := s.db.QueryRowContext(ctx,
-		`SELECT `+itemCols+` FROM memory_items WHERE id = ? AND agent = ? AND (`+visibleSQL+`)`,
-		string(id), agent, partition)
-	it, _, err := scanItem(row)
-	if errors.Is(err, sql.ErrNoRows) {
+	r, err := s.q().GetVisibleItem(ctx, memdb.GetVisibleItemParams{ID: string(id), Agent: agent, Partition: partition})
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
 		return memory.Item{}, memory.ErrNotFound
+	case err != nil:
+		return memory.Item{}, err
 	}
-	return it, err
+	return fromRow(r), nil
 }
 
 // Forget deletes one item with its vector (cascade) and its FTS row
@@ -289,15 +301,9 @@ func (s *Store) Forget(ctx context.Context, agent, partition string, id event.ID
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	res, err := s.db.ExecContext(ctx,
-		`DELETE FROM memory_items WHERE id = ? AND agent = ? AND (`+visibleSQL+`)`,
-		string(id), agent, partition)
+	n, err := s.q().DeleteVisibleItem(ctx, memdb.DeleteVisibleItemParams{ID: string(id), Agent: agent, Partition: partition})
 	if err != nil {
 		return fmt.Errorf("memory: forget: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
 	}
 	if n == 0 {
 		return memory.ErrNotFound
@@ -309,82 +315,59 @@ func (s *Store) Forget(ctx context.Context, agent, partition string, id event.ID
 // that is down: retrieval degrades to FTS, but never silently.
 func (s *Store) Status(ctx context.Context, agent string) (memory.Status, error) {
 	st := memory.Status{NoteBudget: s.opts.NoteBudgetTokens}
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT layer, COUNT(*), COALESCE(SUM(tokens),0) FROM memory_items WHERE agent = ? GROUP BY layer`, agent)
+	rows, err := s.q().CountItemsByLayer(ctx, agent)
 	if err != nil {
 		return st, err
 	}
-	defer rows.Close() //nolint:errcheck // read-only
-	for rows.Next() {
-		var layer string
-		var n, tok int
-		if err := rows.Scan(&layer, &n, &tok); err != nil {
-			return st, err
-		}
-		if memory.Layer(layer) == memory.LayerNote {
-			st.Notes, st.NoteTokens = n, tok
+	for _, r := range rows {
+		if memory.Layer(r.Layer) == memory.LayerNote {
+			st.Notes, st.NoteTokens = int(r.Items), int(r.Tokens)
 		} else {
-			st.Recall = n
+			st.Recall = int(r.Items)
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return st, err
 	}
 	if s.embeds() {
 		st.EmbedModel = s.opts.EmbedModel.ID
-		if err := s.db.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM memory_items i
-			   LEFT JOIN memory_vectors v ON v.item_id = i.id AND v.model = ?
-			  WHERE i.agent = ? AND v.item_id IS NULL`,
-			s.opts.EmbedModel.ID, agent).Scan(&st.PendingEmbeddings); err != nil {
+		n, err := s.q().CountPendingItems(ctx, memdb.CountPendingItemsParams{Model: s.opts.EmbedModel.ID, Agent: agent})
+		if err != nil {
 			return st, err
 		}
+		st.PendingEmbeddings = int(n)
 	}
 	s.mu.Lock()
 	st.EmbedError, st.EmbedDims = s.embedErr, s.lastDims
 	s.mu.Unlock()
 	if st.EmbedDims == 0 && s.embeds() {
 		// Fall back to what is stored for the current model.
-		_ = s.db.QueryRowContext(ctx,
-			`SELECT dims FROM memory_vectors WHERE model = ? LIMIT 1`, s.opts.EmbedModel.ID).Scan(&st.EmbedDims)
+		if dims, err := s.q().GetVectorDims(ctx, s.opts.EmbedModel.ID); err == nil {
+			st.EmbedDims = int(dims)
+		}
 	}
 	return st, nil
 }
 
-// itemCols is the column list every item scan uses.
-const itemCols = `id, layer, text, about, visibility, agent, "partition", user_id, role, session_id, trace_id, created_at, tainted`
+// itemRow is the column list every item query selects. sqlc names one row
+// type per query; they are the same struct, so each converts to this one.
+type itemRow = memdb.GetVisibleItemRow
 
-// visibleSQL is the one partition rule: an item is readable from its own
-// partition, and a shared note is readable from every partition of the agent.
-// Every read path interpolates exactly this string with the partition bound
-// as a parameter.
-const visibleSQL = `"partition" = ? OR (layer = 'note' AND visibility = 'shared')`
-
-type scanner interface{ Scan(dest ...any) error }
-
-func scanItem(sc scanner) (memory.Item, time.Time, error) {
-	var (
-		it                    memory.Item
-		id, layer, vis        string
-		agent, part, user     string
-		role, session, traceI string
-		created               int64
-		tainted               int64
-	)
-	if err := sc.Scan(&id, &layer, &it.Text, &it.About, &vis, &agent, &part, &user, &role, &session, &traceI, &created, &tainted); err != nil {
-		return memory.Item{}, time.Time{}, err
+// fromRow maps a generated row to an Item.
+func fromRow(r itemRow) memory.Item {
+	return memory.Item{
+		ID:         event.ID(r.ID),
+		Layer:      memory.Layer(r.Layer),
+		Text:       r.Text,
+		About:      r.About,
+		Visibility: memory.Visibility(r.Visibility),
+		Tainted:    r.Tainted != 0,
+		Prov: memory.Provenance{
+			Agent: r.Agent, Partition: r.Partition, UserID: event.ID(r.UserID), Role: r.Role,
+			SessionID: event.ID(r.SessionID), TraceID: event.ID(r.TraceID),
+			Time: time.UnixMilli(r.CreatedAt).UTC(),
+		},
 	}
-	t := time.UnixMilli(created).UTC()
-	it.ID, it.Layer, it.Visibility = event.ID(id), memory.Layer(layer), memory.Visibility(vis)
-	it.Tainted = tainted != 0
-	it.Prov = memory.Provenance{
-		Agent: agent, Partition: part, UserID: event.ID(user), Role: role,
-		SessionID: event.ID(session), TraceID: event.ID(traceI), Time: t,
-	}
-	return it, t, nil
 }
 
-func boolInt(b bool) int {
+func boolInt(b bool) int64 {
 	if b {
 		return 1
 	}
@@ -420,12 +403,11 @@ func (s *Store) ForgetSession(ctx context.Context, sessionID event.ID) (int64, e
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	res, err := s.db.ExecContext(ctx,
-		`DELETE FROM memory_items WHERE session_id = ? AND layer = 'recall'`, string(sessionID))
+	n, err := s.q().DeleteSessionRecall(ctx, string(sessionID))
 	if err != nil {
 		return 0, fmt.Errorf("memory: forget session: %w", err)
 	}
-	return res.RowsAffected()
+	return n, nil
 }
 
 // ForgetPartition removes a person's own memory: every recall row and every
@@ -438,13 +420,11 @@ func (s *Store) ForgetPartition(ctx context.Context, partition string) (int64, e
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	res, err := s.db.ExecContext(ctx,
-		`DELETE FROM memory_items WHERE "partition" = ? AND NOT (layer = 'note' AND visibility = 'shared')`,
-		partition)
+	n, err := s.q().DeletePartitionItems(ctx, partition)
 	if err != nil {
 		return 0, fmt.Errorf("memory: forget partition: %w", err)
 	}
-	return res.RowsAffected()
+	return n, nil
 }
 
 // Partitions enumerates the memory spaces one agent holds, newest written
@@ -456,35 +436,18 @@ func (s *Store) Partitions(ctx context.Context, agent string) ([]memory.Partitio
 	if strings.TrimSpace(agent) == "" {
 		return nil, &ProvenanceError{Field: "agent"}
 	}
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT "partition",
-		        COUNT(*) FILTER (WHERE layer = 'note')   AS notes,
-		        COUNT(*) FILTER (WHERE layer = 'recall') AS recall,
-		        MAX(created_at)                          AS last_written
-		   FROM memory_items
-		  WHERE agent = ?
-		  GROUP BY "partition"
-		  ORDER BY last_written DESC, "partition"`, agent)
+	rows, err := s.q().ListPartitions(ctx, agent)
 	if err != nil {
 		return nil, fmt.Errorf("memory: partitions: %w", err)
 	}
-	defer rows.Close() //nolint:errcheck // read-only
 	// Never nil: an agent nobody has written for has no partitions, which is
 	// an empty list and not an absent one.
 	out := []memory.Partition{}
-	for rows.Next() {
-		var p memory.Partition
-		var last sql.NullInt64
-		if err := rows.Scan(&p.Name, &p.Notes, &p.Recall, &last); err != nil {
-			return nil, err
-		}
-		if last.Valid {
-			p.LastWritten = time.UnixMilli(last.Int64).UTC()
-		}
-		out = append(out, p)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	for _, r := range rows {
+		out = append(out, memory.Partition{
+			Name: r.Partition, Notes: int(r.Notes), Recall: int(r.Recall),
+			LastWritten: time.UnixMilli(r.LastWritten).UTC(),
+		})
 	}
 	return out, nil
 }
