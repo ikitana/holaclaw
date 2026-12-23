@@ -57,3 +57,26 @@ func TestDEP001(t *testing.T) {
 		}
 	})
 }
+
+// @Deprecated DEP002: delete with the rule.
+func TestDEP002(t *testing.T) {
+	cfg := minimalConfig()
+	if fs := dep002Rule().Run(context.Background(), &Input{Config: cfg}); len(fs) != 0 {
+		t.Fatalf("unset: findings = %v, want none", fs)
+	}
+	a := cfg.Agents["main"]
+	a.Limits.ReplyReserve = 4096
+	cfg.Agents["main"] = a
+	fs := dep002Rule().Run(context.Background(), &Input{Config: cfg})
+	if len(fs) != 1 || fs[0].ID != "DEP002" || fs[0].Severity != SeverityWarning ||
+		fs[0].Key != "limits.reply_reserve" || fs[0].File != "agents/main/agent.toml" {
+		t.Fatalf("findings = %+v", fs)
+	}
+	if want := "models." + a.Models.Chat + ".max_output"; !strings.Contains(fs[0].Fix, want) ||
+		!strings.Contains(fs[0].Message, "4096") {
+		t.Errorf("finding = %+v, want the value and %s", fs[0], want)
+	}
+	if fs := dep002Rule().Run(context.Background(), &Input{}); fs != nil {
+		t.Fatalf("no config: findings = %v", fs)
+	}
+}

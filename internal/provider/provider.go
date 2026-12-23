@@ -21,6 +21,7 @@ type Model struct {
 	Provider      string        // provider instance name
 	ID            string        // id on the wire, e.g. "gemma4:e2b"
 	Context       int           // context window in tokens
+	MaxOutput     int           // most tokens one reply may have; 0 = the server's own limit
 	Tools         bool          // supports native tool calling
 	Vision        bool          // accepts image parts
 	Strict        bool          // promote text-leaked tool calls (off until measured)
@@ -107,7 +108,7 @@ type Request struct {
 	System    string
 	Messages  []Message
 	Tools     []ToolSpec
-	MaxTokens int    // reply reserve; 0 = unset (some transports forbid it)
+	MaxTokens int    // most tokens the reply may have; 0 = unset, and the server's limit applies
 	SessionID string // opaque, for transports that want a session header
 	// Reasoning bounds how much a reasoning model may think before it
 	// answers; "" leaves the model's default. Transports that cannot express

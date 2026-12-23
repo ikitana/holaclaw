@@ -110,6 +110,7 @@ provider       = "openrouter"      # required: a [providers.<name>]
 id             = "vendor/model"    # required: the id the endpoint knows
 api            = "chat"            # "chat" (the default), "decisions" or "images"
 context        = 128000            # required for a chat model: the window in tokens
+max_output     = 16000             # optional: the most tokens one reply may have
 tools          = true              # it calls tools natively
 vision         = true              # it reads images
 reasoning      = "low"             # optional: the reasoning effort of every call
@@ -127,6 +128,11 @@ url            = "https://…"       # required for a decisions model: its endpo
   ([context.md](context.md)). Set it to what the endpoint really serves: for
   Ollama or llama.cpp, the context the runtime allocated, not the model's
   advertised maximum.
+- **`max_output`** is the most tokens one reply of the model may have, its
+  reasoning and the arguments of its tool calls included. Without it,
+  HolaClaw sends no limit, and a reply can use all the room the window has
+  left ([context.md §1](context.md#1-concepts)). A model on a ChatGPT
+  subscription ignores it, because that API takes no limit.
 - **`tools`** must be `true` for the agent to use tools: a model without it is
   sent no tool schemas.
 - **`vision`** declares that the model takes image parts. A chat model with
@@ -190,6 +196,17 @@ model, so that a small local one works too.
   event (`reason: text_leak`), and one nudge to make the call properly. With
   `strict = true`, a single leaked call is promoted to a real one instead:
   turn it on only for a model you have seen do this with well-formed calls.
+- **A tool call cut off at the output limit is never run.** A reply ends
+  early when it reaches the model's `max_output`, the server's own limit or
+  the end of the window, and the arguments of a tool call count
+  ([context.md §1](context.md#1-concepts)). When the window was nearly full,
+  the session is compacted and the step is made again
+  ([context.md §4](context.md#4-compaction)). Otherwise the call is dropped,
+  with a `tool.rejected` event (`reason: truncated`). The model is told that
+  the call did not run and to send less in one call, such as a long file
+  written in parts. If the next call is cut off too, the model loses the
+  tools for the turn and is asked to tell the person what happened. It never
+  answers as if the call had run.
 - **Reasoning is scrubbed.** `<think>`, `<thinking>`, `<reasoning>`,
   `<thought>` and `<reflection>` blocks are removed from the stream before
   anyone sees them, even when a tag is split across chunks. `thinking_tags`

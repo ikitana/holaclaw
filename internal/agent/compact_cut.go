@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"slices"
 	"strings"
 
 	"holaclaw/internal/event"
@@ -66,6 +67,17 @@ func position(m event.Message) event.ID {
 // it therefore always contains the last user turn and everything after it.
 // The smallest such tail is taken, because it reclaims the most.
 //
+// turn is the index of the message that started the running turn: -1 when it
+// is before msgs, and len(msgs) when no turn runs. A user message after it
+// came in while the turn ran (a reaction, room chatter), so it never opens
+// the tail: the turn's own work would be summarised with its question.
+//
+// maxTail, when it is not 0, is the most tokens that tail may have. A running
+// turn larger than that is cut inside: the tail is then its newest groups,
+// from any group and not only from a user message, and the summary covers
+// the start of the turn. With no boundary at a user message, the cut is
+// inside the turn too.
+//
 // The summary is stored with the position of the last summarised message plus
 // one as its id (and so its position), so it sorts after everything summarised
 // and before everything kept. That only works while the two positions differ
@@ -74,8 +86,21 @@ func position(m event.Message) event.ID {
 //
 // cut is the index of the first kept message; ok is false when no boundary
 // leaves anything to summarise.
-func chooseCut(msgs []event.Message, items []built) (cut int, summaryID event.ID, ok bool) {
+func chooseCut(msgs []event.Message, items []built, turn, maxTail int) (cut int, summaryID event.ID, ok bool) {
 	gs := groupMessages(items)
+	cut, summaryID, tail, ok := cutAt(msgs, gs, func(g group, at int) bool { return g.hasUser && at <= turn })
+	if maxTail > 0 && (!ok || tail > maxTail) {
+		if c, id, _, inside := cutAt(msgs, gs, func(group, int) bool { return true }); inside {
+			return c, id, true
+		}
+	}
+	return cut, summaryID, ok
+}
+
+// cutAt is chooseCut over the groups that may open the tail: opens is asked
+// with a group and the index in msgs of its first message. It also returns
+// the tokens of the tail it keeps.
+func cutAt(msgs []event.Message, gs []group, opens func(g group, at int) bool) (cut int, summaryID event.ID, tail int, ok bool) {
 	// starts[i] is the index in msgs of the first message of group i.
 	starts := make([]int, len(gs))
 	for i, n := 0, 0; i < len(gs); i++ {
@@ -83,21 +108,20 @@ func chooseCut(msgs []event.Message, items []built) (cut int, summaryID event.ID
 		n += len(gs[i].items)
 	}
 
-	// Candidate boundaries, oldest first: groups that begin with a user
-	// message. A cut anywhere else could orphan a tool result.
+	// Candidate boundaries, oldest first. A cut inside a group could orphan
+	// a tool result.
 	var cands []int
 	for i, g := range gs {
-		if i > 0 && g.hasUser {
+		if i > 0 && opens(g, starts[i]) {
 			cands = append(cands, i)
 		}
 	}
 	if len(cands) == 0 {
-		return 0, "", false
+		return 0, "", 0, false
 	}
 
 	// Walk the candidates newest-first until the tail is big enough, then
 	// keep walking older only if the id construction refuses.
-	tail := 0
 	for k := len(cands) - 1; k >= 0; k-- {
 		tail = 0
 		for i := cands[k]; i < len(gs); i++ {
@@ -108,18 +132,18 @@ func chooseCut(msgs []event.Message, items []built) (cut int, summaryID event.ID
 		}
 		for j := k; j >= 0; j-- {
 			c := repairCut(msgs, starts[cands[j]])
-			if c <= 0 || c >= len(msgs) {
+			if c <= 0 || c >= len(msgs) || splitsCall(msgs, c) {
 				continue
 			}
 			id, good := nextID(position(msgs[c-1]))
 			if !good || id >= position(msgs[c]) {
 				continue // adjacent ids: try one group earlier
 			}
-			return c, id, true
+			return c, id, tail, true
 		}
-		return 0, "", false
+		return 0, "", 0, false
 	}
-	return 0, "", false
+	return 0, "", 0, false
 }
 
 // repairCut is the pairing repair as a final pass on the kept tail: a tool
@@ -134,4 +158,26 @@ func repairCut(msgs []event.Message, cut int) int {
 		cut++
 	}
 	return cut
+}
+
+// splitsCall reports whether a cut at c keeps a tool result and summarises
+// its call. A message stored while the tool ran sits between the two, so the
+// grouping does not see them as one.
+func splitsCall(msgs []event.Message, c int) bool {
+	for i := c; i < len(msgs); i++ {
+		if msgs[i].Role != event.RoleTool {
+			continue
+		}
+		// The call is the nearest one before the result: ids can repeat
+		// across turns.
+		for j := i - 1; j >= 0; j-- {
+			if slices.ContainsFunc(msgs[j].ToolCalls, func(tc event.ToolCall) bool { return tc.ID == msgs[i].ToolCallID }) {
+				if j < c {
+					return true
+				}
+				break
+			}
+		}
+	}
+	return false
 }

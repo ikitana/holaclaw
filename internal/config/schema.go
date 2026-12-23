@@ -172,6 +172,7 @@ var schemas = []fileSchema{
 				{name: "api", kind: kString, enum: modelAPIs, def: apiChat, desc: "wire API this model speaks"},
 				{name: "url", kind: kURL, reqIf: requiredIf{"api", apiDecisions}, desc: "absolute endpoint override; required for a decisions model"},
 				{name: "context", kind: kInt, reqIf: requiredIf{"api", apiChat}, desc: "context window in tokens; required for a chat model, ignored otherwise"},
+				{name: "max_output", kind: kInt, nonNeg: true, desc: "most tokens one reply of the model may have, its reasoning included; unset or 0 sends no limit, and the server's own applies"},
 				{name: "tools", kind: kBool, desc: "supports native tool calling"},
 				{name: "vision", kind: kBool, desc: "accepts image parts"},
 				{name: "strict", kind: kBool, desc: "promote text-leaked tool calls"},
@@ -262,7 +263,8 @@ var schemas = []fileSchema{
 			)},
 			{name: "limits", kind: kTable, desc: "per-turn limits; unset means the built-in default", fields: []field{
 				{name: "max_steps", kind: kInt, desc: "hard step limit per turn"},
-				{name: "reply_reserve", kind: kInt, desc: "tokens reserved for the reply"},
+				// @Deprecated DEP002: remove with the key, by a migration step (ARCHITECTURE.md §7.1).
+				{name: "reply_reserve", kind: kInt, desc: "deprecated (check DEP002): tokens of the window kept free for the reply, 1024 when unset; it does not limit the reply, models.<name>.max_output does"},
 				{name: "images_per_day", kind: kInt, nonNeg: true, def: "20", desc: "generated images per day; 0 refuses every call"},
 			}},
 			{name: "browser", kind: kTable, desc: "browser executor navigation limits (docs/browser.md)", fields: []field{

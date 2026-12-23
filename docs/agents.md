@@ -126,8 +126,7 @@ exec       = "ask"
 exec_allow = ["git status", "git log"]
 
 [limits]
-max_steps     = 12
-reply_reserve = 1024
+max_steps = 12
 
 [browser]
 allow = ["example.com"]
@@ -141,7 +140,7 @@ disabled = ["release"]
 | `tools`, `connectors` | the tools the agent can use | §5, [connectors.md](connectors.md#5-tools-the-agent-sees) |
 | `[models]` | the model for each job: chatting, summarizing, describing images, and so on | [models.md](models.md#4-roles) |
 | `[policy]` | which tool calls run on their own, which need approval, and which are refused | [security.md](security.md#4-tools-and-policies) |
-| `[limits]` | how many steps a turn may take, and how much room the answer gets | §8, [context.md](context.md#2-building-a-prompt) |
+| `[limits]` | how many steps a turn may take | §8, [context.md](context.md#2-building-a-prompt) |
 | `[browser]` | whether the agent may use the browser, and which sites | [browser.md](browser.md) |
 | `[skills]` | skills the agent should not use | [skills.md](skills.md#3-eligibility) |
 

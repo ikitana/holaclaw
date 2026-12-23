@@ -958,6 +958,25 @@ func TestDaemonWarnsOfGuardMode(t *testing.T) {
 	}
 }
 
+// A deprecated reply_reserve is logged once at start too.
+//
+// @Deprecated DEP002: delete with the warning.
+func TestDaemonWarnsOfReplyReserve(t *testing.T) {
+	logs := &syncBuffer{}
+	dir := t.TempDir()
+	e := &env{
+		t: t, dir: dir, dataDir: filepath.Join(dir, "data"), socket: shortSocket(t), ctx: context.Background(),
+		logger: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn})),
+	}
+	// [limits] follows [policy] in the file writeConfig renders.
+	writeConfig(t, e, opts{policy: "\n[limits]\nreply_reserve = 2048"}, testmodel.New(t).URL())
+	e.launch()
+	out := logs.String()
+	if got := strings.Count(out, "limits.reply_reserve is deprecated"); got != 1 || !strings.Contains(out, "agent=main") {
+		t.Fatalf("%d warnings:\n%s", got, out)
+	}
+}
+
 // Every daemon New builds is a run of its own, and says so on /status.
 func TestEachDaemonHasItsOwnRunID(t *testing.T) {
 	a, b := start(t, opts{}), start(t, opts{})

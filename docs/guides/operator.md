@@ -126,6 +126,7 @@ A deprecated key keeps working until a later config version removes it, and
 | Key | Deprecated | Check | Replaced by |
 |---|---|---|---|
 | `policy.guard_mode` | 2026-12-01 | `DEP001` | `"guard"` on the classes |
+| `limits.reply_reserve` | 2026-12-22 | `DEP002` | nothing, or `models.<name>.max_output` to limit a reply |
 
 **`policy.guard_mode`.** With `"recommend"`, delete the line: it is what an
 unset key means. With `"auto"`, set `"guard"` on the classes it covered,
@@ -136,6 +137,13 @@ but a run inherits `[policy]`, so write each of those `ask`s into
 changes either way: a low score no longer turns an `allow` into an `ask`;
 only a `destructive` verdict does
 ([security.md §6](../security.md#6-the-guard-model)).
+
+**`limits.reply_reserve`.** Delete the line. The key used to be the limit of
+every reply, so it was raised to get longer answers. A reply can now use all
+the room the window has left, and the key only keeps that many tokens free,
+1024 when it is unset. A large value just leaves less of the window for the
+conversation. If you do want to limit a reply, set `max_output` on the
+model ([models.md §3](../models.md#3-models)).
 
 ## 4. People and devices
 

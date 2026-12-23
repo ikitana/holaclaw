@@ -30,7 +30,7 @@ type Definition struct {
 	Skills []SkillEntry
 	// Limits; zero values mean defaults.
 	MaxSteps     int // hard step limit per turn (default 12)
-	ReplyReserve int // tokens reserved for the reply (default 1024, capped to a quarter of the window)
+	ReplyReserve int // tokens of the window kept free for the reply (default 1024, capped to a quarter of the window)
 }
 
 // SkillEntry is one line of the skills fragment.
@@ -68,8 +68,12 @@ type Prompt struct {
 	MessageIDs []event.ID // transcript messages included, for context.built
 	MemoryIDs  []event.ID // injected memories, for context.built
 	Breakdown  Breakdown
-	// NeedsCompaction is set when history no longer fits and the caller
-	// should compact before the next turn.
+	// Overflow is set when the history did not fit: older groups were left
+	// out, or the newest turn was cut. The caller should compact now, before
+	// the model answers a prompt with a hole in it.
+	Overflow bool
+	// NeedsCompaction is set when the history did not fit or is over
+	// CompactionPct of its budget: the caller should compact after the turn.
 	NeedsCompaction bool
 }
 

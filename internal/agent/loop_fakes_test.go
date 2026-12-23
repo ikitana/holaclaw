@@ -151,6 +151,8 @@ type fakeBuilder struct {
 	last     BuildInput
 	compact  bool
 	buildErr error
+	// overflow answers whether a history does not fit; nil means it always does.
+	overflow func(history []event.Message) bool
 }
 
 func (b *fakeBuilder) Build(_ context.Context, in BuildInput) (Prompt, error) {
@@ -165,6 +167,9 @@ func (b *fakeBuilder) Build(_ context.Context, in BuildInput) (Prompt, error) {
 		PrefixHash:      "deadbeef",
 		NeedsCompaction: b.compact,
 		Breakdown:       Breakdown{Window: in.Model.Context, ReplyReserve: 256, Total: 100},
+	}
+	if b.overflow != nil && b.overflow(in.History) {
+		p.Overflow, p.NeedsCompaction = true, true
 	}
 	for _, m := range in.History {
 		p.MessageIDs = append(p.MessageIDs, m.ID)

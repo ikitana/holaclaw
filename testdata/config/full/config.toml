@@ -29,6 +29,7 @@ auth = "subscription"
 provider       = "ollama"
 id             = "gemma4:e2b"
 context        = 8192
+max_output     = 2048
 tools          = true
 vision         = false
 strict         = false

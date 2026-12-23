@@ -117,6 +117,9 @@ func TestLoadFull(t *testing.T) {
 	if m.Timeout != 120*time.Second {
 		t.Errorf("timeout = %v, want 2m", m.Timeout)
 	}
+	if pm, err := cfg.Model("gemma"); err != nil || pm.MaxOutput != 2048 {
+		t.Errorf("max_output = %d (%v), want 2048", pm.MaxOutput, err)
+	}
 	if m.SchemaProfile != "llamacpp" || m.Reasoning != "none" || !m.Tools || len(m.ThinkingTags) != 2 {
 		t.Errorf("model profile = %+v", m)
 	}
@@ -991,7 +994,11 @@ func TestProblemsFormatting(t *testing.T) {
 // 87 -> 88 (2026-12-10): browser.search, issue #81: which search engine's
 // results page web.search reads, for an operator whose default engine
 // answers with a captcha or who prefers another index.
-const wantKeyCount = 88
+// 88 -> 89 (2026-12-22): models.<name>.max_output, issue #135: the limit of
+// one reply, which limits.reply_reserve no longer is, for an operator who
+// bounds what a step of a paid model costs or whose server needs a limit to
+// stop at the end of its window.
+const wantKeyCount = 89
 
 func TestKeyCountPinned(t *testing.T) {
 	if got := KeyCount(); got != wantKeyCount {

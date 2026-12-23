@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"holaclaw/internal/event"
@@ -80,16 +81,50 @@ type Compactor struct {
 	OnSummary func(ctx context.Context, sess store.Session, summary string, tainted bool)
 }
 
+// CompactTrigger says why a compaction is asked for, which decides the gates
+// it goes through. None of them bypasses the compressible floor.
+type CompactTrigger int
+
+const (
+	// CompactGrowth is the compaction after a turn whose history passed
+	// CompactionPct of its budget. Every gate applies.
+	CompactGrowth CompactTrigger = iota
+	// CompactOverflow is the compaction inside a turn: the prompt did not
+	// fit, or the reply ran out of window. The need is a fact, so the trigger
+	// and the re-arm threshold are skipped, and the cut may fall inside the
+	// running turn when the turn alone is too large.
+	CompactOverflow
+	// CompactForced also runs for a session whose compaction was switched
+	// off after repeated failures.
+	CompactForced
+)
+
+func (t CompactTrigger) String() string {
+	switch t {
+	case CompactOverflow:
+		return "overflow"
+	case CompactForced:
+		return "forced"
+	default:
+		return "growth"
+	}
+}
+
 // CompactInput is one compaction attempt.
 type CompactInput struct {
 	SessionID, TraceID event.ID
 	Def                Definition
 	Model              provider.Model // the *chat* model: its window is the budget
 	Tools              []provider.ToolSpec
-	// Force runs the compaction even below the trigger and the re-arm
-	// threshold. It never bypasses the compressible floor.
-	Force bool
+	Trigger            CompactTrigger
+	// Turn is the message that started the running turn, for CompactOverflow.
+	// What was stored after it while the turn ran is not a new request.
+	Turn event.ID
 }
+
+// reasonNoCut is the Reason of an attempt that found nothing to summarise
+// yet. It does not count against the session.
+const reasonNoCut = "no_cut_point"
 
 // CompactResult reports what one attempt did. Before and After are history
 // tokens, the same number the builder puts in Breakdown.History.
@@ -98,6 +133,9 @@ type CompactResult struct {
 	Reason        string
 	Before, After int      // history tokens before and after the rewrite
 	SummaryMsgID  event.ID // id of the appended summary message
+	// History is the transcript after the new compaction point, the summary
+	// first, when Compacted: what a turn that is still running goes on with.
+	History []event.Message
 }
 
 func (c *Compactor) now() time.Time {
@@ -111,6 +149,7 @@ func (c *Compactor) emit(ctx context.Context, in CompactInput, attrs map[string]
 	if c.Events == nil {
 		return
 	}
+	attrs["trigger"] = in.Trigger.String()
 	c.Events.Emit(ctx, event.New(event.ContextCompacted, in.TraceID, in.SessionID, "", attrs))
 }
 
@@ -161,7 +200,7 @@ func (c *Compactor) Compact(ctx context.Context, in CompactInput) (CompactResult
 		return CompactResult{}, &CompactError{Kind: "store", Msg: "get session", Err: err}
 	}
 
-	// 1. Budget arithmetic. Force does not bypass the floor.
+	// 1. Budget arithmetic. No trigger bypasses the floor.
 	bg, err := c.budgetOf(ctx, in)
 	if err != nil {
 		var be *BudgetError
@@ -175,7 +214,7 @@ func (c *Compactor) Compact(ctx context.Context, in CompactInput) (CompactResult
 	}
 
 	// 2. A session whose summarizer keeps failing is left alone.
-	if !in.Force && sess.CompactFails >= MaxCompactFails {
+	if in.Trigger != CompactForced && sess.CompactFails >= MaxCompactFails {
 		const reason = "disabled after repeated failures"
 		c.emit(ctx, in, map[string]any{"outcome": "disabled", "reason": reason, "compact_fails": sess.CompactFails})
 		return CompactResult{Reason: reason}, nil
@@ -188,8 +227,8 @@ func (c *Compactor) Compact(ctx context.Context, in CompactInput) (CompactResult
 	items := c.convertAll(ctx, in, msgs)
 	history := sumTokens(items)
 
-	// 3. Trigger and re-arm gates.
-	if !in.Force {
+	// 3. Trigger and re-arm gates: only for a compaction nothing forces yet.
+	if in.Trigger == CompactGrowth {
 		if history*100 <= bg.available*CompactionPct {
 			return CompactResult{Reason: "below trigger", Before: history, After: history}, nil
 		}
@@ -202,7 +241,12 @@ func (c *Compactor) Compact(ctx context.Context, in CompactInput) (CompactResult
 	}
 
 	// 4. Choose the cut, summarise everything before it, commit once.
-	return c.rewrite(ctx, in, sess, msgs, items, history)
+	turn, maxTail := len(msgs), 0
+	if in.Trigger == CompactOverflow {
+		turn = slices.IndexFunc(msgs, func(m event.Message) bool { return m.ID == in.Turn })
+		maxTail = bg.available * CompactionPct / 100
+	}
+	return c.rewrite(ctx, in, sess, msgs, items, history, turn, maxTail)
 }
 
 func (c *Compactor) tooSmall(ctx context.Context, in CompactInput, msg string) (CompactResult, error) {
@@ -260,11 +304,11 @@ func rearmed(msgs []event.Message, items []built, available int) (post int, arme
 
 // rewrite is stage 1, stage 2 and the commit path for one attempt.
 func (c *Compactor) rewrite(ctx context.Context, in CompactInput, sess store.Session,
-	msgs []event.Message, items []built, history int) (CompactResult, error) {
+	msgs []event.Message, items []built, history, turn, maxTail int) (CompactResult, error) {
 
-	cut, summaryID, ok := chooseCut(msgs, items)
+	cut, summaryID, ok := chooseCut(msgs, items, turn, maxTail)
 	if !ok {
-		err := &CompactError{Kind: "no_cut_point", Msg: "no boundary before a user message leaves a summarisable prefix"}
+		err := &CompactError{Kind: reasonNoCut, Msg: "no boundary leaves a summarisable prefix"}
 		c.emit(ctx, in, map[string]any{"outcome": "failed", "reason": err.Kind, "before": history})
 		return CompactResult{Reason: err.Kind, Before: history, After: history}, err
 	}
@@ -283,6 +327,11 @@ func (c *Compactor) rewrite(ctx context.Context, in CompactInput, sess store.Ses
 	// The skill note reads the stored rows, not stage 1: a deduplicated or
 	// capped result must still name the skill it loaded.
 	body := summary + anchorBlock(anchors) + skillNote(msgs[:cut]) + recallNote
+	if cut > turn {
+		// The cut is inside the running turn, so what the turn was asked is
+		// in the summarised part: it is quoted, not left to the paraphrase.
+		body = withRequest(body, msgs[:cut], in.Turn)
+	}
 
 	now := c.now()
 	sm := event.Message{
@@ -348,7 +397,10 @@ func (c *Compactor) commit(ctx context.Context, in CompactInput, sess store.Sess
 	if c.OnSummary != nil {
 		c.OnSummary(ctx, sess, sm.Text, sm.Tainted)
 	}
-	return CompactResult{Compacted: true, Reason: "committed", Before: before, After: after, SummaryMsgID: sm.ID}, nil
+	return CompactResult{
+		Compacted: true, Reason: "committed", Before: before, After: after, SummaryMsgID: sm.ID,
+		History: append([]event.Message{sm}, msgs[cut:]...),
+	}, nil
 }
 
 // failed persists the ineffectiveness counter and reports the failure. Nothing
