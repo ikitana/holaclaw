@@ -99,10 +99,31 @@ func TestAttachmentOpenCopiesIntoScratch(t *testing.T) {
 	if st, err := os.Stat(want); err != nil || st.Mode().Perm() != 0o600 {
 		t.Errorf("copy mode = %v, %v; want 0600", st.Mode().Perm(), err)
 	}
+	if ents, _ := os.ReadDir(filepath.Dir(want)); len(ents) != 1 {
+		t.Errorf("the copy's folder holds %d files, want only the copy", len(ents))
+	}
 	// The copy is a file the other tools reach by the path they were given.
+	// What it holds was sent by someone: reading it is reading outside
+	// content, by either way of naming it.
 	reg := registry(t, Deps{Blobs: &fakeBlobs{}})
-	if got := runIn(t, reg, "files.read", t.TempDir(), scratch, map[string]any{"path": want}); got.IsError || got.Text != "quarterly numbers\n" {
-		t.Fatalf("files.read of the copy = %q (err=%v)", got.Text, got.IsError)
+	ws := t.TempDir()
+	for _, p := range []string{want, filepath.Join("attachments", string(a.ID), "report.txt")} {
+		got := runIn(t, reg, "files.read", ws, scratch, map[string]any{"path": p})
+		if got.IsError || got.Text != "quarterly numbers\n" || !got.Tainted {
+			t.Fatalf("files.read of %s = %q (err=%v tainted=%v), want the body, untrusted", p, got.Text, got.IsError, got.Tainted)
+		}
+	}
+	// Only a copy is marked: the agent's own files are not, in the scratch
+	// folder or under the same name in the workspace.
+	for _, dir := range []string{scratch, ws} {
+		own := filepath.Join(dir, "attachments-notes", "n.txt")
+		same := filepath.Join(ws, "attachments", "n.txt")
+		for _, p := range []string{own, same} {
+			runIn(t, reg, "files.write", ws, scratch, map[string]any{"path": p, "content": "mine"})
+			if got := runIn(t, reg, "files.read", ws, scratch, map[string]any{"path": p}); got.IsError || got.Tainted {
+				t.Errorf("files.read of %s = err %v, tainted %v; want the agent's own file", p, got.IsError, got.Tainted)
+			}
+		}
 	}
 
 	// A second open returns the same path and leaves the file alone.
@@ -165,10 +186,25 @@ func TestAttachmentOpenRefusals(t *testing.T) {
 	if res := runIn(t, r, "attachment.open", "", scratch, map[string]any{"id": string(a.ID)}); !res.IsError {
 		t.Errorf("open with a broken body succeeded: %q", res.Text)
 	}
-	if _, err := os.Stat(filepath.Join(scratch, "attachments", string(a.ID), "a.txt")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a failed copy left a file: %v", err)
+	dir := filepath.Join(scratch, "attachments", string(a.ID))
+	if ents, err := os.ReadDir(dir); err != nil || len(ents) != 0 {
+		t.Errorf("a failed copy left %d files, %v", len(ents), err)
 	}
 	f.open = nil
+	// A daemon killed half way leaves its unfinished file under another
+	// name: the next open copies the attachment, it does not find a copy.
+	if err := os.WriteFile(filepath.Join(dir, ".copy-killed"), []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res := runIn(t, r, "attachment.open", "", scratch, map[string]any{"id": string(a.ID)}); res.IsError || !strings.Contains(res.Text, "copied a.txt") {
+		t.Errorf("open after a killed copy = %q (err=%v), want a fresh copy", res.Text, res.IsError)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "a.txt")); string(got) != "aaa" {
+		t.Errorf("copy after a killed one = %q, want the whole body", got)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
 	f.listErr = errors.New("the store is closed")
 	for _, n := range []string{"attachment.open", "attachment.list"} {
 		if res := runIn(t, r, n, "", scratch, map[string]any{"id": string(a.ID)}); !res.IsError || !strings.Contains(res.Text, "the store is closed") {
@@ -182,7 +218,6 @@ func TestAttachmentOpenRefusals(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("classified"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(scratch, "attachments", string(a.ID))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

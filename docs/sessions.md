@@ -137,12 +137,16 @@ Attachment { id, blob_id, mime, name, size, sha256,
     is how the agent finds a file again once compaction summarised the
     message it came in.
 
-  Both see what the same person, or the same room, was sent: a file sent in
-  one of your conversations with the agent can be opened from another one,
-  like the agent's memory of you ([memory.md §2](memory.md#2-partitions)).
-  They never see another person's or another room's files. They take
-  attachment ids, never blob ids. Add `attachment` to the agent's `tools` to
-  give it both.
+  Both see only the files sent in the conversation they are called from. A
+  file you sent in one conversation is not reachable from another one, even
+  another of your own conversations with the same agent. They take
+  attachment ids, never blob ids.
+
+  What a copy holds is what someone sent, so `files.read` marks what it
+  reads from one as untrusted
+  ([security.md §7](security.md#7-untrusted-content)).
+
+  Add `attachment` to the agent's `tools` to give it both.
 
   The description and the transcript are made once and stored with the
   message ([models.md §6](models.md#6-images-and-audio)).

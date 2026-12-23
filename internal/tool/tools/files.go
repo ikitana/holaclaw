@@ -82,7 +82,9 @@ func (filesRead) Run(_ context.Context, c tool.Call) (tool.Result, error) {
 	if a.Offset > 1 || a.Limit > 0 {
 		body = selectLines(body, a.Offset, a.Limit)
 	}
-	return tool.Result{Text: capText(string(body), maxReadBytes)}, nil
+	// The workspace and the scratch folder are the agent's own, but a copy
+	// of an attachment holds what someone sent.
+	return tool.Result{Text: capText(string(body), maxReadBytes), Tainted: at.attachment()}, nil
 }
 
 // selectLines keeps limit lines starting at the 1-based offset (0 or 1 means

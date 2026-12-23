@@ -11,21 +11,16 @@ import (
 )
 
 // attachments serves the attachment tools from the store. What a call may
-// see is the attachments of its partition: the sessions of its agent whose
-// Partition is the call's, both trusted fields of the Call.
+// see is the attachments of its own session, a trusted field of the Call.
 type attachments struct{ d *Daemon }
 
 func (b attachments) ListAttachments(ctx context.Context, c tool.Call) ([]tools.AttachmentInfo, error) {
 	st := b.d.App.Store
-	sessions, err := b.sessions(ctx, c.Agent, c.Partition)
-	if err != nil || len(sessions) == 0 {
+	msgs, err := st.ListAttachmentMessages(ctx, c.SessionID)
+	if err != nil || len(msgs) == 0 {
 		return nil, err
 	}
-	ids := make([]event.ID, 0, len(sessions))
-	for id := range sessions {
-		ids = append(ids, id)
-	}
-	msgs, err := st.ListAttachmentMessages(ctx, ids)
+	sess, err := st.GetSession(ctx, c.SessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +33,7 @@ func (b attachments) ListAttachments(ctx context.Context, c tool.Call) ([]tools.
 			// message with no sender is its session's user's.
 			sender := m.UserID
 			if sender == "" {
-				sender = sessions[m.SessionID].UserID
+				sender = sess.UserID
 			}
 			owner, known := owners[sender]
 			if !known {
@@ -52,21 +47,6 @@ func (b attachments) ListAttachments(ctx context.Context, c tool.Call) ([]tools.
 			if a.BlobID != "" {
 				out = append(out, tools.AttachmentInfo{Attachment: a, At: m.CreatedAt, Tainted: tainted})
 			}
-		}
-	}
-	return out, nil
-}
-
-// sessions is the sessions of one partition of an agent, by id.
-func (b attachments) sessions(ctx context.Context, agent, partition string) (map[event.ID]store.Session, error) {
-	all, err := b.d.App.Store.ListSessions(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := map[event.ID]store.Session{}
-	for _, s := range all {
-		if s.Agent == agent && Partition(s) == partition {
-			out[s.ID] = s
 		}
 	}
 	return out, nil

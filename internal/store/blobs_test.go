@@ -178,7 +178,7 @@ func TestMessageBlobsAndCascade(t *testing.T) {
 func TestListAttachmentMessages(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	a, b, c := mustSession(t, s, "main/tg-main/a"), mustSession(t, s, "main/tg-main/b"), mustSession(t, s, "main/tg-main/c")
+	a, b := mustSession(t, s, "main/tg-main/a"), mustSession(t, s, "main/tg-main/b")
 	blob, err := s.PutBlob(ctx, strings.NewReader("bytes"), "image/png")
 	if err != nil {
 		t.Fatal(err)
@@ -200,12 +200,12 @@ func TestListAttachmentMessages(t *testing.T) {
 	first := add(a, "first", false, stored())
 	add(a, "no attachment", false)
 	add(a, "a blob that was never stored", false, event.Attachment{ID: event.NewID(), BlobID: "0000"})
-	second := add(b, "second", false, stored(), stored())
-	add(c, "another session", false, stored())
+	second := add(a, "second", false, stored(), stored())
+	add(b, "another session", false, stored())
 	add(a, "still in the mailbox", true, stored())
 	third := add(a, "third", false, stored())
 
-	got, err := s.ListAttachmentMessages(ctx, []event.ID{a.ID, b.ID})
+	got, err := s.ListAttachmentMessages(ctx, a.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,12 +214,12 @@ func TestListAttachmentMessages(t *testing.T) {
 		ids = append(ids, m.ID)
 	}
 	if want := []event.ID{third, second, first}; !slices.Equal(ids, want) {
-		t.Fatalf("messages = %v, want %v: newest first, of the two sessions, with a stored attachment", ids, want)
+		t.Fatalf("messages = %v, want %v: newest first, of the one session, with a stored attachment", ids, want)
 	}
 	if len(got[1].Attachments) != 2 {
 		t.Errorf("attachments of the second = %d, want both", len(got[1].Attachments))
 	}
-	for name, ask := range map[string][]event.ID{"no session": nil, "an unknown session": {"nope"}} {
+	for name, ask := range map[string]event.ID{"no session": "", "an unknown session": "nope"} {
 		if got, err := s.ListAttachmentMessages(ctx, ask); err != nil || len(got) != 0 {
 			t.Errorf("%s: %v, %v; want nothing", name, got, err)
 		}

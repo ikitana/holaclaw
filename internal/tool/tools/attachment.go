@@ -19,11 +19,11 @@ import (
 )
 
 // Attachments reads what the conversation was sent. The daemon implements it:
-// which attachments a call may see comes from the Call's agent and partition,
-// never from the model, so an id from another conversation finds nothing.
+// which attachments a call may see comes from the Call's session, never from
+// the model, so an id from another conversation finds nothing.
 type Attachments interface {
 	// ListAttachments is every attachment of the messages of the call's
-	// partition, newest first.
+	// session, newest first.
 	ListAttachments(ctx context.Context, c tool.Call) ([]AttachmentInfo, error)
 	// OpenAttachment is the stored bytes of one of them; the caller closes it.
 	OpenAttachment(ctx context.Context, a AttachmentInfo) (io.ReadCloser, error)
@@ -213,16 +213,25 @@ func (t *attachmentOpen) Run(ctx context.Context, c tool.Call) (tool.Result, err
 	if err := root.MkdirAll(path.Dir(rel), 0o700); err != nil {
 		return jailErr("attachment.open", abs, err), nil
 	}
-	dst, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	// Written under another name and renamed: half a file, left by a copy
+	// that failed or a daemon that was killed, would read as a modified copy.
+	tmp := path.Join(path.Dir(rel), ".copy-"+string(event.NewID()))
+	dst, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return jailErr("attachment.open", abs, err), nil
 	}
+	defer root.Remove(tmp) //nolint:errcheck // no-op once renamed
 	n, err := copyBlob(dst, src)
+	if err == nil {
+		err = dst.Sync()
+	}
 	if cerr := dst.Close(); err == nil {
 		err = cerr
 	}
+	if err == nil {
+		err = root.Rename(tmp, rel)
+	}
 	if err != nil {
-		_ = root.Remove(rel) // half a file would read as a modified copy
 		return errf("attachment.open: copying %s failed: %v", id, err), nil
 	}
 	res.Text = fmt.Sprintf("%s\ncopied %s (%s, %d bytes) to your scratch folder", abs, safeName(at.Name), at.MIME, n)
