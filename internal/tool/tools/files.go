@@ -104,8 +104,9 @@ func (filesRead) Run(_ context.Context, c tool.Call) (tool.Result, error) {
 		body = selectLines(body, a.Offset, a.Limit)
 	}
 	// The workspace and the scratch folder are the agent's own, but a copy
-	// of an attachment holds what someone sent.
-	return tool.Result{Text: capText(string(body), maxReadBytes), Tainted: at.attachment()}, nil
+	// of an attachment holds what someone sent, and a file that fetch saved
+	// what a server returned.
+	return tool.Result{Text: capText(string(body), maxReadBytes), Tainted: at.outside()}, nil
 }
 
 // imageMIME is the type of an image a chat model takes, found from the
@@ -134,7 +135,7 @@ func readImage(c tool.Call, path string, at place, mt string, body []byte) tool.
 	return tool.Result{
 		Text:    fmt.Sprintf("%s is an image (%s, %d bytes)", at.shown, mt, len(body)),
 		Images:  []tool.Image{{Name: safeName(at.shown), MIME: mt, Data: body}},
-		Tainted: at.attachment(),
+		Tainted: at.outside(),
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -154,6 +155,48 @@ type place struct {
 func (p place) attachment() bool {
 	return p.scratch && strings.HasPrefix(p.rel, attachmentsDir+string(filepath.Separator))
 }
+
+// fetchedList is the file of a scratch folder that lists what fetch saved in
+// it, one quoted path a line. Where a file came from is not known from its
+// path, so fetch writes it down.
+const fetchedList = ".fetched"
+
+// markFetched lists rel, a path inside the scratch folder root, as saved by
+// fetch.
+func markFetched(root *os.Root, rel string) error {
+	f, err := root.OpenFile(fetchedList, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(f, "%q\n", filepath.Clean(rel))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// fetched reports a file that fetch saved: outside content, like a page it
+// reads. A file written over it later keeps the mark.
+func (p place) fetched() bool {
+	if !p.scratch {
+		return false
+	}
+	list, err := p.root.ReadFile(fetchedList)
+	if err != nil {
+		return false
+	}
+	want := strconv.Quote(p.rel)
+	for line := range strings.Lines(string(list)) {
+		if strings.TrimSuffix(line, "\n") == want {
+			return true
+		}
+	}
+	return false
+}
+
+// outside reports a file that holds what someone else wrote: a copy of an
+// attachment, or a file that fetch saved.
+func (p place) outside() bool { return p.attachment() || p.fetched() }
 
 // openPath resolves a model-supplied path and opens the folder it is in. A
 // relative path is in this call's scratch folder, so a file is private unless

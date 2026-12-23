@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"holaclaw/internal/event"
 	"holaclaw/internal/markdown"
 	"holaclaw/internal/provider"
 	"holaclaw/internal/tool"
@@ -28,8 +29,11 @@ const (
 	fetchHardMaxBytes = 2 << 20
 	// fetchTimeout is the time a fetch has to read a page, and
 	// fetchSaveTimeout the time it has when the response is saved as a file.
-	fetchTimeout      = 20 * time.Second
-	fetchSaveTimeout  = 5 * time.Minute
+	fetchTimeout     = 20 * time.Second
+	fetchSaveTimeout = 5 * time.Minute
+	// fetchSaveMaxBytes is the largest file a fetch saves: the scratch folder
+	// is on the disk the daemon keeps its data on.
+	fetchSaveMaxBytes = 1 << 30
 	fetchMaxRedirects = 5
 	fetchUserAgent    = "holaclaw/1"
 )
@@ -49,12 +53,14 @@ type fetchTool struct {
 	// timeout and saveTimeout are fetchTimeout and fetchSaveTimeout, but in
 	// tests.
 	timeout, saveTimeout time.Duration
+	// saveMax is fetchSaveMaxBytes, but in tests.
+	saveMax int64
 	// browser reads a page for `via: browser`; nil when nothing wired one.
 	browser BrowserBackend
 }
 
 func newFetch(allowPrivate bool, b BrowserBackend) *fetchTool {
-	f := &fetchTool{allowPrivate: allowPrivate, browser: b, timeout: fetchTimeout, saveTimeout: fetchSaveTimeout}
+	f := &fetchTool{allowPrivate: allowPrivate, browser: b, timeout: fetchTimeout, saveTimeout: fetchSaveTimeout, saveMax: fetchSaveMaxBytes}
 	d := &net.Dialer{
 		Timeout: 10 * time.Second,
 		// Control runs after DNS resolution with the address actually about
@@ -283,7 +289,7 @@ func (f *fetchTool) get(ctx context.Context, c tool.Call, u *url.URL, format str
 			limit = time.AfterFunc(f.saveTimeout-time.Since(start), func() { cancel(fmt.Errorf("timed out after %s", f.saveTimeout)) })
 			defer limit.Stop()
 		}
-		r := save(c, resp, dest)
+		r := save(c, resp, dest, f.saveMax)
 		return fetched{}, &r
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
@@ -316,6 +322,14 @@ var saveExt = map[string]string{
 	"image/gif":       ".gif",
 	"image/webp":      ".webp",
 	"application/pdf": ".pdf",
+	"application/zip": ".zip",
+	"audio/mpeg":      ".mp3",
+	"audio/ogg":       ".ogg",
+	"audio/wav":       ".wav",
+	"video/mp4":       ".mp4",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   ".docx",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         ".xlsx",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
 }
 
 // savePath validates the path a file is to be saved at, "" for none given. It
@@ -338,9 +352,15 @@ func savePath(c tool.Call, p string) (string, error) {
 
 // save writes the body of resp to the conversation's scratch folder: at dest,
 // replacing a file that is there, or without one under the name the URL ends
-// in. The file has no cap of its own: fetchSaveTimeout is what bounds it.
-func save(c tool.Call, resp *http.Response, dest string) tool.Result {
+// in. A body over max bytes is refused, and so is one that takes longer than
+// fetchSaveTimeout. The file is marked as fetched, so files.read gives it
+// back as untrusted.
+func save(c tool.Call, resp *http.Response, dest string, max int64) tool.Result {
 	host, mt := resp.Request.URL.Host, mediaType(resp.Header.Get("Content-Type"))
+	tooBig := errf("fetch: the %s that %s returns is over the %d bytes a saved file can have", mt, host, max)
+	if resp.ContentLength > max {
+		return tooBig
+	}
 	root, err := openScratch(c)
 	if err != nil {
 		return errf("fetch: cannot save the %s that %s returns: %v", mt, host, err)
@@ -348,31 +368,50 @@ func save(c tool.Call, resp *http.Response, dest string) tool.Result {
 	defer root.Close() //nolint:errcheck // the write is fsync-free anyway
 
 	var file *os.File
+	// written is the name the body goes to: name itself, or with a dest
+	// another one that is renamed at the end, so a download that fails
+	// leaves the file it was to replace as it was.
 	name := dest
+	var written string
 	if dest != "" {
-		if dir := filepath.Dir(dest); dir != "." {
+		dir := filepath.Dir(dest)
+		if dir != "." {
 			if err := root.MkdirAll(dir, 0o750); err != nil {
 				return jailErr("fetch", dest, err)
 			}
 		}
-		file, err = root.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
+		written = filepath.Join(dir, ".fetch-"+string(event.NewID()))
+		file, err = root.OpenFile(written, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
 	} else {
 		name = safeName(path.Base(resp.Request.URL.Path))
 		if filepath.Ext(name) == "" {
 			name += saveExt[mt]
 		}
 		file, name, err = createNew(root, name)
+		written = name
 	}
 	if err != nil {
 		return jailErr("fetch", name, err)
 	}
-	n, err := io.Copy(file, resp.Body)
+	// One byte past the cap tells a file at the cap from one over it.
+	n, err := io.Copy(file, io.LimitReader(resp.Body, max+1))
 	if cerr := file.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil {
-		_ = root.Remove(name) // no partial file left behind
+	if err != nil || n > max {
+		_ = root.Remove(written) // no partial file left behind
+		if err == nil {
+			return tooBig
+		}
 		return errf("fetch: saving the %s that %s returns: %s", mt, host, trimURLError(whyCancelled(resp.Request.Context(), err)))
+	}
+	// Marked before it takes its name: a file that is there is never unmarked.
+	if err = markFetched(root, name); err == nil && written != name {
+		err = root.Rename(written, name)
+	}
+	if err != nil {
+		_ = root.Remove(written)
+		return jailErr("fetch", name, err)
 	}
 	return tool.Result{Text: fmt.Sprintf("saved %s (%s, %d bytes) in your scratch folder", name, mt, n)}
 }

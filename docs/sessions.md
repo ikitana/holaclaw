@@ -239,13 +239,19 @@ reaches it by absolute path only, so sharing a file is a deliberate step.
   an image or a PDF, it saves the file in the scratch folder under the name
   its URL ends in. The agent can then send it with `attach` or work on it
   with `exec`. A name that is taken gets `-2`, `-3` and so on, so a
-  download never replaces a file. A download has no size limit, but it has
-  to finish in 5 minutes, and `attach` sends files of 20 MiB at most.
+  download never replaces a file. A download can be 1 GiB at most and has
+  to finish in 5 minutes. `attach` sends files of 20 MiB at most.
 
   The agent can also give `fetch` a `path`. The response is then saved
   there whatever its type, a web page included, and it replaces a file that
-  is already there. The path has to be inside the scratch folder: `fetch`
-  never writes to the workspace.
+  is already there. If the download fails, the file that was there is left
+  as it was. The path has to be inside the scratch folder: `fetch` never
+  writes to the workspace.
+
+  A downloaded file is content from outside. When the agent opens one with
+  `files.read`, the text is marked as untrusted, like a page that `fetch`
+  reads ([security.md §7](security.md#7-untrusted-content)). `fetch` keeps the list of what it
+  saved in a `.fetched` file in the scratch folder.
 - **Your prompts name the folder.** A file you keep in the workspace for the
   agent, like a price list, is not found by its bare name. Say in the
   agent's prompt or in the skill that it is in the workspace.
