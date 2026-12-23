@@ -144,6 +144,15 @@ type place struct {
 	// shown is the path as results and errors name it: relative for a
 	// relative path, absolute for an absolute one.
 	shown string
+	// scratch says root is the scratch folder, not the workspace.
+	scratch bool
+}
+
+// attachment reports a path where attachment.open keeps its copies. Who sent
+// the file is not known from its path, so every one of them is outside
+// content.
+func (p place) attachment() bool {
+	return p.scratch && strings.HasPrefix(p.rel, attachmentsDir+string(filepath.Separator))
 }
 
 // openPath resolves a model-supplied path and opens the folder it is in. A
@@ -161,12 +170,12 @@ func openPath(c tool.Call, p string) (place, error) {
 			return place{}, err
 		}
 		root, err := openScratch(c)
-		return place{root: root, rel: rel, shown: rel}, err
+		return place{root: root, rel: rel, shown: rel, scratch: true}, err
 	}
 	clean := filepath.Clean(p)
 	if rel, ok := inside(c.Scratch, clean); ok {
 		root, err := openScratch(c)
-		return place{root: root, rel: rel, shown: clean}, err
+		return place{root: root, rel: rel, shown: clean, scratch: true}, err
 	}
 	if rel, ok := inside(c.Workspace, clean); ok {
 		root, err := openWorkspace(c)

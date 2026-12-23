@@ -722,9 +722,10 @@ func FilesFragment(specs []provider.ToolSpec, workspace string) string {
 }
 
 // takesPath reports a tool that reaches the scratch folder: the files tools,
-// attach and exec.
+// the attachment tools, attach and exec.
 func takesPath(s provider.ToolSpec) bool {
-	return s.Name == "attach" || s.Name == "exec" || strings.HasPrefix(s.Name, "files.")
+	return s.Name == "attach" || s.Name == "exec" || strings.HasPrefix(s.Name, "files.") ||
+		strings.HasPrefix(s.Name, "attachment.")
 }
 
 // connectorsHeading opens the `connectors` fragment.

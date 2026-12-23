@@ -161,6 +161,7 @@ their own approvals there (§5).
 | `files.write` | write | the same |
 | `files.rm` | write | the same two folders: it deletes one file or folder inside them, never the whole scratch folder or the whole workspace |
 | `attach` | read | the same two folders |
+| `attachment.list`, `attachment.open` | read | the attachments sent in the conversation itself, by attachment id, and never those of another conversation. The copy is written inside the scratch folder, whatever the file is called. A result that names a file someone other than the owner sent is untrusted (§7) |
 | `react` | read | offered only on a channel with reactions; the target is the turn's own message |
 | `skill.load` | read | the agent's skills ([skills.md](skills.md)) |
 | `skill.save`, `skill.forget` | write | offered only to an owner or admin, never in a task |
@@ -400,6 +401,9 @@ it. These are untrusted:
 - `fetch`, `web.search` and `browser.do` results, errors included;
 - connector results, `trusted` connectors included;
 - documents attached to a message and inlined into the prompt;
+- what `files.read` reads from a copy `attachment.open` made, and the
+  results of the `attachment` tools that name a file someone other than the
+  owner sent;
 - a recall summary of anything untrusted;
 - the result of a task whose run read anything untrusted, once it reaches
   the chat ([tasks.md §5](tasks.md#5-delivery)).
@@ -409,8 +413,10 @@ any such tag inside it defused, so content can't close its own delimiter.
 The mark follows it: a compaction summary or a recall row made from it stays
 wrapped ([context.md §4](context.md#4-compaction)). A reply derived from it is
 stored as tainted, but replayed unwrapped. When a user replies to it, its
-quote is wrapped ([context.md §2](context.md#2-building-a-prompt)). `files.read` results are not
-marked: the workspace and the scratch folder are the agent's own.
+quote is wrapped ([context.md §2](context.md#2-building-a-prompt)). Other `files.read` results are
+not marked: the workspace and the scratch folder are the agent's own. The
+output of `exec` is not marked either, even when the command reads an
+attachment.
 
 **Tainted** is a judgement about whether that content tries to steer the
 agent. Each untrusted tool result is scored once, when it arrives, by a

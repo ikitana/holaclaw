@@ -65,7 +65,7 @@ This is the agent `init` creates:
 ```toml
 # agents/main/agent.toml
 version = 1
-tools = ["memory", "files", "fetch", "attach", "task"]
+tools = ["memory", "files", "attachment", "fetch", "attach", "task"]
 
 [models]
 chat = "local"

@@ -237,6 +237,13 @@ func (s *SQLite) ListTraceMessages(ctx context.Context, traceID event.ID) ([]eve
 	return s.queryMessages(ctx, `SELECT body, pos FROM messages WHERE trace_id = ? ORDER BY pos, id`, string(traceID))
 }
 
+func (s *SQLite) ListAttachmentMessages(ctx context.Context, sessionID event.ID) ([]event.Message, error) {
+	return s.queryMessages(ctx, `SELECT body, pos FROM messages
+		WHERE pending = 0 AND session_id = ?
+		  AND id IN (SELECT message_id FROM message_blobs)
+		ORDER BY created_at DESC, id DESC`, string(sessionID))
+}
+
 func (s *SQLite) queryMessages(ctx context.Context, q string, args ...any) ([]event.Message, error) {
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
