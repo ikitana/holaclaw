@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -180,6 +181,11 @@ func (builder) Build(ctx context.Context, in BuildInput) (Prompt, error) {
 	volatile := tokens.Estimate(block)
 	p.MemoryIDs = memIDs
 	available := window - fixed - volatile
+	if in.Drift > 1 {
+		// The server counts Drift tokens for each one estimated here, and
+		// what it counts is what must fit: the prompt has that much less.
+		available = int(float64(window-reserve)/in.Drift) - (fixed - reserve) - volatile
+	}
 
 	// 5. Convert and group the transcript, then fit it newest-first.
 	items := make([]built, 0, len(in.History))
@@ -231,9 +237,14 @@ func OutputLimit(m provider.Model, room int) int {
 }
 
 // room is what a prompt leaves of the window for the reply: at least the
-// reserve, which the prompt goes into only when the floors of fit win.
-func (b Breakdown) room() int {
-	return max(b.Window-b.Total, b.ReplyReserve)
+// reserve, which the prompt goes into only when the floors of fit win. A
+// drift over 1 (BuildInput.Drift) counts the prompt as the server does.
+func (b Breakdown) room(drift float64) int {
+	total := b.Total
+	if drift > 1 {
+		total = int(math.Ceil(float64(total) * drift))
+	}
+	return max(b.Window-total, b.ReplyReserve)
 }
 
 // built is one converted transcript message with its budgeted cost.

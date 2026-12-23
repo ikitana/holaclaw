@@ -142,12 +142,13 @@ Each session compacts on its own
 ([identity.md §4](identity.md#4-sessions-and-what-each-token-sees) lists the
 sessions), inside the session, so it never overlaps the session's next turn.
 
-It runs when the window needs it, at one of two moments:
+It runs when the window needs it, at one of these moments:
 
 | When | Why | Trigger |
 |---|---|---|
 | **Inside a turn**, before a model call | the history did not fit in the prompt (§3) | `overflow` |
 | **Inside a turn**, after a model call | the reply was cut off while the history was over 70% of its budget: it ran out of window. The step is made again from the shorter history | `overflow` |
+| **Inside a turn**, when the server rejects the prompt | the estimate said the prompt fits and the server says it is too long. The step is made again from the shorter history, once in a turn (§5) | `overflow` |
 | **After a turn** | the history is over 70% of its budget. Compacting now, with the reply already out, keeps the next turn from waiting for it | `growth` |
 
 The 70% mark is a share of the real window, less what every prompt pays
@@ -191,10 +192,11 @@ fits (§3).
   launder injected content into trusted context. The quoted question stays
   trusted, unless it was untrusted itself.
 - **One failure is enough for a turn.** A compaction that fails inside a
-  turn is not tried again in that turn. The turn goes on with what fits
-  (§3). Finding nothing to summarise yet is not a failure. This happens when
-  a first message is too large for a new session. The next tool step of the
-  turn tries again.
+  turn is not tried again in that turn, nor right after it. The turn goes on
+  with what fits (§3). The one exception is a prompt the server rejects
+  (§5), which gets its own attempt. Finding nothing to summarise yet is not
+  a failure. This happens when a first message is too large for a new
+  session. The next tool step of the turn tries again.
 - **It becomes recall.** The summary is stored as a recall row in the
   session's memory partition ([memory.md §6](memory.md#6-recall)), except
   for tasks.
@@ -224,6 +226,28 @@ fits (§3).
 | Connectors over ¼ of the window | `holaclaw check` and `prompt-size`, `BUD002` | warning |
 
 The rules are listed in [check-rules.md](reference/check-rules.md).
+
+### When the server rejects a prompt
+
+A prompt is sized with estimates (§6), so the server can still find it too
+long. It answers with a `context_overflow` error, which `model.error`
+records.
+
+1. The session is compacted right away, and the step is made again from the
+   summary. This happens once in a turn, even when the turn already
+   compacted before that prompt.
+2. If the prompt is rejected again, or there was nothing to compact, the
+   turn ends. The person gets a reply that says the conversation has grown
+   too long for the model and asks them to start a new one.
+
+A fallback model can have a smaller window than the main one. When it
+rejects a prompt that was sized for the main model, the prompt is first
+built again for the fallback's window. This does not use up the one
+compaction above.
+
+The turn does not fail, so the person is not told that something went wrong.
+A rejection on a short conversation means `models.<name>.context` is higher
+than the window the server runs (§1).
 
 ## 6. Limits
 
@@ -257,6 +281,14 @@ The rules are listed in [check-rules.md](reference/check-rules.md).
 - **Estimates, not exact counts.** Tokens are estimated from the text, not
   counted with the model's tokenizer, so a cut turn can land a few tokens
   over the budget.
+- **The estimate is corrected inside a turn, not across turns.** Every
+  response reports how many prompt tokens the server counted. When that is
+  more than the estimate, the next prompts of the turn give the history that
+  much less, and a reply that much less room. A model that counts 30% more
+  than the estimate gets prompts about 30% smaller for the rest of the turn.
+  A count under the estimate changes nothing: the budget is never raised.
+  The next turn starts from the plain estimate again, so its first prompt
+  can still be rejected (§5).
 
 ## 7. Sizing a small window
 
@@ -354,6 +386,7 @@ the terminal UI draws them as the context bar under the prompt box.
 | Event | Carries |
 |---|---|
 | `context.built` | `window`, `system`, `tool_schemas`, `connectors`, `history`, `volatile`, `reply_reserve`, `total`; each fragment's name, tokens and hash; `prefix_hash`; the message and memory ids in the prompt; `overflow` (the history did not fit) and `needs_compaction` |
+| `model.response` | `estimated_prompt_tokens`, the `total` of the prompt it answers, next to `prompt_tokens`, what the server counted. A wide gap means another tokenizer, or a wrong `models.<name>.context` |
 | `context.compacted` | `trigger` (`overflow` inside a turn, `growth` after one), `outcome` (`committed`, `failed`, `ineffective` or `disabled`), `reason` and `detail`; `before`, `after` and `reclaimed` history tokens; `summarised_messages`, `summary_msg_id`, `compaction_point`, `anchors`; `compact_fails`; the summarize call's usage |
 
 The events are listed in [events.md](reference/events.md), and the keys

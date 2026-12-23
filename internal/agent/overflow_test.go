@@ -56,7 +56,7 @@ func TestOutputLimit(t *testing.T) {
 		t.Errorf("OutputLimit with no max_output = %d, want 0", got)
 	}
 	// A prompt that went into the reserve still leaves the reserve as room.
-	if got := (Breakdown{Window: 1000, Total: 990, ReplyReserve: 256}).room(); got != 256 {
+	if got := (Breakdown{Window: 1000, Total: 990, ReplyReserve: 256}).room(0); got != 256 {
 		t.Errorf("room = %d, want the reserve", got)
 	}
 }
