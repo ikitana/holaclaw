@@ -26,8 +26,8 @@ var builtinMIME = map[string]string{
 	".csv":      "text/csv",
 }
 
-// attachTool sends a workspace file to the user: the one mechanism by which
-// files leave an agent (docs/sessions.md).
+// attachTool sends a file of the workspace or the scratch folder to the user:
+// the one mechanism by which files leave an agent (docs/sessions.md).
 type attachTool struct {
 	blobs BlobPutter
 }
@@ -35,7 +35,7 @@ type attachTool struct {
 func (*attachTool) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name:        "attach",
-		Description: "Attach a workspace file to your reply: images, audio, documents. Paths are relative. This is the only way to send a file.",
+		Description: "Attach a file to your reply: images, audio, documents. Paths: relative to your scratch folder, or absolute inside it or the workspace. This is the only way to send a file.",
 		Parameters: object{
 			Properties: map[string]prop{"path": {Type: tString}},
 			Required:   []string{"path"},
@@ -52,20 +52,17 @@ func (t *attachTool) Run(ctx context.Context, c tool.Call) (tool.Result, error) 
 	if err := decodeArgs(c.Args, &a); err != nil {
 		return errf("bad arguments: %v", err), nil
 	}
-	p, err := relPath(a.Path)
-	if err != nil {
-		return errf("%v", err), nil
-	}
 	if t.blobs == nil {
 		return errf("attach: no blob store configured"), nil
 	}
-	root, err := openWorkspace(c)
+	at, err := openPath(c, a.Path)
 	if err != nil {
 		return errf("%v", err), nil
 	}
-	defer root.Close() //nolint:errcheck // read-only
+	p := at.rel
+	defer at.root.Close() //nolint:errcheck // read-only
 
-	f, err := root.Open(p)
+	f, err := at.root.Open(p)
 	if err != nil {
 		return jailErr("attach", a.Path, err), nil
 	}

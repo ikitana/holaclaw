@@ -1,7 +1,8 @@
 // Package tools holds the built-in tools: files.read / files.write /
-// files.list, fetch, attach and exec. Every tool here assumes the policy gate
-// already authorised the call (docs/security.md); what these tools enforce is
-// containment — the workspace jail (os.Root), SSRF-safe dialling, a scrubbed
+// files.list, files.rm, fetch, attach and exec. Every tool here assumes
+// the policy gate already authorised the call (docs/security.md); what these
+// tools enforce is containment — the workspace and scratch jails (os.Root),
+// SSRF-safe dialling, a scrubbed
 // exec environment — and the small-model rules of docs/context.md: flat parameters, short
 // descriptions, capped results, bad input reported as a Result, never as a
 // Go error.
@@ -50,6 +51,7 @@ func Register(r *tool.Registry, d Deps) error {
 		&filesRead{},
 		&filesWrite{},
 		&filesList{},
+		&filesRm{},
 		newFetch(d.FetchAllowPrivate, d.Browser),
 		&attachTool{blobs: d.Blobs},
 		newExec(d.ExecPath),
@@ -90,8 +92,8 @@ func decodeArgs(raw json.RawMessage, dst any) error {
 }
 
 // openWorkspace opens the agent workspace as an os.Root, creating it if
-// missing. Every filesystem operation of every tool goes through the
-// returned Root, so "..", absolute paths and symlinks pointing outside are
+// missing. Every filesystem operation of every tool goes through a Root, this
+// one or the scratch folder's, so ".." and symlinks pointing outside are
 // refused by the kernel-checked walk, not by string matching.
 func openWorkspace(c tool.Call) (*os.Root, error) {
 	dir, err := ensureWorkspace(c)
@@ -112,31 +114,105 @@ func ensureWorkspace(c tool.Call) (string, error) {
 	return c.Workspace, nil
 }
 
-// relPath validates a model-supplied path before it reaches the Root: it must
-// be relative and free of "..". The Root enforces the same thing; this only
-// turns the common mistakes into a readable message.
+// openScratch opens the conversation's scratch folder as an os.Root, creating
+// it if missing: the folder exists from its first use on.
+func openScratch(c tool.Call) (*os.Root, error) {
+	dir, err := ensureScratch(c)
+	if err != nil {
+		return nil, err
+	}
+	return os.OpenRoot(dir)
+}
+
+// ensureScratch validates the scratch path and creates the directory, private
+// to the daemon's user.
+func ensureScratch(c tool.Call) (string, error) {
+	if !filepath.IsAbs(c.Scratch) {
+		return "", fmt.Errorf("no scratch folder in this conversation")
+	}
+	if err := os.MkdirAll(c.Scratch, 0o700); err != nil {
+		return "", fmt.Errorf("scratch folder is unusable: %w", err)
+	}
+	return c.Scratch, nil
+}
+
+// place is a model-supplied path resolved to the folder it is in.
+type place struct {
+	root *os.Root
+	// rel is the path inside root.
+	rel string
+	// shown is the path as results and errors name it: relative for a
+	// relative path, absolute for an absolute one.
+	shown string
+}
+
+// openPath resolves a model-supplied path and opens the folder it is in. A
+// relative path is in this call's scratch folder, so a file is private unless
+// the model names the workspace, and a call with no scratch folder has no
+// relative paths. An absolute one must be under the scratch folder or the
+// workspace, and anything else is refused: the folder comes
+// from where the path points, never from a name the model gives. The caller
+// closes the Root.
+func openPath(c tool.Call, p string) (place, error) {
+	p = strings.TrimSpace(p)
+	if !filepath.IsAbs(p) {
+		rel, err := relPath(p)
+		if err != nil {
+			return place{}, err
+		}
+		root, err := openScratch(c)
+		return place{root: root, rel: rel, shown: rel}, err
+	}
+	clean := filepath.Clean(p)
+	if rel, ok := inside(c.Scratch, clean); ok {
+		root, err := openScratch(c)
+		return place{root: root, rel: rel, shown: clean}, err
+	}
+	if rel, ok := inside(c.Workspace, clean); ok {
+		root, err := openWorkspace(c)
+		return place{root: root, rel: rel, shown: clean}, err
+	}
+	return place{}, fmt.Errorf("path must be relative to your scratch folder, or absolute inside it or the workspace %s, not %q", c.Workspace, p)
+}
+
+// inside reports where the clean absolute path p is under dir. It only picks
+// the Root: the Root's own walk is what holds a symlink or a ".." inside.
+func inside(dir, p string) (string, bool) {
+	if !filepath.IsAbs(dir) {
+		return "", false
+	}
+	rel, err := filepath.Rel(dir, p)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", false
+	}
+	return rel, true
+}
+
+// relPath validates a model-supplied relative path before it reaches a Root:
+// it must be relative and free of "..". The Root enforces the same thing;
+// this only turns the common mistakes into a readable message.
 func relPath(p string) (string, error) {
 	p = strings.TrimSpace(p)
 	if p == "" {
 		return "", fmt.Errorf("path is required")
 	}
 	if filepath.IsAbs(p) {
-		return "", fmt.Errorf("path must be relative to the workspace, not %q", p)
+		return "", fmt.Errorf("path must be relative, not %q", p)
 	}
 	c := filepath.Clean(p)
 	if c == ".." || strings.HasPrefix(c, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("path must stay inside the workspace, not %q", p)
+		return "", fmt.Errorf("path must stay inside its folder, not %q", p)
 	}
 	return c, nil
 }
 
-// jailErr renders a Root failure without leaking absolute host paths.
+// jailErr renders a Root failure. p is the path as the model gave it.
 func jailErr(op, p string, err error) tool.Result {
 	if os.IsNotExist(err) {
-		return errf("%s: %s: no such file in the workspace", op, p)
+		return errf("%s: %s: no such file", op, p)
 	}
 	if os.IsPermission(err) {
 		return errf("%s: %s: permission denied", op, p)
 	}
-	return errf("%s: %s: refused (outside the workspace or unreadable)", op, p)
+	return errf("%s: %s: refused (outside the workspace and your scratch folder, or unreadable)", op, p)
 }

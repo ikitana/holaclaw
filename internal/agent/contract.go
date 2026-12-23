@@ -18,6 +18,9 @@ type Definition struct {
 	Core    string // built-in core prompt fragment (≤ ~300 tokens)
 	Persona string // agents/<name>/prompt.md
 	Tools   []string
+	// Workspace is the absolute path of the agent's workspace, for the
+	// `files` prompt fragment; empty leaves the fragment out.
+	Workspace string
 	// Connectors are the connector ids granted to the agent. A tool spec
 	// named "<id>.<tool>" for one of them is a connector schema: outside
 	// tool.MaxSchemaTokens, counted in Breakdown.Connectors.

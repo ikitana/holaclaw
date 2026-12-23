@@ -41,7 +41,7 @@ func registry(t *testing.T, d Deps) *tool.Registry {
 // rejects anything over tool.MaxSchemaTokens) and logs the budget.
 func TestSchemaSizes(t *testing.T) {
 	r := registry(t, Deps{Blobs: &fakeBlobs{}})
-	want := []string{"attach", "exec", "fetch", "files.list", "files.read", "files.write"}
+	want := []string{"attach", "exec", "fetch", "files.list", "files.read", "files.rm", "files.write"}
 	got := r.Names()
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("registered %v, want %v", got, want)

@@ -34,6 +34,7 @@ tags:
   - name: browser
   - name: backups
   - name: connectors
+  - name: scratch
 
 paths:
   /sessions:
@@ -1274,6 +1275,29 @@ paths:
         '409': { $ref: '#/components/responses/Error', description: "The backup is still running, or it failed: there is no archive." }
         default: { $ref: '#/components/responses/Error' }
 
+  /scratch:
+    get:
+      tags: [scratch]
+      operationId: listScratch
+      x-scope: admin
+      description: |
+        The scratch folders: one private folder per agent and conversation,
+        where the agent keeps its working files. A folder stays until its
+        session is deleted, so this is where an operator sees what they hold. Listed by agent, the largest
+        first.
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [folders], properties: { folders: { type: array, items: { $ref: '#/components/schemas/ScratchFolder' } } } } } } }
+        default: { $ref: '#/components/responses/Error' }
+  /scratch/{agent}/{id}:
+    parameters: [{ $ref: '#/components/parameters/agent' }, { $ref: '#/components/parameters/id' }]
+    delete:
+      tags: [scratch]
+      operationId: clearScratch
+      x-scope: admin
+      description: Deletes one scratch folder and everything in it. A turn that is running in its conversation is stopped first. The conversation gets an empty one the next time it needs it.
+      responses:
+        '204': { description: Cleared }
+        default: { $ref: '#/components/responses/Error' }
   /connectors:
     get:
       tags: [connectors]
@@ -2194,6 +2218,15 @@ components:
       properties:
         ok: { type: boolean }
         error: { type: string, description: What does not match, when ok is false }
+    ScratchFolder:
+      type: object
+      description: The scratch folder of one conversation of an agent.
+      required: [agent, id, size, modified_at]
+      properties:
+        agent: { type: string }
+        id: { type: string, description: 'The id of the session it belongs to, which names the folder under `<data_dir>/scratch/<agent>/`' }
+        size: { type: integer, format: int64, description: Bytes of the files in it }
+        modified_at: { type: string, format: date-time, description: The newest change of the folder or anything in it }
     Connector:
       type: object
       description: A connector. Never carries a token, a client secret, the PKCE verifier or the state.

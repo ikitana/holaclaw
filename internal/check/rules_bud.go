@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
 	"strings"
 
 	agentlib "holaclaw/internal/agent"
@@ -88,6 +89,9 @@ func budBuild(ctx context.Context, in *Input, name string) (p agentlib.Prompt, m
 		Connectors:   GrantedConnectors(in.KnownTools, a.Connectors),
 		MaxSteps:     a.Limits.MaxSteps,
 		ReplyReserve: a.Limits.ReplyReserve,
+	}
+	if in.DataDir != "" {
+		def.Workspace = filepath.Join(in.DataDir, "workspace", name)
 	}
 	p, err = agentlib.NewBuilder().Build(ctx, agentlib.BuildInput{Def: def, Model: model, Tools: toolSpecs})
 	return p, model, true, err

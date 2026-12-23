@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"holaclaw/internal/provider"
+	"holaclaw/internal/scratch"
 	"holaclaw/internal/tool"
 )
 
@@ -28,13 +29,13 @@ const (
 	sniffBytes = 8000
 )
 
-// filesRead reads a text file from the workspace.
+// filesRead reads a text file from the workspace or the scratch folder.
 type filesRead struct{}
 
 func (filesRead) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name:        "files.read",
-		Description: "Read a text file from the workspace. Paths are relative. offset is the first line, limit the line count.",
+		Description: "Read a text file. Paths: relative to your scratch folder, or absolute inside it or the workspace. offset is the first line, limit the line count.",
 		Parameters: object{
 			Properties: map[string]prop{"path": {Type: tString}, "offset": {Type: tInteger}, "limit": {Type: tInteger}},
 			Required:   []string{"path"},
@@ -53,17 +54,13 @@ func (filesRead) Run(_ context.Context, c tool.Call) (tool.Result, error) {
 	if err := decodeArgs(c.Args, &a); err != nil {
 		return errf("bad arguments: %v", err), nil
 	}
-	p, err := relPath(a.Path)
+	at, err := openPath(c, a.Path)
 	if err != nil {
 		return errf("%v", err), nil
 	}
-	root, err := openWorkspace(c)
-	if err != nil {
-		return errf("%v", err), nil
-	}
-	defer root.Close() //nolint:errcheck // read-only
+	defer at.root.Close() //nolint:errcheck // read-only
 
-	f, err := root.Open(p)
+	f, err := at.root.Open(at.rel)
 	if err != nil {
 		return jailErr("files.read", a.Path, err), nil
 	}
@@ -108,13 +105,14 @@ func selectLines(body []byte, offset, limit int) []byte {
 	return []byte(strings.Join(lines, ""))
 }
 
-// filesWrite creates or appends to a file in the workspace.
+// filesWrite creates or appends to a file in the workspace or the scratch
+// folder.
 type filesWrite struct{}
 
 func (filesWrite) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name:        "files.write",
-		Description: "Write a file in the workspace, creating parent dirs. Paths are relative. append adds to the end, not replacing.",
+		Description: "Write a file, creating parent dirs. Paths: relative to your scratch folder, or absolute inside it or the workspace. append adds to the end, not replacing.",
 		Parameters: object{
 			Properties: map[string]prop{"path": {Type: tString}, "content": {Type: tString}, "append": {Type: tBoolean}},
 			Required:   []string{"path", "content"},
@@ -133,17 +131,14 @@ func (filesWrite) Run(_ context.Context, c tool.Call) (tool.Result, error) {
 	if err := decodeArgs(c.Args, &a); err != nil {
 		return errf("bad arguments: %v", err), nil
 	}
-	p, err := relPath(a.Path)
-	if err != nil {
-		return errf("%v", err), nil
-	}
 	if len(a.Content) > maxWriteBytes {
 		return errf("files.write: content is %d bytes, cap is %d; write it in parts", len(a.Content), maxWriteBytes), nil
 	}
-	root, err := openWorkspace(c)
+	at, err := openPath(c, a.Path)
 	if err != nil {
 		return errf("%v", err), nil
 	}
+	root, p := at.root, at.rel
 	defer root.Close() //nolint:errcheck // the write is fsync-free anyway
 
 	if dir := filepath.Dir(p); dir != "." {
@@ -172,16 +167,16 @@ func (filesWrite) Run(_ context.Context, c tool.Call) (tool.Result, error) {
 	if a.Append {
 		verb = "appended"
 	}
-	return tool.Result{Text: fmt.Sprintf("%s %d bytes to %s", verb, n, p)}, nil
+	return tool.Result{Text: fmt.Sprintf("%s %d bytes to %s", verb, n, at.shown)}, nil
 }
 
-// filesList lists one directory level of the workspace.
+// filesList lists one directory level of the workspace or the scratch folder.
 type filesList struct{}
 
 func (filesList) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name:        "files.list",
-		Description: "List one directory level of the workspace. path defaults to the workspace root. Directories end in /.",
+		Description: "List one directory level. path defaults to your scratch folder, is relative to it, or absolute inside it or the workspace. Directories end in /.",
 		Parameters:  object{Properties: map[string]prop{"path": {Type: tString}}}.raw(),
 	}
 }
@@ -195,20 +190,17 @@ func (filesList) Run(_ context.Context, c tool.Call) (tool.Result, error) {
 	if err := decodeArgs(c.Args, &a); err != nil {
 		return errf("bad arguments: %v", err), nil
 	}
-	p := "."
-	if strings.TrimSpace(a.Path) != "" {
-		var err error
-		if p, err = relPath(a.Path); err != nil {
-			return errf("%v", err), nil
-		}
+	if strings.TrimSpace(a.Path) == "" {
+		a.Path = "."
 	}
-	root, err := openWorkspace(c)
+	at, err := openPath(c, a.Path)
 	if err != nil {
 		return errf("%v", err), nil
 	}
-	defer root.Close() //nolint:errcheck // read-only
+	p := at.shown
+	defer at.root.Close() //nolint:errcheck // read-only
 
-	d, err := root.Open(p)
+	d, err := at.root.Open(at.rel)
 	if err != nil {
 		return jailErr("files.list", p, err), nil
 	}
@@ -241,4 +233,46 @@ func (filesList) Run(_ context.Context, c tool.Call) (tool.Result, error) {
 		b.WriteString("(empty)\n")
 	}
 	return tool.Result{Text: capText(b.String(), maxReadBytes)}, nil
+}
+
+// filesRm deletes a file or a folder of the workspace or the scratch folder:
+// the one tool that deletes, and never a whole folder of the two.
+type filesRm struct{}
+
+func (filesRm) Spec() provider.ToolSpec {
+	return provider.ToolSpec{
+		Name:        "files.rm",
+		Description: "Delete a file, or a folder with everything in it. Paths: relative to your scratch folder, or absolute inside it or the workspace.",
+		Parameters: object{
+			Properties: map[string]prop{"path": {Type: tString}},
+			Required:   []string{"path"},
+		}.raw(),
+	}
+}
+
+func (filesRm) Risk() tool.Risk { return tool.RiskWrite }
+
+func (filesRm) Run(_ context.Context, c tool.Call) (tool.Result, error) {
+	var a struct {
+		Path string `json:"path"`
+	}
+	if err := decodeArgs(c.Args, &a); err != nil {
+		return errf("bad arguments: %v", err), nil
+	}
+	at, err := openPath(c, a.Path)
+	if err != nil {
+		return errf("%v", err), nil
+	}
+	defer at.root.Close() //nolint:errcheck // nothing is written through it
+
+	if at.rel == "." {
+		return errf("files.rm: %s is the whole folder: name what to delete in it", at.shown), nil
+	}
+	if _, err := at.root.Lstat(at.rel); err != nil {
+		return jailErr("files.rm", at.shown, err), nil
+	}
+	if err := scratch.RemoveAll(at.root, at.rel); err != nil {
+		return jailErr("files.rm", at.shown, err), nil
+	}
+	return tool.Result{Text: "deleted " + at.shown}, nil
 }

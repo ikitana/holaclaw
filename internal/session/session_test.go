@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -545,6 +546,56 @@ func TestAbort(t *testing.T) {
 	}
 	if h.m.Abort("nope") {
 		t.Fatal("Abort on an unknown session reported true")
+	}
+}
+
+// Stop cancels the running turn and returns only once it has ended, however
+// long the turn takes to wind down.
+func TestStopWaitsForTheTurnToEnd(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{}, 1)
+	var ended atomic.Bool
+	h := newHarness(t, func(ctx context.Context, _ agent.TurnInput) (agent.TurnResult, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond) // a tool call that is slow to notice
+		ended.Store(true)
+		return agent.TurnResult{Stop: agent.StopAborted}, ctx.Err()
+	})
+	sess := h.session("main/tg/dm/u1")
+	h.submit(sess, "slow")
+	<-started
+	if err := h.m.Stop(context.Background(), sess.ID); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if !ended.Load() {
+		t.Fatal("Stop returned while the turn was still running")
+	}
+	// Nothing runs: nothing to wait for, in a session with an actor or none.
+	for _, id := range []event.ID{sess.ID, "nope"} {
+		if err := h.m.Stop(context.Background(), id); err != nil {
+			t.Errorf("Stop of an idle session %q: %v", id, err)
+		}
+	}
+}
+
+// Stop gives up with its context when the turn does not end in time.
+func TestStopGivesUpWithItsContext(t *testing.T) {
+	t.Parallel()
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	h := newHarness(t, func(ctx context.Context, _ agent.TurnInput) (agent.TurnResult, error) {
+		started <- struct{}{}
+		<-release
+		return agent.TurnResult{Stop: agent.StopAborted}, ctx.Err()
+	})
+	defer close(release)
+	sess := h.session("main/tg/dm/u1")
+	h.submit(sess, "stuck")
+	<-started
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := h.m.Stop(ctx, sess.ID); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Stop of a turn that does not end = %v, want the deadline", err)
 	}
 }
 

@@ -36,7 +36,7 @@ import (
 
 // Backend is everything the handlers need. The daemon fills the fields it has;
 // the optional ones (Memory, Tasks, Skills, Backups, Channels, ChannelLinker,
-// ProviderLogin, Connectors) answer 501 `not_implemented` while their milestone is
+// ProviderLogin, Connectors, Scratch) answer 501 `not_implemented` while their milestone is
 // missing, so the surface of /v1 never changes shape between builds.
 type Backend struct {
 	Config *config.Config
@@ -94,6 +94,8 @@ type Backend struct {
 	// Connectors is the connector manager (docs/connectors.md §8); nil
 	// answers 501.
 	Connectors ConnectorBackend
+	// Scratch is the scratch folders (docs/sessions.md §8); nil answers 501.
+	Scratch ScratchBackend
 	// BeforeDeleteSession runs before a session is deleted; an error aborts it.
 	BeforeDeleteSession func(ctx context.Context, id event.ID) error
 
@@ -272,6 +274,8 @@ var scopes = map[string]auth.Scope{
 	"reconnectConnector":   auth.ScopeAdmin,
 	"inspectConnector":     auth.ScopeAdmin,
 	"deleteConnector":      auth.ScopeAdmin,
+	"listScratch":          auth.ScopeAdmin,
+	"clearScratch":         auth.ScopeAdmin,
 }
 
 // route is one spec operation as the router sees it: method plus path
@@ -371,6 +375,8 @@ var routes = map[route]string{
 	{"DELETE", "/connectors/{id}"}:                 "deleteConnector",
 	{"POST", "/connectors/{id}/code"}:              "postConnectorCode",
 	{"POST", "/connectors/{id}/reconnect"}:         "reconnectConnector",
+	{"GET", "/scratch"}:                            "listScratch",
+	{"DELETE", "/scratch/{agent}/{id}"}:            "clearScratch",
 }
 
 // ptr is the pointer-to-value helper the generated optional fields need.

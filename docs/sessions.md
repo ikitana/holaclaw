@@ -12,6 +12,7 @@ by side, what a message carries, and how a reply gets back.
 5. [Messages and attachments](#5-messages-and-attachments)
 6. [Replies and reactions](#6-replies-and-reactions)
 7. [Inbound delivery](#7-inbound-delivery)
+8. [Workspace and scratch folders](#8-workspace-and-scratch-folders)
 
 ## 1. Concepts
 
@@ -127,7 +128,8 @@ Attachment { id, blob_id, mime, name, size, sha256,
   The description and the transcript are made once and stored with the
   message ([models.md §6](models.md#6-images-and-audio)).
 - **From the agent**, a file travels as an attachment on its reply: `attach`
-  adds a workspace file, `image.generate` a generated image. The model's text
+  adds a file from the workspace or the scratch folder (§8),
+  `image.generate` a generated image. The model's text
   is never parsed for media.
 - **Markdown is canonical.** Each channel converts it to its own format and
   splits long replies. A channel declares the kinds and sizes it takes; an
@@ -163,3 +165,90 @@ days); a message seen before is dropped as `router.dropped` with reason
 is in its own doc: [Telegram](channels/telegram.md),
 [Slack](channels/slack.md), [Google Chat](channels/googlechat.md),
 [WhatsApp](channels/whatsapp.md).
+
+## 8. Workspace and scratch folders
+
+An agent keeps files in two folders. Both live under the data directory.
+
+| Folder | Path | Who reaches it |
+|---|---|---|
+| **Workspace** | `<data_dir>/workspace/<agent>/` | every conversation of the agent |
+| **Scratch** | `<data_dir>/scratch/<agent>/<folder>/` | one conversation |
+
+A **scratch folder** is private to a conversation, and it is where files go
+by default: a converted image, a downloaded report, a draft. A relative path
+is in the scratch folder. `exec` runs its commands there, with the folder as
+their `HOME`.
+
+The **workspace** is shared and permanent. A file the agent writes there
+while helping one person can be read from every other conversation. It is
+the place for what other conversations should find later: a shared
+reference, or the state a task keeps from one run to the next. The agent
+reaches it by absolute path only, so sharing a file is a deliberate step.
+
+- **One per conversation.** Every session has its own folder: a DM on a
+  channel, a room, a thread, each conversation of an app, each task run.
+  Two conversations of the same person don't share files, unlike their
+  memory ([memory.md §2](memory.md#2-partitions)). What several
+  conversations need goes in the workspace.
+- **The folder is named by the session id**, so no identity id or channel
+  name ends up in a path. The folder is created the first time a tool uses
+  it, readable only by the daemon's user.
+- **The agent is told where files go.** The system prompt of an agent with
+  `files`, `attach` or `exec` says that relative paths and commands are in
+  the scratch folder, and names the workspace by its absolute path. It
+  tells the agent to write to the workspace only what other conversations
+  or a later task run should find. The text is the same in every
+  conversation of the agent, so it is cached with the rest of the system
+  prompt ([context.md §1](context.md#1-concepts)).
+- **Paths decide the folder.** `files.read`, `files.write`, `files.list`,
+  `files.rm` and `attach` take a relative path, which is in the
+  conversation's scratch folder, or an absolute path inside that folder or
+  the workspace. Any other absolute path is refused, another conversation's
+  scratch folder included. The refusal names the workspace, so the agent
+  can correct the path in the same turn.
+- **Your prompts name the folder.** A file you keep in the workspace for the
+  agent, like a price list, is not found by its bare name. Say in the
+  agent's prompt or in the skill that it is in the workspace.
+- **A task run starts with an empty folder.** Each run has its own scratch
+  folder, so a task that keeps state between runs writes it to the
+  workspace.
+- **It lasts as long as the conversation.** There is no size cap and no
+  expiry, so work started on a Friday is still there on Monday. The agent
+  deletes what it no longer needs with `files.rm`, which is part of the
+  `files` group. It deletes one file, or one folder with everything in it,
+  from the scratch folder or the workspace. It never deletes a whole
+  scratch folder or the whole workspace in one call.
+
+A scratch folder is deleted with what it belongs to:
+
+- **Deleting a session** removes its scratch folder. A turn that is
+  running in it is stopped first.
+- **Archiving a session** removes nothing. The session is kept, and so are
+  its files.
+- **Deleting an identity or a room** removes the folders of its sessions in
+  every agent, and stops the turns running in them. The sessions
+  themselves stay.
+
+As an operator, you see every folder and clean up with the CLI:
+
+```console
+$ holaclaw scratch
+AGENT  SESSION                     SIZE     CHANGED
+main   01JZ8Q4M7T2K9XW3HBV5NCR6DE  1048576  2026-01-12 09:30:00Z
+main   01JY3M5K8R1T6W9XHBV2NCQ4DA  2048     2025-11-03 17:02:11Z
+
+$ holaclaw scratch clear main 01JZ8Q4M7T2K9XW3HBV5NCR6DE
+cleared main 01JZ8Q4M7T2K9XW3HBV5NCR6DE
+```
+
+The size is in bytes. `holaclaw sessions list` tells you which conversation
+a session id is. Clearing a folder stops the turn that is running in its
+conversation first, so no command loses its files halfway. The same list and the same clear are in the API,
+`GET /v1/scratch` and `DELETE /v1/scratch/{agent}/{id}`, with the `admin`
+scope ([reference/api.md](reference/api.md)).
+
+The scope rules protect the `files` tools and `attach`. They are not a
+sandbox: `exec` starts in the conversation's scratch folder and runs as the
+daemon's user, so a command can read other folders
+([security.md §4](security.md#4-tools-and-policies)).

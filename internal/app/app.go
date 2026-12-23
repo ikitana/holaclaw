@@ -265,7 +265,13 @@ func (a *App) Definition(name string) (agent.Definition, error) {
 	}
 	def := a.Config.Definition(name)
 	def.Core = agent.CorePrompt()
+	def.Workspace = a.Workspace(name)
 	return def, nil
+}
+
+// Workspace is the folder an agent's conversations share (docs/sessions.md §8).
+func (a *App) Workspace(agentName string) string {
+	return filepath.Join(a.DataDir, "workspace", agentName)
 }
 
 // Executor returns the agent's tool set (nil when it has no tools): the

@@ -139,7 +139,7 @@ type TurnInput struct {
 	History    []event.Message
 	Injections []Injection
 	// Call is the template for every tool call: its trusted fields (Origin,
-	// Role, UserID, RunKind, Agent, Partition, Workspace, …) are copied in.
+	// Role, UserID, RunKind, Agent, Partition, Workspace, Scratch, …) are copied in.
 	Call   tool.Call
 	Images func(ctx context.Context, a event.Attachment) ([]byte, error)
 	// ReplyTarget resolves reply targets for the builder (BuildInput.ReplyTarget).

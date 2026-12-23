@@ -866,3 +866,19 @@ func (c *Client) PostConnectorCode(ctx context.Context, id string, in gen.Connec
 func (c *Client) DeleteConnector(ctx context.Context, id string) error {
 	return c.do(ctx, http.MethodDelete, "/connectors/"+url.PathEscape(id), nil, nil)
 }
+
+// --- scratch ------------------------------------------------------------------
+
+// ListScratch is every scratch folder, by agent, the largest first.
+func (c *Client) ListScratch(ctx context.Context) ([]gen.ScratchFolder, error) {
+	var out struct {
+		Folders []gen.ScratchFolder `json:"folders"`
+	}
+	err := c.do(ctx, http.MethodGet, "/scratch", nil, &out)
+	return out.Folders, err
+}
+
+// ClearScratch deletes one scratch folder of an agent, by its id.
+func (c *Client) ClearScratch(ctx context.Context, agent, id string) error {
+	return c.do(ctx, http.MethodDelete, "/scratch/"+url.PathEscape(agent)+"/"+url.PathEscape(id), nil, nil)
+}

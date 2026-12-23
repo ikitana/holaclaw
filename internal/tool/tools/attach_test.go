@@ -13,14 +13,14 @@ import (
 )
 
 func TestAttachRoundTrip(t *testing.T) {
-	ws := t.TempDir()
-	if err := os.WriteFile(filepath.Join(ws, "report.md"), []byte("# hi\n"), 0o600); err != nil {
+	scratch := t.TempDir()
+	if err := os.WriteFile(filepath.Join(scratch, "report.md"), []byte("# hi\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	blobs := &fakeBlobs{}
 	r := registry(t, Deps{Blobs: blobs})
 
-	res := run(t, r, "attach", ws, `{"path":"report.md"}`)
+	res := run(t, r, "attach", scratch, `{"path":"report.md"}`)
 	if res.IsError {
 		t.Fatalf("attach: %s", res.Text)
 	}
@@ -52,7 +52,7 @@ func TestAttachRoundTrip(t *testing.T) {
 }
 
 func TestAttachMIMEAndKind(t *testing.T) {
-	ws := t.TempDir()
+	scratch := t.TempDir()
 	png := append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, make([]byte, 32)...)
 	files := map[string][]byte{
 		"pic.png":  png,
@@ -61,7 +61,7 @@ func TestAttachMIMEAndKind(t *testing.T) {
 		"sniff":    png, // no extension: content sniffing decides
 	}
 	for name, body := range files {
-		if err := os.WriteFile(filepath.Join(ws, name), body, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(scratch, name), body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -77,7 +77,7 @@ func TestAttachMIMEAndKind(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		res := run(t, r, "attach", ws, string(args))
+		res := run(t, r, "attach", scratch, string(args))
 		if res.IsError {
 			t.Fatalf("attach %s: %s", name, res.Text)
 		}
@@ -88,14 +88,14 @@ func TestAttachMIMEAndKind(t *testing.T) {
 }
 
 func TestAttachFailures(t *testing.T) {
-	ws := t.TempDir()
-	if err := os.WriteFile(filepath.Join(ws, "ok.txt"), []byte("x"), 0o600); err != nil {
+	scratch := t.TempDir()
+	if err := os.WriteFile(filepath.Join(scratch, "ok.txt"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(ws, "dir"), 0o750); err != nil {
+	if err := os.Mkdir(filepath.Join(scratch, "dir"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	big := filepath.Join(ws, "big.bin")
+	big := filepath.Join(scratch, "big.bin")
 	f, err := os.Create(big)
 	if err != nil {
 		t.Fatal(err)
@@ -113,7 +113,7 @@ func TestAttachFailures(t *testing.T) {
 		{`{"path":""}`, "path is required"},
 		{`nope`, "bad arguments"},
 	} {
-		res := run(t, r, "attach", ws, tc.args)
+		res := run(t, r, "attach", scratch, tc.args)
 		if !res.IsError || !strings.Contains(res.Text, tc.want) {
 			t.Errorf("attach %s = %q (err=%v), want %q", tc.args, res.Text, res.IsError, tc.want)
 		}
@@ -124,14 +124,14 @@ func TestAttachFailures(t *testing.T) {
 
 	// No blob store, and a failing blob store.
 	noStore := registry(t, Deps{})
-	if res := run(t, noStore, "attach", ws, `{"path":"ok.txt"}`); !res.IsError {
+	if res := run(t, noStore, "attach", scratch, `{"path":"ok.txt"}`); !res.IsError {
 		t.Error("attach without a blob store succeeded")
 	}
 	broken := tool.NewRegistry()
 	if err := Register(broken, Deps{Blobs: &fakeBlobs{err: errors.New("disk full")}}); err != nil {
 		t.Fatal(err)
 	}
-	res := run(t, broken, "attach", ws, `{"path":"ok.txt"}`)
+	res := run(t, broken, "attach", scratch, `{"path":"ok.txt"}`)
 	if !res.IsError || !strings.Contains(res.Text, "disk full") {
 		t.Errorf("failing blob store = %q (err=%v)", res.Text, res.IsError)
 	}

@@ -78,22 +78,38 @@ func (d *Daemon) automaticBackups(ctx context.Context) {
 }
 
 // forgetSession removes what was derived from a session before the session
-// itself goes: its recall memory. A failure aborts the deletion.
+// itself goes: its recall memory, and its scratch folder. A failure aborts the
+// deletion. The running turn is stopped before anything is removed: it could
+// still save a summary of the conversation, which would stay searchable
+// after the session is gone.
 func (d *Daemon) forgetSession(ctx context.Context, id event.ID) error {
-	_, err := d.App.Memory.ForgetSession(ctx, id)
-	return err
+	if err := d.stopTurn(ctx, id); err != nil {
+		return err
+	}
+	if _, err := d.App.Memory.ForgetSession(ctx, id); err != nil {
+		return err
+	}
+	sess, err := d.App.Store.GetSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	return d.removeScratch(ctx, sess)
 }
 
-// beforeDeleteUser stops everything that would keep acting for the user.
+// beforeDeleteUser stops everything that would keep acting for the user, and
+// removes the scratch folders of its sessions: the sessions stay, and the
+// working files of a deleted identity should not.
 func (d *Daemon) beforeDeleteUser(ctx context.Context, id event.ID) error {
-	if d.tasks == nil {
-		return nil
+	if d.tasks != nil {
+		n, err := d.tasks.CancelByUser(ctx, id)
+		if n > 0 {
+			d.log.Info("cancelled the tasks of a deleted user", "user", id, "count", n)
+		}
+		if err != nil {
+			return err
+		}
 	}
-	n, err := d.tasks.CancelByUser(ctx, id)
-	if n > 0 {
-		d.log.Info("cancelled the tasks of a deleted user", "user", id, "count", n)
-	}
-	return err
+	return d.removeUserScratch(ctx, id)
 }
 
 // beforeEnable applies the missed-run policy to what came due while the

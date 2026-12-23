@@ -1794,6 +1794,20 @@ type ScanFinding struct {
 	Message string `json:"message"`
 }
 
+// ScratchFolder The scratch folder of one conversation of an agent.
+type ScratchFolder struct {
+	Agent string `json:"agent"`
+
+	// Id The id of the session it belongs to, which names the folder under `<data_dir>/scratch/<agent>/`
+	Id string `json:"id"`
+
+	// ModifiedAt The newest change of the folder or anything in it
+	ModifiedAt time.Time `json:"modified_at"`
+
+	// Size Bytes of the files in it
+	Size int64 `json:"size"`
+}
+
 // Session defines model for Session.
 type Session struct {
 	Agent string `json:"agent"`
@@ -2619,6 +2633,12 @@ type ServerInterface interface {
 
 	// (POST /restart)
 	RestartDaemon(w http.ResponseWriter, r *http.Request)
+
+	// (GET /scratch)
+	ListScratch(w http.ResponseWriter, r *http.Request)
+
+	// (DELETE /scratch/{agent}/{id})
+	ClearScratch(w http.ResponseWriter, r *http.Request, agent Agent, id Id)
 
 	// (GET /sessions)
 	ListSessions(w http.ResponseWriter, r *http.Request, params ListSessionsParams)
@@ -4237,6 +4257,55 @@ func (siw *ServerInterfaceWrapper) RestartDaemon(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ListScratch operation middleware
+func (siw *ServerInterfaceWrapper) ListScratch(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListScratch(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ClearScratch operation middleware
+func (siw *ServerInterfaceWrapper) ClearScratch(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent Agent
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", r.PathValue("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "agent", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ClearScratch(w, r, agent, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListSessions operation middleware
 func (siw *ServerInterfaceWrapper) ListSessions(w http.ResponseWriter, r *http.Request) {
 
@@ -5186,6 +5255,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups/upload", wrapper.UploadBackup)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups/{id}/restore", wrapper.RestoreBackup)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/backups/{id}/verify", wrapper.VerifyBackup)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/scratch", wrapper.ListScratch)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/scratch/{agent}/{id}", wrapper.ClearScratch)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/connectors", wrapper.ListConnectors)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/connectors", wrapper.CreateConnector)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/connectors/inspect", wrapper.InspectConnector)

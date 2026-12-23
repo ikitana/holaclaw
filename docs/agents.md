@@ -54,8 +54,11 @@ The folder name is the agent's name. It may use lower-case letters, digits,
 `-` and `_`, and must start with a letter or digit.
 
 Each agent also has a **workspace**, a folder under the data directory:
-`<data_dir>/workspace/<name>/`. The `files` and `attach` tools can only reach
-files inside it, and `exec` runs commands there.
+`<data_dir>/workspace/<name>/`. Every conversation of the agent shares it.
+Each conversation also has a private **scratch folder**. Files go there by
+default, and `exec` runs commands there. The `files` and `attach` tools can
+only reach those two folders
+([sessions.md §8](sessions.md#8-workspace-and-scratch-folders)).
 
 This is the agent `init` creates:
 
@@ -146,7 +149,7 @@ disabled = ["release"]
 
 You choose an agent's tools with the `tools` list. You can name a single
 tool, like `files.read`, or a whole group, like `files`, which gives
-`files.read`, `files.list` and `files.write`.
+`files.read`, `files.list`, `files.write` and `files.rm`.
 
 Some tools are added without being listed:
 

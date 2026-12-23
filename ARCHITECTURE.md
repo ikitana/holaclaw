@@ -238,6 +238,7 @@ error.
 | `internal/approval` | approvals and grants |
 | `internal/guard`, `internal/taint` | the guard model and the taint scorer |
 | `internal/memory` | the memory contract and its SQLite implementation |
+| `internal/scratch` | the scratch folders: one private folder per agent and conversation |
 | `internal/skill` | skills: loading, the index, installing |
 | `internal/connector` | connectors to remote MCP servers: OAuth, sessions, tool lists |
 | `internal/task` | tasks: rows, the scheduler, delivery |

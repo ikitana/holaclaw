@@ -65,7 +65,9 @@ What matters for the policy gate:
   block of the channel's agent allows `exec`, `write` or `external`, and any
   guest class that is not `deny` is a warning (POL004).
 - **Every user of an agent shares its workspace and its browser logins.** The
-  workspace is the agent's, not a person's.
+  workspace is the agent's, not a person's. Each conversation also has a
+  private scratch folder, where its files go by default
+  ([sessions.md §8](sessions.md#8-workspace-and-scratch-folders)).
 
 ## 3. The control API
 
@@ -155,9 +157,10 @@ their own approvals there (§5).
 |---|---|---|
 | `memory.search` | read | the memory read set ([memory.md](memory.md)); never in a task |
 | `memory.save`, `memory.forget` | write | the same; refused for guests |
-| `files.read`, `files.list` | read | the workspace, opened as an `os.Root`: `..`, absolute paths and symlinks out of it are refused; reads capped at 16 KiB |
+| `files.read`, `files.list` | read | the workspace and the conversation's scratch folder ([sessions.md §8](sessions.md#8-workspace-and-scratch-folders)), each opened as an `os.Root`: `..` and symlinks out of them are refused, and so is an absolute path outside both; reads capped at 16 KiB |
 | `files.write` | write | the same |
-| `attach` | read | the workspace |
+| `files.rm` | write | the same two folders: it deletes one file or folder inside them, never the whole scratch folder or the whole workspace |
+| `attach` | read | the same two folders |
 | `react` | read | offered only on a channel with reactions; the target is the turn's own message |
 | `skill.load` | read | the agent's skills ([skills.md](skills.md)) |
 | `skill.save`, `skill.forget` | write | offered only to an owner or admin, never in a task |
@@ -170,13 +173,15 @@ their own approvals there (§5).
 | connector tools | the server's hints | [connectors.md §6](connectors.md#6-permissions-and-trust) |
 | `exec` | exec | below |
 
-**`exec`** runs `/bin/sh -c <command>` in the agent's workspace, with nothing
-inherited from the daemon: `PATH=/usr/local/bin:/usr/bin:/bin`, `HOME` set to
-the workspace, `LANG` and `TERM`, and stdin from `/dev/null`. It times out
+**`exec`** runs `/bin/sh -c <command>` in the conversation's scratch folder,
+with nothing inherited from the daemon: `PATH=/usr/local/bin:/usr/bin:/bin`,
+`HOME` set to the scratch folder too, `LANG` and `TERM`, and stdin from
+`/dev/null`. It times out
 after 30 seconds by default and 300 at most, then the whole process group is
 killed. Output is capped at 16 KiB, head and tail kept. There is no OS
 sandbox: what the command can reach is what the daemon's user can reach,
-narrowed only by the systemd unit (§9).
+narrowed only by the systemd unit (§9). That includes the scratch folders of
+other conversations, which the `files` tools refuse.
 
 **Targets come from the origin.** No tool takes a person or a conversation as
 an argument. A reply, an attachment, a reaction and a task's result go where
@@ -405,7 +410,7 @@ The mark follows it: a compaction summary or a recall row made from it stays
 wrapped ([context.md §4](context.md#4-compaction)). A reply derived from it is
 stored as tainted, but replayed unwrapped. When a user replies to it, its
 quote is wrapped ([context.md §2](context.md#2-building-a-prompt)). `files.read` results are not
-marked: the workspace is the agent's own.
+marked: the workspace and the scratch folder are the agent's own.
 
 **Tainted** is a judgement about whether that content tries to steer the
 agent. Each untrusted tool result is scored once, when it arrives, by a
@@ -532,7 +537,8 @@ user, with no login shell:
 
 **`exec` children** inherit that unit: the same user, the same read-only
 filesystem, the same syscall filter. Inside it, `exec` adds its own limits:
-the agent's workspace as working directory and `HOME`, an environment rebuilt
+the conversation's scratch folder as working directory and `HOME`, an
+environment rebuilt
 from nothing (`PATH=/usr/local/bin:/usr/bin:/bin`), no stdin, a timeout of 30
 seconds by default and 300 at most, after which the whole process group is
 killed, and 16 KiB of output. There is no per-command sandbox: a command can
@@ -642,6 +648,11 @@ The events are listed in [events.md](reference/events.md).
   access, keep `exec` at `ask`, and allow-list only what you need.
 - **The workspace is shared.** Every user of an agent reads and writes the
   same files, and `files.read` content is trusted.
+- **Scratch folders are private to the `files` tools only.** One
+  conversation can't read another's scratch folder with `files` or `attach`,
+  but an `exec` command can. A scratch folder is deleted with
+  its session, not before, and has no size cap: watch them with
+  `holaclaw scratch`.
 - **The guard sees arguments.** A cloud guard sends up to 1500 bytes of every
   non-read call's arguments to its provider. There is no switch to send only
   metadata.

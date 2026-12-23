@@ -1119,6 +1119,36 @@ usage: holaclaw memory forget <id> [flags]
 | `--partition string` |  | memory partition, e.g. dm/\<user id> |
 | `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
 
+### `holaclaw scratch`
+
+list the scratch folders of the conversations, or clear one
+
+```
+usage: holaclaw scratch [flags]
+
+The scratch folder of a conversation is where its agent keeps working files. It is deleted with its session: this lists every folder with its size and its last change.
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
+
+#### `holaclaw scratch clear`
+
+delete the scratch folder of one conversation, by its session id
+
+```
+usage: holaclaw scratch clear <agent> <session> [flags]
+
+Deletes the scratch folder of one conversation and everything in it. A turn that is running in that conversation is stopped first.
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
+
 ### `holaclaw skills`
 
 browse the skills of an agent, or manage them

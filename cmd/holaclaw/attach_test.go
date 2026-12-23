@@ -201,7 +201,7 @@ func TestChatApprovalPromptAnsweredYes(t *testing.T) {
 	if !strings.Contains(out, "written") {
 		t.Errorf("stdout = %q", out)
 	}
-	if _, err := os.Stat(filepath.Join(e.dir, "data", "workspace", "main", "asked.txt")); err != nil {
+	if _, err := os.Stat(writtenFile(e.dir, "asked.txt")); err != nil {
 		t.Errorf("the approved write did not happen: %v", err)
 	}
 }

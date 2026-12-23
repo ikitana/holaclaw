@@ -4,14 +4,14 @@
   "steps": [
     {
       "step": 1,
-      "digest": "879106e1b90f012b9186f7370a6c9afce973fafbb4b2b0ea1a7fa15fbb017682",
+      "digest": "3247f726a34f5b254b0a6d80c3617b54ebac43ef089c4cfd0866efe8aa841522",
       "shape": {
         "questions": [
           "kind",
           "safe"
         ],
-        "state_chars": 213,
-        "state_tail": "…e workspace. path defaults to the workspace root. Directories end in /.\nrisk: write\nrun: interactive\nrole: owner\nargs_bytes: 16\n\u003cargs\u003e\n{\"path\":\"notes\"}\n\u003c/args\u003e\n"
+        "state_chars": 256,
+        "state_tail": "…ve to it, or absolute inside it or the workspace. Directories end in /.\nrisk: write\nrun: interactive\nrole: owner\nargs_bytes: 16\n\u003cargs\u003e\n{\"path\":\"notes\"}\n\u003c/args\u003e\n"
       },
       "response": {
         "answers": {

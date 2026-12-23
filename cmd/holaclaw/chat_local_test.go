@@ -27,9 +27,15 @@ func localConfig(t *testing.T, tools, policy string, script ...testmodel.Step) s
 	return e.dir
 }
 
-// workspaceFile is where the files tool writes inside a local run.
-func workspaceFile(dir, name string) string {
-	return filepath.Join(dir, "data", "workspace", "main", name)
+// writtenFile is where the files tool writes a relative path inside a local
+// run: the conversation's scratch folder. It is a path that does not exist
+// when no scratch folder has the file.
+func writtenFile(dir, name string) string {
+	base := filepath.Join(dir, "data", "scratch", "main")
+	if m, _ := filepath.Glob(filepath.Join(base, "*", name)); len(m) > 0 {
+		return m[0]
+	}
+	return filepath.Join(base, "none", name)
 }
 
 func TestChatLocalDeniesAnExecCallByPolicy(t *testing.T) {
@@ -88,7 +94,7 @@ func TestChatLocalAsksBeforeWritingAndHonoursTheAnswer(t *testing.T) {
 			if !strings.Contains(errOut, "nothing is persisted") {
 				t.Errorf("the prompt did not say choices are not persisted: %q", errOut)
 			}
-			_, err := os.Stat(workspaceFile(dir, "asked.txt"))
+			_, err := os.Stat(writtenFile(dir, "asked.txt"))
 			if tc.written && err != nil {
 				t.Errorf("the approved write did not happen: %v", err)
 			}
@@ -120,7 +126,7 @@ func TestChatLocalSessionChoiceIsNotAskedTwice(t *testing.T) {
 		t.Errorf("asked %d times, want 1:\n%s", n, errOut)
 	}
 	for _, name := range []string{"one.txt", "two.txt"} {
-		if _, err := os.Stat(workspaceFile(dir, name)); err != nil {
+		if _, err := os.Stat(writtenFile(dir, name)); err != nil {
 			t.Errorf("%s was not written: %v", name, err)
 		}
 	}
@@ -142,7 +148,7 @@ func TestChatLocalOneShotDeniesAnAsk(t *testing.T) {
 	if !strings.Contains(errOut, "nobody to ask") {
 		t.Errorf("stderr = %q", errOut)
 	}
-	if _, err := os.Stat(workspaceFile(dir, "asked.txt")); err == nil {
+	if _, err := os.Stat(writtenFile(dir, "asked.txt")); err == nil {
 		t.Error("a one-shot run wrote the file without an approval")
 	}
 	if !strings.Contains(out, "I was not allowed") {
