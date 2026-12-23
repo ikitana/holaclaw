@@ -86,10 +86,14 @@ type Injection struct {
 
 // BuildInput is everything the context builder needs for one model call.
 type BuildInput struct {
-	Def        Definition
-	Model      provider.Model
-	Tools      []provider.ToolSpec
-	History    []event.Message // transcript after the compaction point, in order
+	Def     Definition
+	Model   provider.Model
+	Tools   []provider.ToolSpec
+	History []event.Message // transcript after the compaction point, in order
+	// Drift is how many times more prompt tokens the server counted than an
+	// earlier prompt of the turn was estimated at. Over 1 it lowers the
+	// history budget by that much; anything else leaves the estimate as it is.
+	Drift      float64
 	Injections []Injection
 	// Images resolves image attachments to bytes for vision-capable models;
 	// nil means images are represented by their stub/derived text only.

@@ -99,6 +99,9 @@ const (
 	emptyReply  = "Sorry, I have nothing to add."
 	leakReply   = "Sorry, I could not complete that."
 	cutOffReply = "Sorry, I could not do that: it was too long for one step, and it did not run."
+	// tooLongReply ends a turn whose prompt the server refused as too long
+	// with nothing left to compact.
+	tooLongReply = "Sorry, this conversation has grown too long for the model, and I could not shorten it. Please start a new one."
 )
 
 // ErrDroppedStream is returned when a stream ends without a finish reason
@@ -226,13 +229,21 @@ type turnState struct {
 	// grew: asking again would summarise the same messages.
 	compactTried bool
 	// compactOff says a Compact of this turn failed. It is not asked again in
-	// the turn: each failed attempt counts against the session. One that had
-	// nothing to cut yet does not count, and is asked again once the
-	// transcript has grown.
+	// the turn, but for the one a refused prompt gets: each failed attempt
+	// counts against the session, so the turn does not ask for the compaction
+	// after it either. One that had nothing to cut yet does not count, and is
+	// asked again once the transcript has grown.
 	compactOff bool
-	leakDone     bool
-	truncated    bool // the last response was cut off in its tool calls
-	emptyDone    bool
+	// rejected says the server already refused a prompt of this turn as too
+	// long. The turn compacts and makes that step again once.
+	rejected bool
+	// drift is how many times more prompt tokens the server counted than the
+	// builder estimated, the highest a response of this turn showed. Only a
+	// count over the estimate is kept: 0 means the estimate stands.
+	drift     float64
+	leakDone  bool
+	truncated bool // the last response was cut off in its tool calls
+	emptyDone bool
 }
 
 func (r *Runner) now() time.Time {
@@ -344,7 +355,7 @@ func (r *Runner) Turn(ctx context.Context, in TurnInput) (TurnResult, error) {
 		Steps:           st.steps,
 		Usage:           st.usage,
 		Stop:            st.stop,
-		NeedsCompaction: st.compact,
+		NeedsCompaction: st.compact && !st.compactOff,
 	}, err
 }
 
@@ -402,6 +413,7 @@ func (r *Runner) run(ctx context.Context, st *turnState) error {
 		if p.Overflow && r.compactNow(ctx, st) {
 			continue // build again, from the summary
 		}
+		onFallback := st.onFallback
 		resp, err := r.chat(ctx, st, p)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -412,9 +424,28 @@ func (r *Runner) run(ctx context.Context, st *turnState) error {
 				r.refused(ctx, st, err)
 				continue
 			}
+			if provider.KindOf(err) == provider.ErrContext && st.onFallback != onFallback {
+				// The prompt was sized for the main model and the call moved
+				// to the fallback one: build it again for that window.
+				continue
+			}
+			if provider.KindOf(err) == provider.ErrContext {
+				// The estimate said the prompt fits and the server says it
+				// does not. The builder's own compaction may be spent on
+				// this very prompt, so this one does not ask compactTried.
+				again := !st.rejected && r.compactHistory(ctx, st)
+				st.rejected = true
+				if again {
+					continue
+				}
+				return r.finish(ctx, st, tooLongReply)
+			}
 			return err
 		}
 		st.steps++
+		if est := p.Breakdown.Total; est > 0 && resp.Usage.PromptTokens > est {
+			st.drift = max(st.drift, float64(resp.Usage.PromptTokens)/float64(est))
+		}
 		done, err := r.handle(ctx, st, resp)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -432,7 +463,15 @@ func (r *Runner) run(ctx context.Context, st *turnState) error {
 // the shortened transcript. It reports whether anything changed. The notes at
 // the end of the history are prompt-only, so they are kept.
 func (r *Runner) compactNow(ctx context.Context, st *turnState) bool {
-	if r.Compact == nil || st.compactTried || st.compactOff {
+	if st.compactTried || st.compactOff {
+		return false
+	}
+	return r.compactHistory(ctx, st)
+}
+
+// compactHistory is compactNow without its gates.
+func (r *Runner) compactHistory(ctx context.Context, st *turnState) bool {
+	if r.Compact == nil {
 		return false
 	}
 	st.compactTried = true
@@ -462,6 +501,7 @@ func (r *Runner) build(ctx context.Context, st *turnState) (Prompt, error) {
 		Model:       st.model,
 		Tools:       specs,
 		History:     st.history,
+		Drift:       st.drift,
 		Injections:  st.in.Injections,
 		Images:      st.in.Images,
 		ReplyTarget: st.in.ReplyTarget,
@@ -498,7 +538,7 @@ func (r *Runner) chat(ctx context.Context, st *turnState, p Prompt) (*provider.R
 		req.Model = st.model
 		// The reply may use all the prompt left of the window. The reserve is
 		// what the prompt leaves at least, never the limit.
-		req.MaxTokens = OutputLimit(st.model, p.Breakdown.room())
+		req.MaxTokens = OutputLimit(st.model, p.Breakdown.room(st.drift))
 		st.partial.Reset()
 		r.emit(ctx, r.newEvent(event.ModelRequest, st, st.run, map[string]any{
 			"model":      st.model.Name,
@@ -591,6 +631,9 @@ func (r *Runner) chat(ctx context.Context, st *turnState, p Prompt) (*provider.R
 		}
 		u := event.Call(resp.Usage)
 		event.PutUsage(attrs, u)
+		// Next to prompt_tokens, what the server counted: how far the
+		// estimate is from it shows a wrong window or another tokenizer.
+		attrs["estimated_prompt_tokens"] = p.Breakdown.Total
 		ev := r.newEvent(event.ModelResponse, st, st.run, attrs)
 		ev.Duration = r.now().Sub(start)
 		r.emit(ctx, ev)
