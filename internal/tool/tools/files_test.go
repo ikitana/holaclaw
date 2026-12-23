@@ -1,9 +1,13 @@
 package tools
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -212,5 +216,142 @@ func TestNoScratchFolder(t *testing.T) {
 		if !res.IsError || !strings.Contains(res.Text, "scratch") {
 			t.Errorf("%s with a relative scratch folder = %q (err=%v)", name, res.Text, res.IsError)
 		}
+	}
+}
+
+// pngBytes is a PNG of w by h pixels.
+func pngBytes(t *testing.T, w, h int) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, w, h))); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// files.read shows an image to a model that reads images, whatever the file
+// is called, and tells any other model what is left.
+func TestFilesReadImage(t *testing.T) {
+	scratch := t.TempDir()
+	r := registry(t, Deps{})
+	write := func(name string, body []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(scratch, name), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(name string, vision bool) tool.Result {
+		t.Helper()
+		tl, _ := r.Get("files.read")
+		res, err := tl.Run(context.Background(), tool.Call{
+			Name: "files.read", Args: json.RawMessage(`{"path":"` + name + `"}`), Scratch: scratch, Vision: vision,
+		})
+		if err != nil {
+			t.Fatalf("files.read returned a Go error: %v", err)
+		}
+		return res
+	}
+
+	// The extension lies: the content decides.
+	chart := pngBytes(t, 4, 4)
+	write("chart.txt", chart)
+	res := read("chart.txt", true)
+	if res.IsError || len(res.Images) != 1 {
+		t.Fatalf("image read = %q (err=%v, images=%d)", res.Text, res.IsError, len(res.Images))
+	}
+	if img := res.Images[0]; img.MIME != "image/png" || img.Name != "chart.txt" || !bytes.Equal(img.Data, chart) {
+		t.Errorf("image = %s %s, %d bytes", img.Name, img.MIME, len(img.Data))
+	}
+	if len(res.Attachments) != 0 {
+		t.Errorf("the image was queued for the reply: %+v", res.Attachments)
+	}
+	if res.Tainted {
+		t.Error("an image the agent made is marked untrusted")
+	}
+
+	// The image of a copy of an attachment is what someone sent, like its
+	// text: by either way of naming it.
+	sent := filepath.Join("attachments", "0123", "photo.png")
+	if err := os.MkdirAll(filepath.Join(scratch, filepath.Dir(sent)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(sent, chart)
+	for _, p := range []string{sent, filepath.Join(scratch, sent)} {
+		if res := read(p, true); res.IsError || len(res.Images) != 1 || !res.Tainted {
+			t.Errorf("image of an attachment copy at %s = %q (err=%v, images=%d, tainted=%v), want it untrusted",
+				p, res.Text, res.IsError, len(res.Images), res.Tainted)
+		}
+	}
+
+	res = read("chart.txt", false)
+	if !res.IsError || len(res.Images) != 0 ||
+		!strings.Contains(res.Text, "cannot view images") || !strings.Contains(res.Text, "exec") {
+		t.Errorf("read without vision = %q (err=%v, images=%d)", res.Text, res.IsError, len(res.Images))
+	}
+
+	// An image in the workspace is read by its absolute path, and keeps its
+	// file name.
+	shared := filepath.Join(t.TempDir(), "workspace")
+	if err := os.MkdirAll(shared, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shared, "logo.png"), chart, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tl, _ := r.Get("files.read")
+	res, err := tl.Run(context.Background(), tool.Call{
+		Name: "files.read", Args: json.RawMessage(`{"path":"` + filepath.Join(shared, "logo.png") + `"}`),
+		Scratch: scratch, Workspace: shared, Vision: true,
+	})
+	if err != nil || res.IsError || len(res.Images) != 1 || res.Images[0].Name != "logo.png" {
+		t.Fatalf("workspace image = %q (err=%v, %v, images=%d)", res.Text, res.IsError, err, len(res.Images))
+	}
+
+	// At the cap it is shown, one byte over it is refused.
+	atCap := make([]byte, maxImageBytes)
+	copy(atCap, chart)
+	write("cap.png", atCap)
+	if res = read("cap.png", true); res.IsError || len(res.Images) != 1 {
+		t.Errorf("image at the cap = %q (err=%v)", res.Text, res.IsError)
+	}
+	write("huge.png", append(atCap, 0))
+	res = read("huge.png", true)
+	if !res.IsError || len(res.Images) != 0 || !strings.Contains(res.Text, "over the cap") {
+		t.Errorf("image over the cap = %q (err=%v, images=%d)", res.Text, res.IsError, len(res.Images))
+	}
+
+	// An image that would not decode is refused, so it is never stored and
+	// sent to a provider that rejects the request: a PNG cut short, one with
+	// a damaged chunk, one with more pixels than the cap, a WebP that is
+	// shorter than it says.
+	damaged := bytes.Clone(chart)
+	damaged[len(damaged)-20] ^= 0xff
+	webp := []byte("RIFF\x00\x00\x00\x00WEBPVP8 ")
+	binary.LittleEndian.PutUint32(webp[4:], uint32(len(webp)-8))
+	write("ok.webp", webp)
+	if res = read("ok.webp", true); res.IsError || len(res.Images) != 1 || res.Images[0].MIME != "image/webp" {
+		t.Errorf("webp = %q (err=%v, images=%d)", res.Text, res.IsError, len(res.Images))
+	}
+	for name, body := range map[string][]byte{
+		"cut.png":     chart[:len(chart)-20],
+		"damaged.png": damaged,
+		"bomb.png":    pngBytes(t, maxImagePixels/1024+1, 1024),
+		"cut.webp":    webp[:len(webp)-1],
+	} {
+		write(name, body)
+		res = read(name, true)
+		if !res.IsError || len(res.Images) != 0 || !strings.Contains(res.Text, "cannot be shown") {
+			t.Errorf("%s = %q (err=%v, images=%d)", name, res.Text, res.IsError, len(res.Images))
+		}
+	}
+	if !strings.Contains(read("bomb.png", true).Text, "over the cap") {
+		t.Error("an image over the pixel cap does not say so")
+	}
+
+	// A binary file that is no image keeps the binary error, vision or not.
+	write("fake.png", []byte{'a', 0, 'b'})
+	res = read("fake.png", true)
+	if !res.IsError || len(res.Images) != 0 || !strings.Contains(res.Text, "looks binary") {
+		t.Errorf("binary read = %q (err=%v, images=%d)", res.Text, res.IsError, len(res.Images))
 	}
 }

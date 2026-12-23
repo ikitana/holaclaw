@@ -4,6 +4,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -379,6 +380,10 @@ func (a *App) Runner(agentName string, exec tool.Executor, sink event.Sink) (*ag
 		Def: def, Model: chat.Model, Provider: chat.Provider,
 		Tools: exec, Builder: agent.NewBuilder(), Transcript: a.Store, Events: sink,
 		TaintDecay: pol.TaintDecayCalls, Taint: scorer, TaintThreshold: pol.TaintThreshold,
+		Blobs: func(ctx context.Context, data []byte, mime string) (string, error) {
+			id, _, err := blobs{a}.PutBlob(ctx, bytes.NewReader(data), mime)
+			return id, err
+		},
 	}
 	if roles.Fallback != "" {
 		if r.Fallback, err = a.ModelRef(roles.Fallback); err != nil {

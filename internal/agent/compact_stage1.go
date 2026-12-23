@@ -17,7 +17,8 @@ const (
 	// What is cut is spilled to a blob and replaced by a pointer.
 	MaxToolResultTokens = 2000
 	// ImageKeepMessages is how many of the newest user messages keep their
-	// image attachments. Older images are dropped; their stub line stays.
+	// image attachments, and the tool results after the oldest of them keep
+	// theirs. Older images are dropped; their stub line stays.
 	ImageKeepMessages = 2
 )
 
@@ -41,7 +42,8 @@ type MechanicalOpts struct {
 //   - a tool result identical to an earlier one (same tool, same text) is
 //     replaced by a pointer to that earlier call;
 //   - image attachments are dropped from all but the newest ImageKeepMessages
-//     user messages, leaving the one-line stub in the text.
+//     user messages and the tool results that follow the oldest of them,
+//     leaving the one-line stub in the text.
 //
 // It is pure with respect to the store: it returns new messages and never
 // touches the rows it was given. Stored messages are immutable, so at
@@ -63,11 +65,14 @@ func Mechanical(ctx context.Context, msgs []event.Message, opt MechanicalOpts) [
 		protect = len(msgs)
 	}
 
-	// The newest user messages that keep their images.
+	// The newest user messages that keep their images. A tool result keeps
+	// its own from the oldest of them on.
 	withImages := map[int]bool{}
+	oldest := len(msgs)
 	for i, n := len(msgs)-1, 0; i >= 0 && n < keepImages; i-- {
 		if msgs[i].Role == event.RoleUser {
 			withImages[i] = true
+			oldest = i
 			n++
 		}
 	}
@@ -81,6 +86,9 @@ func Mechanical(ctx context.Context, msgs []event.Message, opt MechanicalOpts) [
 		}
 		switch out[i].Role {
 		case event.RoleTool:
+			if i < oldest {
+				out[i] = dropImages(out[i])
+			}
 			key := out[i].ToolName + "\x00" + hashText(out[i].Text)
 			if first, dup := seen[key]; dup {
 				out[i].Text = fmt.Sprintf("[same result as earlier call %s]", first.ToolCallID)
@@ -144,7 +152,8 @@ func headTokens(s string, max int) string {
 }
 
 // dropImages removes image attachments and leaves their stub in the text, so
-// the model still knows an image was there and can ask for it by id.
+// the model still knows an image was there and can get it again: by id when
+// a person sent it, by reading the file again when a tool showed it.
 func dropImages(m event.Message) event.Message {
 	var kept []event.Attachment
 	var stubs []string
@@ -153,7 +162,7 @@ func dropImages(m event.Message) event.Message {
 			kept = append(kept, a)
 			continue
 		}
-		stubs = append(stubs, attachmentStub(a))
+		stubs = append(stubs, messageStub(m, a))
 	}
 	if len(stubs) == 0 {
 		return m

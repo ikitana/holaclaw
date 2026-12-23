@@ -110,7 +110,7 @@ func renderTranscript(msgs []event.Message) string {
 			line(&b, "earlier summary", text)
 		}
 		for _, a := range m.Attachments {
-			line(&b, "attachment", attachmentStub(a))
+			line(&b, "attachment", messageStub(m, a))
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")

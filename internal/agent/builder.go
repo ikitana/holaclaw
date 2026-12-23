@@ -490,7 +490,9 @@ func silentAssistant(m event.Message) bool {
 // system messages (compaction summaries and notices) are replayed as user
 // messages prefixed with "[summary] ", and the reply of a task run under a
 // "[task result: <name>]" line. A user message that replies to another opens
-// with a quote of it (replyQuote).
+// with a quote of it (replyQuote). The images of a tool result
+// (tool.Result.Images) are attachments of its message, and go the same way
+// as the ones a person sent.
 func convert(ctx context.Context, in BuildInput, m event.Message) built {
 	var lines []string
 	var images []provider.Part
@@ -518,7 +520,7 @@ func convert(ctx context.Context, in BuildInput, m event.Message) built {
 		lines = append(lines, text)
 	}
 	for _, a := range m.Attachments {
-		lines = append(lines, attachmentStub(a))
+		lines = append(lines, messageStub(m, a))
 		switch a.Kind {
 		case event.KindImage:
 			if in.Model.Vision && in.Images != nil {
@@ -527,7 +529,7 @@ func convert(ctx context.Context, in BuildInput, m event.Message) built {
 					images = append(images, provider.Part{Image: &provider.Image{MIME: a.MIME, Data: b}})
 					continue
 				}
-				lines = append(lines, "(image unavailable)")
+				lines = append(lines, imageUnavailable)
 			}
 			if a.Derived != nil && a.Derived.Text != "" {
 				lines = append(lines, a.Derived.Text)
@@ -625,11 +627,27 @@ func providerRole(r event.Role) provider.Role {
 	}
 }
 
+// imageUnavailable takes the place of an image whose bytes could not be
+// stored or loaded.
+const imageUnavailable = "(image unavailable)"
+
 // attachmentStub is the one line every attachment yields towards the model.
 func attachmentStub(a event.Attachment) string {
 	return fmt.Sprintf("[attachment: %s (%s, %s, %s) id=%s]",
 		sanitizeLabel(a.Name, "file"), a.Kind, sanitizeLabel(a.MIME, "application/octet-stream"),
 		humanSize(a.Size), a.ID)
+}
+
+// messageStub is the stub of an attachment of m. The image of a tool result
+// gets no id: the attachment tools don't serve it, and the tool can be called
+// again on the path its text names.
+func messageStub(m event.Message, a event.Attachment) string {
+	if m.Role != event.RoleTool {
+		return attachmentStub(a)
+	}
+	return fmt.Sprintf("[attachment: %s (%s, %s, %s)]",
+		sanitizeLabel(a.Name, "file"), a.Kind, sanitizeLabel(a.MIME, "application/octet-stream"),
+		humanSize(a.Size))
 }
 
 func humanSize(n int64) string {

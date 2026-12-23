@@ -117,6 +117,30 @@ func TestMechanical(t *testing.T) {
 			},
 		},
 		{
+			name: "a tool result keeps its image as long as the user message before it",
+			msgs: func() []event.Message {
+				shown := func(offset int, callID string) event.Message {
+					m := cpTool(offset, "files.read", callID, "chart "+callID+" is an image")
+					m.Attachments = cpImage(offset, callID).Attachments
+					return m
+				}
+				return []event.Message{
+					cpAt(0, event.RoleUser, "one"), shown(1, "c1"),
+					cpAt(2, event.RoleUser, "two"), shown(3, "c2"),
+					cpAt(4, event.RoleUser, "three"),
+				}
+			}(),
+			check: func(t *testing.T, out []event.Message) {
+				if len(out[1].Attachments) != 0 || !strings.Contains(out[1].Text, "[attachment: shot.png (image,") ||
+					strings.Contains(out[1].Text, "id=") {
+					t.Fatalf("old tool result = %q, attachments %+v", out[1].Text, out[1].Attachments)
+				}
+				if len(out[3].Attachments) != 1 || out[3].Text != "chart c2 is an image" {
+					t.Fatalf("recent tool result = %q, attachments %+v", out[3].Text, out[3].Attachments)
+				}
+			},
+		},
+		{
 			name: "non-image attachments stay",
 			msgs: func() []event.Message {
 				m := cpImage(0, "doc")

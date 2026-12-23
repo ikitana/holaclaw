@@ -157,7 +157,7 @@ their own approvals there (§5).
 |---|---|---|
 | `memory.search` | read | the memory read set ([memory.md](memory.md)); never in a task |
 | `memory.save`, `memory.forget` | write | the same; refused for guests |
-| `files.read`, `files.list` | read | the workspace and the conversation's scratch folder ([sessions.md §8](sessions.md#8-workspace-and-scratch-folders)), each opened as an `os.Root`: `..` and symlinks out of them are refused, and so is an absolute path outside both; reads capped at 16 KiB |
+| `files.read`, `files.list` | read | the workspace and the conversation's scratch folder ([sessions.md §8](sessions.md#8-workspace-and-scratch-folders)), each opened as an `os.Root`: `..` and symlinks out of them are refused, and so is an absolute path outside both; reads capped at 16 KiB, an image shown to the model at 8 MiB |
 | `files.write` | write | the same |
 | `files.rm` | write | the same two folders: it deletes one file or folder inside them, never the whole scratch folder or the whole workspace |
 | `attach` | read | the same two folders |

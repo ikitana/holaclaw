@@ -115,7 +115,10 @@ type Runner struct {
 	Builder    Builder
 	Transcript Transcript
 	Events     event.Sink
-	Now        func() time.Time
+	// Blobs stores an image a tool result shows to the model and returns its
+	// blob id; nil means the image is dropped and the result says so.
+	Blobs func(ctx context.Context, data []byte, mime string) (blobID string, err error)
+	Now   func() time.Time
 	// TaintDecay is how many tool calls after untrusted content entered the
 	// turn still count as tainted (docs/security.md); 0 means
 	// tool.DefaultTaintDecayCalls.
@@ -703,6 +706,7 @@ func (r *Runner) runTools(ctx context.Context, st *turnState, resp *provider.Res
 		tm := r.message(st, event.RoleTool, res.Text)
 		tm.ToolCallID = c.ID
 		tm.ToolName = c.Name
+		r.storeImages(ctx, &tm, res.Images)
 		// Provenance is unconditional, escalation is graded (docs/security.md): the message is marked untrusted whatever it scored, and only
 		// a score at the threshold arms the next calls.
 		tm.Tainted = res.Tainted
@@ -730,6 +734,33 @@ func (r *Runner) runTools(ctx context.Context, st *turnState, resp *provider.Res
 	}
 	r.limitInvalid(ctx, st)
 	return nil
+}
+
+// storeImages puts the images of a tool result on its message as blob
+// attachments: they persist, reach a vision model through the builder, and
+// are dropped by compaction like any other image. They are never queued for
+// the reply. An image that cannot be stored is replaced by a line saying so.
+func (r *Runner) storeImages(ctx context.Context, tm *event.Message, images []tool.Image) {
+	for _, img := range images {
+		var id string
+		err := errors.New("no blob store")
+		if r.Blobs != nil {
+			id, err = r.Blobs(ctx, img.Data, img.MIME)
+		}
+		if err != nil {
+			tm.Text = strings.TrimLeft(tm.Text+"\n"+imageUnavailable, "\n")
+			continue
+		}
+		tm.Attachments = append(tm.Attachments, event.Attachment{
+			ID:     event.NewIDAt(r.now()),
+			BlobID: id,
+			SHA256: id, // blob ids are content addresses: hex sha256
+			MIME:   img.MIME,
+			Name:   img.Name,
+			Size:   int64(len(img.Data)),
+			Kind:   event.KindFromMIME(img.MIME),
+		})
+	}
 }
 
 // dispatch validates one call and, if it survives, executes it. Validation
@@ -794,6 +825,9 @@ func (r *Runner) dispatch(ctx context.Context, st *turnState, c provider.ToolCal
 	call.TraceID = st.in.TraceID
 	call.SessionID = st.in.SessionID
 	call.Tainted = call.Tainted || st.taintTTL > 0
+	// An image is only worth returning to a run that can render it: a model
+	// that reads images, and a caller that gave the builder a way to load them.
+	call.Vision = st.model.Vision && st.in.Images != nil
 	if st.taintTTL > 0 {
 		st.taintTTL--
 	}

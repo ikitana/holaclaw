@@ -75,6 +75,7 @@ type Call struct {
 	Workspace  string   // absolute path of the agent workspace
 	Scratch    string   // absolute path of this conversation's scratch folder
 	CanReact   bool     // the conversation's channel takes reactions (the `react` tool)
+	Vision     bool     // this run can show the model an image a result returns
 	// Steps asks the requesters to allow one step of this call while it
 	// runs. The gate sets it; nil, outside a gate, denies every step.
 	Steps Stepper
@@ -102,9 +103,20 @@ type Result struct {
 	Tainted bool
 	// Attachments are queued for the final reply (the `attach` tool).
 	Attachments []event.Attachment
+	// Images are shown to the model with the result, and never sent to the
+	// person. The loop stores each as a blob with the tool message. A tool
+	// returns them only when Call.Vision is set.
+	Images []Image
 	// Reacted marks a reaction put on the turn's inbound message (the `react`
 	// tool): a turn that wrote no text sends nothing else.
 	Reacted bool
+}
+
+// Image is a picture a tool result shows to the model.
+type Image struct {
+	Name string
+	MIME string
+	Data []byte
 }
 
 // Tool is one callable capability. A Tool with several operations registers

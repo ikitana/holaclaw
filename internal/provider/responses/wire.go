@@ -3,6 +3,7 @@ package responses
 import (
 	"encoding/base64"
 	"encoding/json"
+	"slices"
 
 	"holaclaw/internal/provider"
 )
@@ -33,8 +34,9 @@ type inputItem struct {
 	CallID    string        `json:"call_id,omitempty"`
 	Name      string        `json:"name,omitempty"`
 	Arguments string        `json:"arguments,omitempty"`
-	// Output is a pointer so an empty tool result is still sent.
-	Output *string `json:"output,omitempty"`
+	// Output is a *string, a pointer so an empty tool result is still sent,
+	// or a []contentPart when the result carries images.
+	Output any `json:"output,omitempty"`
 }
 
 type contentPart struct {
@@ -96,11 +98,17 @@ func (c *Client) buildRequest(req provider.Request) wireRequest {
 
 // buildItems turns one message into input items. An assistant turn with both
 // text and tool calls becomes a message item followed by one function_call item
-// per call, in order.
+// per call, in order. A tool result with images sends them in its output.
 func buildItems(m provider.Message) []inputItem {
 	if m.Role == provider.RoleTool {
-		out := m.Text()
-		return []inputItem{{Type: "function_call_output", CallID: m.ToolCallID, Output: &out}}
+		item := inputItem{Type: "function_call_output", CallID: m.ToolCallID}
+		if slices.ContainsFunc(m.Parts, func(p provider.Part) bool { return p.Image != nil }) {
+			item.Output = buildParts(m)
+		} else {
+			out := m.Text()
+			item.Output = &out
+		}
+		return []inputItem{item}
 	}
 	var items []inputItem
 	if parts := buildParts(m); len(parts) > 0 {

@@ -149,7 +149,11 @@ Attachment { id, blob_id, mime, name, size, sha256,
   Add `attachment` to the agent's `tools` to give it both.
 
   The description and the transcript are made once and stored with the
-  message ([models.md §6](models.md#6-images-and-audio)).
+  message ([models.md §6](models.md#6-images-and-audio)). An image the
+  agent reads with `files.read` is an attachment of that tool result, shown
+  to the model and not to the person. Its stub has no `id` and
+  `attachment.list` leaves it out, because nobody sent it. The agent reads
+  the file again to see it again.
 - **From the agent**, a file travels as an attachment on its reply: `attach`
   adds a file from the workspace or the scratch folder (§8),
   `image.generate` a generated image. The model's text
