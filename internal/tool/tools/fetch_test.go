@@ -209,6 +209,75 @@ func TestFetchSavedNames(t *testing.T) {
 	}
 }
 
+// With a path the response is saved there whatever its type, in a folder the
+// call creates, over a file that was there; without one a page is still read.
+func TestFetchSavesAtAPath(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<p>hello</p>"))
+	}))
+	t.Cleanup(srv.Close)
+	ws, scratch := t.TempDir(), t.TempDir()
+	f := newFetch(true, nil)
+	abs := filepath.Join(scratch, "abs.html")
+
+	for _, tc := range []struct{ path, file string }{
+		{"pages/a.html", filepath.Join(scratch, "pages", "a.html")},
+		{"pages/a.html", filepath.Join(scratch, "pages", "a.html")}, // replaced, not a-2.html
+		{abs, abs},
+	} {
+		res := saveIn(t, f, ws, scratch, map[string]any{"url": srv.URL, "path": tc.path})
+		if res.IsError || !res.Tainted || !strings.Contains(res.Text, "(text/html, 12 bytes)") {
+			t.Fatalf("fetch to %s = %q (err=%v, tainted=%v)", tc.path, res.Text, res.IsError, res.Tainted)
+		}
+		if got, err := os.ReadFile(tc.file); err != nil || string(got) != "<p>hello</p>" {
+			t.Errorf("%s = %q, %v", tc.file, got, err)
+		}
+	}
+	if entries, _ := os.ReadDir(filepath.Join(scratch, "pages")); len(entries) != 1 {
+		t.Errorf("pages holds %v, want the one file", entries)
+	}
+	if res := saveIn(t, f, ws, scratch, map[string]any{"url": srv.URL}); res.IsError || res.Text != "hello" {
+		t.Errorf("fetch without a path = %q (err=%v), want the page", res.Text, res.IsError)
+	}
+}
+
+// A path outside the scratch folder is refused before anything is asked of the
+// server: the workspace is for files.write, under its own policy.
+func TestFetchPathRefused(t *testing.T) {
+	asked := false
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked = true }))
+	t.Cleanup(srv.Close)
+	ws, scratch := t.TempDir(), t.TempDir()
+	f := newFetch(true, nil)
+
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"workspace", map[string]any{"path": filepath.Join(ws, "a.png")}, "must be in your scratch folder"},
+		{"elsewhere", map[string]any{"path": "/etc/passwd"}, "must be in your scratch folder"},
+		{"the folder itself", map[string]any{"path": scratch}, "must be in your scratch folder"},
+		{"dot dot", map[string]any{"path": "../a.png"}, ".."},
+		{"browser", map[string]any{"path": "a.png", "via": "browser"}, "leave via out"},
+	} {
+		tc.args["url"] = srv.URL
+		res := saveIn(t, f, ws, scratch, tc.args)
+		if !res.IsError || !res.Tainted || !strings.Contains(res.Text, tc.want) {
+			t.Errorf("%s: fetch = %q (err=%v, tainted=%v), want %q", tc.name, res.Text, res.IsError, res.Tainted, tc.want)
+		}
+	}
+	if asked {
+		t.Error("a refused path still reached the server")
+	}
+	for _, dir := range []string{ws, scratch} {
+		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+			t.Errorf("%s holds %v after the refusals", dir, entries)
+		}
+	}
+}
+
 func TestFetchSaveFailures(t *testing.T) {
 	srv := fileServer(t)
 	ws, scratch := t.TempDir(), t.TempDir()
@@ -222,6 +291,7 @@ func TestFetchSaveFailures(t *testing.T) {
 		{"missing", map[string]any{"url": srv.URL + "/missing.png"}, "404"},
 		{"declared too big", map[string]any{"url": srv.URL + "/declared-big"}, "cap is"},
 		{"streamed too big", map[string]any{"url": srv.URL + "/streamed-big"}, "the cap"},
+		{"too big for its path", map[string]any{"url": srv.URL + "/streamed-big", "path": "big.zip"}, "the cap"},
 	} {
 		res := saveIn(t, f, ws, scratch, tc.args)
 		if !res.IsError || !strings.Contains(res.Text, tc.want) {

@@ -240,6 +240,11 @@ reaches it by absolute path only, so sharing a file is a deliberate step.
   its URL ends in. The agent can then send it with `attach` or work on it
   with `exec`. A file can be 20 MiB at most, and a name that is taken gets
   `-2`, `-3` and so on, so a download never replaces a file.
+
+  The agent can also give `fetch` a `path`. The response is then saved
+  there whatever its type, a web page included, and it replaces a file that
+  is already there. The path has to be inside the scratch folder: `fetch`
+  never writes to the workspace.
 - **Your prompts name the folder.** A file you keep in the workspace for the
   agent, like a price list, is not found by its bare name. Say in the
   agent's prompt or in the skill that it is in the workspace.
