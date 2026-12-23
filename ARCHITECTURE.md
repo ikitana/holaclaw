@@ -169,7 +169,7 @@ restore: [operator manual §5](docs/guides/operator.md#5-backups).
   passes the policy gate; content from outside is untrusted and can't steer
   the agent into a risky call unchecked; secrets never reach a model, a tool
   or a trace ([security.md](docs/security.md)).
-- **The prompt budget.** Each tool schema is capped at 150 tokens, the fixed
+- **The prompt budget.** Each tool description is capped at 100 tokens, the fixed
   part of a prompt at 1500 tokens or a quarter of the window
   (`holaclaw check` `BUD001`), and `holaclaw prompt-size` measures it. The
   stable prefix of a prompt is built once per session, so providers can cache

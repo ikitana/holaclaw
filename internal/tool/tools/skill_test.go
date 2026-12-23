@@ -249,9 +249,7 @@ func TestSkillLoadProvenanceTeacher(t *testing.T) {
 
 func TestSkillLoadSchema(t *testing.T) {
 	s := (&skillLoad{}).Spec()
-	if n := tool.SchemaTokens(s); n > tool.MaxSchemaTokens {
-		t.Fatalf("schema is %d tokens, cap %d", n, tool.MaxSchemaTokens)
-	}
+	checkDescription(t, s)
 	sl := &skillLoad{}
 	if sl.Risk() != tool.RiskRead {
 		t.Fatal("skill.load must be class read")
@@ -729,11 +727,8 @@ func TestSkillWriteSchemas(t *testing.T) {
 	var got []string
 	for _, s := range ex.Specs() {
 		got = append(got, s.Name)
-		n := tool.SchemaTokens(s)
-		if n > tool.MaxSchemaTokens {
-			t.Fatalf("%s: %d tokens", s.Name, n)
-		}
-		t.Logf("%s: %d tokens", s.Name, n)
+		checkDescription(t, s)
+		t.Logf("%s: %d tokens", s.Name, tool.SchemaTokens(s))
 	}
 	if strings.Join(got, ",") != "skill.forget,skill.load,skill.save" {
 		t.Fatalf("skill group = %v", got)

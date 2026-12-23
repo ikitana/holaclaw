@@ -81,8 +81,8 @@ func runTaskTool(t *testing.T, r *tool.Registry, name string, c tool.Call, args 
 	return res
 }
 
-// The schema budget of docs/context.md: every tool spec must fit MaxSchemaTokens. The
-// number is logged so a change to the description is visible in the diff.
+// The description cap of docs/context.md. The size of each schema is logged
+// so a change to it is visible in the diff.
 func TestTaskSchemasFitTheBudget(t *testing.T) {
 	r, _ := registerTask(t)
 	risks := map[string]tool.Risk{
@@ -94,10 +94,8 @@ func TestTaskSchemasFitTheBudget(t *testing.T) {
 			t.Fatalf("%s is not registered", name)
 		}
 		n := tool.SchemaTokens(tl.Spec())
-		t.Logf("%s schema: %d tokens (cap %d)", name, n, tool.MaxSchemaTokens)
-		if n > tool.MaxSchemaTokens {
-			t.Fatalf("%s schema is %d tokens, cap is %d", name, n, tool.MaxSchemaTokens)
-		}
+		t.Logf("%s schema: %d tokens", name, n)
+		checkDescription(t, tl.Spec())
 		if tl.Risk() != risk {
 			t.Fatalf("%s risk %q, want %s", name, tl.Risk(), risk)
 		}

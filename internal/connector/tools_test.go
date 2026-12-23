@@ -82,7 +82,7 @@ func TestToolMapping(t *testing.T) {
 
 	s := lookup(t, e, "homes.search")
 	spec := s.Spec()
-	if spec.Name != "homes.search" || !strings.HasPrefix(spec.Description, "Search the homes.") || tool.SchemaTokens(spec) <= tool.MaxSchemaTokens {
+	if spec.Name != "homes.search" || !strings.HasPrefix(spec.Description, "Search the homes.") || tool.SchemaTokens(spec) <= tool.MaxDescriptionTokens {
 		t.Errorf("spec = %s %q (%d tokens)", spec.Name, spec.Description[:20], tool.SchemaTokens(spec))
 	}
 	var got, want any

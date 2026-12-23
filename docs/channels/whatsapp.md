@@ -285,7 +285,7 @@ All of these are contract changes or new dependencies, for the tech lead to appr
 
     `Limits.Reactions` lists the emoji the channel accepts; nil means any. Telegram needs it: bots react only from
     a fixed list.
-  - **Tool `react`:** one parameter, `emoji`, within the 150-token schema cap. It is registered for a turn only
+  - **Tool `react`:** one parameter, `emoji`. It is registered for a turn only
     when the session's channel implements `Reactor`, and core refuses an emoji outside `Limits.Reactions` with an
     error the model can read. The target comes from the session origin, never from the model. A turn that reacted
     and wrote no text sends nothing else, the same way a turn that only attached a file does. It is a contract

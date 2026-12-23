@@ -487,16 +487,13 @@ func TestRegisterImageValidation(t *testing.T) {
 	}
 }
 
-// TestImageSchemaSize registers the tool in a real registry, which rejects
-// anything over tool.MaxSchemaTokens, and logs the budget.
+// TestImageSchemaSize holds the description to the cap and logs the budget.
 func TestImageSchemaSize(t *testing.T) {
 	rig := newImageRig(t, newFakeImages("image/webp"), &fakeBlobs{})
 	spec := rig.tool.Spec()
 	n := tool.SchemaTokens(spec)
 	t.Logf("image.generate %d tokens", n)
-	if n > tool.MaxSchemaTokens {
-		t.Errorf("%d tokens, cap is %d", n, tool.MaxSchemaTokens)
-	}
+	checkDescription(t, spec)
 	// The two-property JSON schema alone is 61 tokens and the name 5, so the
 	// floor is ~66; this guards the description against creeping growth.
 	if n > 110 {

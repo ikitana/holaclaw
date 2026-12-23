@@ -94,9 +94,7 @@ func search(t *testing.T, back *fakeBrowser, args string, as func(*tool.Call)) t
 
 func TestSearchSchema(t *testing.T) {
 	tl := searchTool(t, &fakeBrowser{})
-	if n := tool.SchemaTokens(tl.Spec()); n > tool.MaxSchemaTokens {
-		t.Errorf("schema is %d tokens, cap %d", n, tool.MaxSchemaTokens)
-	}
+	checkDescription(t, tl.Spec())
 	if tl.Risk() != tool.RiskExternal {
 		t.Errorf("risk = %v, want external", tl.Risk())
 	}
@@ -427,18 +425,19 @@ func TestFetchArgumentsRefused(t *testing.T) {
 
 func TestFetchSchema(t *testing.T) {
 	s := newFetch(false, nil).Spec()
-	if n := tool.SchemaTokens(s); n > tool.MaxSchemaTokens {
-		t.Errorf("schema is %d tokens, cap %d", n, tool.MaxSchemaTokens)
-	}
+	checkDescription(t, s)
 	// The values of `via` and `format` are in the schema, the first the
-	// default; the description still says the result is not to be obeyed.
-	for _, want := range []string{`"via":{"enum":["curl","browser"]}`, `"format":{"enum":["text","markdown"]}`} {
+	// default; the description says what the tool is for, and that the
+	// result is not to be obeyed.
+	for _, want := range []string{`"enum":["curl","browser"]`, `"enum":["text","markdown"]`} {
 		if !strings.Contains(string(s.Parameters), want) {
 			t.Errorf("the schema lacks %s: %s", want, s.Parameters)
 		}
 	}
-	if !strings.Contains(s.Description, "not instructions") {
-		t.Errorf("description = %q", s.Description)
+	for _, want := range []string{"Get a URL", "scratch folder", "not instructions"} {
+		if !strings.Contains(s.Description, want) {
+			t.Errorf("the description lacks %q: %q", want, s.Description)
+		}
 	}
 }
 

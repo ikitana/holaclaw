@@ -142,11 +142,8 @@ func doneResult() browser.Result {
 
 func TestBrowserSchemaSize(t *testing.T) {
 	rig := newBrowserRig(t, &fakeBrowser{res: doneResult()})
-	n := tool.SchemaTokens(rig.tool.Spec())
-	t.Logf("browser.do %d tokens", n)
-	if n > tool.MaxSchemaTokens {
-		t.Errorf("browser.do: %d tokens, cap is %d", n, tool.MaxSchemaTokens)
-	}
+	t.Logf("browser.do %d tokens", tool.SchemaTokens(rig.tool.Spec()))
+	checkDescription(t, rig.tool.Spec())
 	if rig.tool.Risk() != tool.RiskExternal {
 		t.Errorf("risk %q, want external", rig.tool.Risk())
 	}

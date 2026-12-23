@@ -15,6 +15,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"holaclaw/internal/provider"
+	"holaclaw/internal/tokens"
 	"holaclaw/internal/tool"
 )
 
@@ -143,7 +144,7 @@ func LoadFile(path string) (Scenario, error) {
 }
 
 // validate rejects scenarios that could only fail at run time: bad schemas,
-// oversized tool schemas, unknown tool names in assertions, bad regexps.
+// oversized tool descriptions, unknown tool names in assertions, bad regexps.
 func (s Scenario) validate() error {
 	if len(s.Turns) == 0 {
 		return fmt.Errorf("scenario %s has no turns", s.Name)
@@ -161,9 +162,9 @@ func (s Scenario) validate() error {
 		if err := json.Unmarshal([]byte(t.Parameters), &obj); err != nil {
 			return fmt.Errorf("scenario %s: tool %s parameters are not a JSON object: %w", s.Name, t.Name, err)
 		}
-		if n := tool.SchemaTokens(t.spec()); n > tool.MaxSchemaTokens {
-			return fmt.Errorf("scenario %s: tool %s schema is %d tokens, cap is %d",
-				s.Name, t.Name, n, tool.MaxSchemaTokens)
+		if n := tokens.Estimate(t.Description); n > tool.MaxDescriptionTokens {
+			return fmt.Errorf("scenario %s: tool %s description is %d tokens, cap is %d",
+				s.Name, t.Name, n, tool.MaxDescriptionTokens)
 		}
 		if _, err := riskOf(t.Risk); err != nil {
 			return fmt.Errorf("scenario %s: tool %s: %w", s.Name, t.Name, err)

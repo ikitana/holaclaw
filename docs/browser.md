@@ -199,11 +199,10 @@ model in its place. It also reports an agent that lists `browser.do` with no
 `browser.do(intent, url?)` is the whole browser as one tool call. The agent
 writes the whole request in the intent ("find the price of X on Y and read
 it"), up to 2000 bytes; a longer one is refused, not cut. `url` is an optional
-start, `http` or `https`: an entry page or a direct image URL. The schema fits
-the 150-token cap every tool schema has, and its description says the browser
-reads a page that is only images or a chart off the screen, so the chat model
-doesn't treat a picture as a dead end. A chart inside a page with text is not
-looked at.
+start, `http` or `https`: an entry page or a direct image URL. Its description
+says the browser reads a page that is only images or a chart off the screen,
+so the chat model doesn't treat a picture as a dead end. A chart inside a page
+with text is not looked at.
 
 What comes back is compact and never a snapshot, at most 8000 bytes. Empty
 lines are left out; the `screenshot` line is always there.

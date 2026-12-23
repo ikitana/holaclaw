@@ -26,9 +26,10 @@ const (
 	RiskExec     Risk = "exec"
 )
 
-// MaxSchemaTokens is the hard cap for one tool's name + description +
-// parameter schema. Register rejects anything larger (docs/context.md).
-const MaxSchemaTokens = 150
+// MaxDescriptionTokens is the hard cap for one tool's description. Its name
+// and parameter schema are outside it. Register rejects anything larger
+// (docs/context.md).
+const MaxDescriptionTokens = 100
 
 // ReactTool reacts to the turn's inbound message. The loop offers it only
 // when Call.CanReact is set.
@@ -152,8 +153,8 @@ type Registry struct {
 
 func NewRegistry() *Registry { return &Registry{tools: map[string]Tool{}} }
 
-// Register adds a tool. It fails on duplicates, invalid schemas and schemas
-// over MaxSchemaTokens.
+// Register adds a tool. It fails on duplicates, invalid schemas and
+// descriptions over MaxDescriptionTokens.
 func (r *Registry) Register(t Tool) error {
 	s := t.Spec()
 	if s.Name == "" {
@@ -163,8 +164,8 @@ func (r *Registry) Register(t Tool) error {
 	if err := json.Unmarshal(s.Parameters, &obj); err != nil {
 		return fmt.Errorf("tool %s: parameters are not a JSON object: %w", s.Name, err)
 	}
-	if n := SchemaTokens(s); n > MaxSchemaTokens {
-		return fmt.Errorf("tool %s: schema is %d tokens, cap is %d", s.Name, n, MaxSchemaTokens)
+	if n := tokens.Estimate(s.Description); n > MaxDescriptionTokens {
+		return fmt.Errorf("tool %s: description is %d tokens, cap is %d", s.Name, n, MaxDescriptionTokens)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

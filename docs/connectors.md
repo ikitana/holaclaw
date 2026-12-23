@@ -390,7 +390,7 @@ is capped before it is stored.
 - The listing is bounded. A tool with a name over 128 bytes, a description
   over 16 KiB or a schema over 64 KiB is skipped. A listing of more than
   1000 tools, 20 pages or 4 MiB fails (`tools_too_large`).
-- The schema cap of docs/context.md applies to holaclaw's own tools only.
+- The description cap of docs/context.md applies to holaclaw's own tools only.
 
 ### Descriptions
 
