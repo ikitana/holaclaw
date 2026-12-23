@@ -240,8 +240,7 @@ reaches it by absolute path only, so sharing a file is a deliberate step.
   its URL ends in. The agent can then send it with `attach` or work on it
   with `exec`. A name that is taken gets `-2`, `-3` and so on, so a
   download never replaces a file. A download has no size limit, but it has
-  to finish in the 20 seconds a `fetch` may take, and `attach` sends files
-  of 20 MiB at most.
+  to finish in 5 minutes, and `attach` sends files of 20 MiB at most.
 
   The agent can also give `fetch` a `path`. The response is then saved
   there whatever its type, a web page included, and it replaces a file that

@@ -26,7 +26,10 @@ import (
 const (
 	fetchDefaultBytes = 256 << 10
 	fetchHardMaxBytes = 2 << 20
+	// fetchTimeout is the time a fetch has to read a page, and
+	// fetchSaveTimeout the time it has when the response is saved as a file.
 	fetchTimeout      = 20 * time.Second
+	fetchSaveTimeout  = 5 * time.Minute
 	fetchMaxRedirects = 5
 	fetchUserAgent    = "holaclaw/1"
 )
@@ -43,12 +46,15 @@ type fetchTool struct {
 	// to every other hop, which is how the redirect check is exercised.
 	allowAddr func(addr string) bool
 	client    *http.Client
+	// timeout and saveTimeout are fetchTimeout and fetchSaveTimeout, but in
+	// tests.
+	timeout, saveTimeout time.Duration
 	// browser reads a page for `via: browser`; nil when nothing wired one.
 	browser BrowserBackend
 }
 
 func newFetch(allowPrivate bool, b BrowserBackend) *fetchTool {
-	f := &fetchTool{allowPrivate: allowPrivate, browser: b}
+	f := &fetchTool{allowPrivate: allowPrivate, browser: b, timeout: fetchTimeout, saveTimeout: fetchSaveTimeout}
 	d := &net.Dialer{
 		Timeout: 10 * time.Second,
 		// Control runs after DNS resolution with the address actually about
@@ -68,7 +74,8 @@ func newFetch(allowPrivate bool, b BrowserBackend) *fetchTool {
 			DisableKeepAlives:     true,
 		},
 		CheckRedirect: checkRedirect,
-		Timeout:       fetchTimeout,
+		// No Timeout: get sets the time a request has, which depends on
+		// what the response turns out to be.
 		// Jar stays nil: no cookies, ever.
 	}
 	return f
@@ -239,8 +246,13 @@ func (f *fetchTool) get(ctx context.Context, c tool.Call, u *url.URL, format str
 		r := errf(format, a...)
 		return fetched{}, &r
 	}
-	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
-	defer cancel()
+	// The time is not known before the headers: a response that is saved
+	// gets more of it than one that is read, counted from the same start.
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	start := time.Now()
+	limit := time.AfterFunc(f.timeout, func() { cancel(fmt.Errorf("timed out after %s", f.timeout)) })
+	defer limit.Stop()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return failed("fetch: %v", err)
@@ -254,7 +266,7 @@ func (f *fetchTool) get(ctx context.Context, c tool.Call, u *url.URL, format str
 
 	resp, err := f.client.Do(req)
 	if err != nil {
-		return failed("fetch: %s", trimURLError(err))
+		return failed("fetch: %s", trimURLError(whyCancelled(ctx, err)))
 	}
 	defer resp.Body.Close() //nolint:errcheck // read-only
 
@@ -263,12 +275,16 @@ func (f *fetchTool) get(ctx context.Context, c tool.Call, u *url.URL, format str
 		if resp.StatusCode >= 400 {
 			return failed("fetch: %s returned %s", u.Host, resp.Status)
 		}
+		if limit.Stop() {
+			limit = time.AfterFunc(f.saveTimeout-time.Since(start), func() { cancel(fmt.Errorf("timed out after %s", f.saveTimeout)) })
+			defer limit.Stop()
+		}
 		r := save(c, resp, dest)
 		return fetched{}, &r
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
 	if err != nil {
-		return failed("fetch: reading %s: %v", u.Host, trimURLError(err))
+		return failed("fetch: reading %s: %v", u.Host, trimURLError(whyCancelled(ctx, err)))
 	}
 	page := fetched{base: resp.Request.URL}
 	if len(body) > maxBytes {
@@ -318,8 +334,7 @@ func savePath(c tool.Call, p string) (string, error) {
 
 // save writes the body of resp to the conversation's scratch folder: at dest,
 // replacing a file that is there, or without one under the name the URL ends
-// in. The file has no cap of its own: the time a fetch may take is what
-// bounds it.
+// in. The file has no cap of its own: fetchSaveTimeout is what bounds it.
 func save(c tool.Call, resp *http.Response, dest string) tool.Result {
 	host, mt := resp.Request.URL.Host, mediaType(resp.Header.Get("Content-Type"))
 	root, err := openScratch(c)
@@ -353,7 +368,7 @@ func save(c tool.Call, resp *http.Response, dest string) tool.Result {
 	}
 	if err != nil {
 		_ = root.Remove(name) // no partial file left behind
-		return errf("fetch: saving the %s that %s returns: %s", mt, host, trimURLError(err))
+		return errf("fetch: saving the %s that %s returns: %s", mt, host, trimURLError(whyCancelled(resp.Request.Context(), err)))
 	}
 	return tool.Result{Text: fmt.Sprintf("saved %s (%s, %d bytes) in your scratch folder", name, mt, n)}
 }
@@ -428,6 +443,15 @@ func textLike(ct string) bool {
 		return true
 	}
 	return false
+}
+
+// whyCancelled is err, or the reason ctx was cancelled for when it was: a
+// request that ran out of time says so, and not "context canceled".
+func whyCancelled(ctx context.Context, err error) error {
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	return err
 }
 
 // trimURLError drops the "Get \"url\": " prefix net/http adds, keeping the

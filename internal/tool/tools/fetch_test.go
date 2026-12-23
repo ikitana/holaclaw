@@ -10,9 +10,11 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"holaclaw/internal/tool"
 )
@@ -135,6 +137,15 @@ func fileServer(t *testing.T) *httptest.Server {
 		case "/big.zip":
 			w.Header().Set("Content-Type", "application/zip")
 			_, _ = w.Write(make([]byte, maxAttachBytes+1))
+		case "/slow.zip", "/slow.txt":
+			// The headers come at once, the body 300ms later.
+			w.Header().Set("Content-Type", map[string]string{".zip": "application/zip", ".txt": "text/plain"}[path.Ext(r.URL.Path)])
+			w.(http.Flusher).Flush()
+			select {
+			case <-time.After(300 * time.Millisecond):
+				_, _ = w.Write([]byte("late"))
+			case <-r.Context().Done():
+			}
 		case "/cut-short":
 			// Fewer bytes than declared: the server drops the connection.
 			w.Header().Set("Content-Type", "application/zip")
@@ -290,6 +301,42 @@ func TestFetchSavesAFileOverTheAttachCap(t *testing.T) {
 	}
 	if st, err := os.Stat(filepath.Join(scratch, "big.zip")); err != nil || st.Size() != maxAttachBytes+1 {
 		t.Fatalf("saved file: %v, %v", st, err)
+	}
+}
+
+// A response that is saved has longer than a page that is read: a slow file
+// arrives whole, with a path or without, where a slow page times out. Past
+// its own time a download fails too, and leaves nothing behind.
+func TestFetchGivesASavedFileMoreTime(t *testing.T) {
+	srv := fileServer(t)
+	f := newFetch(true, nil)
+	f.timeout, f.saveTimeout = 100*time.Millisecond, 10*time.Second
+
+	scratch := t.TempDir()
+	for name, args := range map[string]map[string]any{
+		"slow.zip": {"url": srv.URL + "/slow.zip"},
+		"page.txt": {"url": srv.URL + "/slow.txt", "path": "page.txt"},
+	} {
+		res := saveIn(t, f, t.TempDir(), scratch, args)
+		if res.IsError || !strings.Contains(res.Text, "saved "+name) {
+			t.Errorf("%s: fetch = %q (err=%v)", name, res.Text, res.IsError)
+		}
+		if got, _ := os.ReadFile(filepath.Join(scratch, name)); string(got) != "late" {
+			t.Errorf("%s holds %q", name, got)
+		}
+	}
+	res := saveIn(t, f, t.TempDir(), scratch, map[string]any{"url": srv.URL + "/slow.txt"})
+	if !res.IsError || !strings.Contains(res.Text, "timed out after 100ms") {
+		t.Errorf("a slow page: fetch = %q (err=%v)", res.Text, res.IsError)
+	}
+
+	f.saveTimeout, scratch = 200*time.Millisecond, t.TempDir()
+	res = saveIn(t, f, t.TempDir(), scratch, map[string]any{"url": srv.URL + "/slow.zip"})
+	if !res.IsError || !strings.Contains(res.Text, "timed out after 200ms") {
+		t.Errorf("a download past its time: fetch = %q (err=%v)", res.Text, res.IsError)
+	}
+	if entries, _ := os.ReadDir(scratch); len(entries) != 0 {
+		t.Errorf("scratch holds %v after the timeout", entries)
 	}
 }
 
