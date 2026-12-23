@@ -67,6 +67,9 @@ func TestTurnGetsTheScratchFolderOfItsSession(t *testing.T) {
 		if in.Call.Scratch != scratch.Dir(e.dataDir, "main", string(s.ID)) {
 			t.Errorf("%s: scratch = %q, session %q", name, in.Call.Scratch, s.ID)
 		}
+		if in.Call.Fetched != scratch.FetchedList(e.dataDir, "main", string(s.ID)) {
+			t.Errorf("%s: fetched list = %q, session %q", name, in.Call.Fetched, s.ID)
+		}
 		if other, dup := seen[in.Call.Scratch]; dup {
 			t.Errorf("%s and %s share %s", name, other, in.Call.Scratch)
 		}

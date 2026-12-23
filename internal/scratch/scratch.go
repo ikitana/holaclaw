@@ -1,6 +1,7 @@
 // Package scratch names and manages the scratch folders: one private folder
 // per conversation, under <data_dir>/scratch/<agent>/<session id>
-// (docs/sessions.md §8). A folder lasts as long as its session: the daemon
+// (docs/sessions.md §8), and the list of what fetch saved in each, under
+// <data_dir>/fetched. A folder lasts as long as its session: the daemon
 // removes it when the session is deleted, an agent deletes from its own with
 // files.rm, and an operator clears any of them with `holaclaw scratch clear`.
 package scratch
@@ -23,6 +24,13 @@ var ErrNotFound = errors.New("scratch: no such folder")
 // Dir is the scratch folder of a session of an agent. It is not created.
 func Dir(dataDir, agent, session string) string {
 	return filepath.Join(dataDir, "scratch", agent, session)
+}
+
+// FetchedList is the file that lists what fetch saved in the scratch folder of
+// a session of an agent. It is outside the folder, where no path a tool takes
+// reaches it. It is not created.
+func FetchedList(dataDir, agent, session string) string {
+	return filepath.Join(dataDir, "fetched", agent, session)
 }
 
 // Folder is one scratch folder on disk.
@@ -105,12 +113,15 @@ func Remove(dataDir, agent, session string) error {
 	return err
 }
 
-// RemoveFolder deletes one scratch folder by the session id List gives it. It
-// goes through an os.Root of the agent's folders, so no agent or session id
-// reaches anything else.
+// RemoveFolder deletes one scratch folder by the session id List gives it,
+// and its list of what fetch saved. It goes through an os.Root of the agent's
+// folders, so no agent or session id reaches anything else.
 func RemoveFolder(dataDir, agent, session string) error {
 	if !oneName(session) || !oneName(agent) {
 		return ErrNotFound
+	}
+	if err := os.Remove(FetchedList(dataDir, agent, session)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("scratch: %w", err)
 	}
 	root, err := os.OpenRoot(filepath.Join(dataDir, "scratch", agent))
 	if errors.Is(err, fs.ErrNotExist) {

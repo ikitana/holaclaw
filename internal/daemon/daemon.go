@@ -571,6 +571,7 @@ func (d *Daemon) prepare(ctx context.Context, sess store.Session, pending []even
 			Origin: sess.Origin, RunKind: runKind, Partition: partition,
 			Workspace: a.Workspace(sess.Agent),
 			Scratch:   scratch.Dir(a.DataDir, sess.Agent, string(sess.ID)),
+			Fetched:   scratch.FetchedList(a.DataDir, sess.Agent, string(sess.ID)),
 			// A task run answers no message, so it has nothing to react to.
 			CanReact: runKind == tool.RunInteractive && d.channels.canReact(sess.Origin.Channel),
 		},

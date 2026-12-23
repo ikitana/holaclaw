@@ -147,6 +147,8 @@ type place struct {
 	shown string
 	// scratch says root is the scratch folder, not the workspace.
 	scratch bool
+	// fetchedList is the list of what fetch saved in the scratch folder.
+	fetchedList string
 }
 
 // attachment reports a path where attachment.open keeps its copies. Who sent
@@ -156,15 +158,18 @@ func (p place) attachment() bool {
 	return p.scratch && strings.HasPrefix(p.rel, attachmentsDir+string(filepath.Separator))
 }
 
-// fetchedList is the file of a scratch folder that lists what fetch saved in
-// it, one quoted path a line. Where a file came from is not known from its
-// path, so fetch writes it down.
-const fetchedList = ".fetched"
-
-// markFetched lists rel, a path inside the scratch folder root, as saved by
-// fetch.
-func markFetched(root *os.Root, rel string) error {
-	f, err := root.OpenFile(fetchedList, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+// markFetched lists rel, a path inside the scratch folder, as saved by fetch.
+// Where a file came from is not known from its path, so fetch writes it down
+// in c.Fetched, one quoted path a line. The list is outside the scratch
+// folder and the workspace, so no path a tool takes can replace it.
+func markFetched(c tool.Call, rel string) error {
+	if !filepath.IsAbs(c.Fetched) {
+		return fmt.Errorf("no list of fetched files in this conversation")
+	}
+	if err := os.MkdirAll(filepath.Dir(c.Fetched), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(c.Fetched, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
@@ -181,7 +186,7 @@ func (p place) fetched() bool {
 	if !p.scratch {
 		return false
 	}
-	list, err := p.root.ReadFile(fetchedList)
+	list, err := os.ReadFile(p.fetchedList)
 	if err != nil {
 		return false
 	}
@@ -213,12 +218,12 @@ func openPath(c tool.Call, p string) (place, error) {
 			return place{}, err
 		}
 		root, err := openScratch(c)
-		return place{root: root, rel: rel, shown: rel, scratch: true}, err
+		return place{root: root, rel: rel, shown: rel, scratch: true, fetchedList: c.Fetched}, err
 	}
 	clean := filepath.Clean(p)
 	if rel, ok := inside(c.Scratch, clean); ok {
 		root, err := openScratch(c)
-		return place{root: root, rel: rel, shown: clean, scratch: true}, err
+		return place{root: root, rel: rel, shown: clean, scratch: true, fetchedList: c.Fetched}, err
 	}
 	if rel, ok := inside(c.Workspace, clean); ok {
 		root, err := openWorkspace(c)

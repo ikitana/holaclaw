@@ -251,7 +251,9 @@ reaches it by absolute path only, so sharing a file is a deliberate step.
   A downloaded file is content from outside. When the agent opens one with
   `files.read`, the text is marked as untrusted, like a page that `fetch`
   reads ([security.md §7](security.md#7-untrusted-content)). `fetch` keeps the list of what it
-  saved in a `.fetched` file in the scratch folder.
+  saved outside the scratch folder, in `<data_dir>/fetched/<agent>/`, where
+  no path the agent gives a tool reaches it. The list is deleted with the
+  folder.
 - **Your prompts name the folder.** A file you keep in the workspace for the
   agent, like a price list, is not found by its bare name. Say in the
   agent's prompt or in the skill that it is in the workspace.

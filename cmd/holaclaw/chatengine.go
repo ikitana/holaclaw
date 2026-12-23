@@ -572,6 +572,7 @@ func (e *localEngine) run(ctx context.Context, text string, sink chatSink) (turn
 		RunKind: tool.RunInteractive, Partition: "cli/" + e.conversation, Workspace: e.workspace,
 	}
 	call.Scratch = scratch.Dir(e.a.DataDir, e.agentName, string(sess.ID))
+	call.Fetched = scratch.FetchedList(e.a.DataDir, e.agentName, string(sess.ID))
 	sc := call
 	sc.TraceID, sc.SessionID = traceID, sess.ID
 	out, err := e.runner.Turn(ctx, agent.TurnInput{

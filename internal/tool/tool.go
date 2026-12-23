@@ -75,6 +75,7 @@ type Call struct {
 	Partition  string   // memory partition key of this conversation
 	Workspace  string   // absolute path of the agent workspace
 	Scratch    string   // absolute path of this conversation's scratch folder
+	Fetched    string   // absolute path of the list of what fetch saved in it
 	CanReact   bool     // the conversation's channel takes reactions (the `react` tool)
 	Vision     bool     // this run can show the model an image a result returns
 	// Steps asks the requesters to allow one step of this call while it

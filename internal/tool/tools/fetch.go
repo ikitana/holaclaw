@@ -406,7 +406,7 @@ func save(c tool.Call, resp *http.Response, dest string, max int64) tool.Result 
 		return errf("fetch: saving the %s that %s returns: %s", mt, host, trimURLError(whyCancelled(resp.Request.Context(), err)))
 	}
 	// Marked before it takes its name: a file that is there is never unmarked.
-	if err = markFetched(root, name); err == nil && written != name {
+	if err = markFetched(c, name); err == nil && written != name {
 		err = root.Rename(written, name)
 	}
 	if err != nil {
