@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,8 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -107,16 +110,139 @@ func TestFetchHTMLToTextAndTaint(t *testing.T) {
 	}
 }
 
-func TestFetchNonTextRefused(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "image/png")
-		w.Write([]byte{0x89, 'P', 'N', 'G'}) //nolint:errcheck // test server
-	}))
-	defer srv.Close()
+// saveIn runs a tool as a conversation with a workspace and a scratch folder.
+func saveIn(t *testing.T, tl tool.Tool, ws, scratch string, args map[string]any) tool.Result {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := tl.Run(context.Background(), tool.Call{CallID: "c1", Name: tl.Spec().Name, Args: raw, Workspace: ws, Scratch: scratch})
+	if err != nil {
+		t.Fatalf("%s returned a Go error: %v", tl.Spec().Name, err)
+	}
+	return res
+}
 
-	res := runTool(t, newFetch(true, nil), fetchArgs(t, srv.URL, 0))
-	if !res.IsError || !strings.Contains(res.Text, "image/png") {
-		t.Errorf("non-text fetch = %q (err=%v)", res.Text, res.IsError)
+// fileServer serves a PNG at any path but the ones a test asks more of.
+func fileServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/missing.png":
+			w.Header().Set("Content-Type", "image/png")
+			w.WriteHeader(http.StatusNotFound)
+		case "/declared-big":
+			w.Header().Set("Content-Type", "application/zip")
+			w.Header().Set("Content-Length", fmt.Sprint(maxAttachBytes+1))
+		case "/streamed-big":
+			w.Header().Set("Content-Type", "application/zip")
+			w.(http.Flusher).Flush() // chunked: the size is not declared
+			_, _ = w.Write(make([]byte, maxAttachBytes+1))
+		default:
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(pngMagic)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+var pngMagic = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+
+// A file that is not text lands in the scratch folder under the name its URL
+// ends in, and attach sends it from there by either of its paths.
+func TestFetchSavesAFileThatAttachSends(t *testing.T) {
+	srv := fileServer(t)
+	ws, scratch := t.TempDir(), filepath.Join(t.TempDir(), "s1") // missing: fetch creates it
+	f := newFetch(true, nil)                                     // TESTS ONLY: reach loopback
+
+	res := saveIn(t, f, ws, scratch, map[string]any{"url": srv.URL + "/pics/cat.png?size=large"})
+	if res.IsError {
+		t.Fatalf("fetch failed: %s", res.Text)
+	}
+	if !res.Tainted {
+		t.Error("a saved fetch is not tainted")
+	}
+	if want := "saved cat.png (image/png, 8 bytes)"; !strings.Contains(res.Text, want) {
+		t.Errorf("fetch = %q, want %q", res.Text, want)
+	}
+	if got, err := os.ReadFile(filepath.Join(scratch, "cat.png")); err != nil || !bytes.Equal(got, pngMagic) {
+		t.Fatalf("saved file = %q, %v", got, err)
+	}
+	if entries, _ := os.ReadDir(ws); len(entries) != 0 {
+		t.Errorf("fetch wrote to the workspace: %v", entries)
+	}
+
+	for _, p := range []string{"cat.png", filepath.Join(scratch, "cat.png")} {
+		blobs := &fakeBlobs{}
+		res := saveIn(t, &attachTool{blobs: blobs}, ws, scratch, map[string]any{"path": p})
+		if res.IsError || len(res.Attachments) != 1 {
+			t.Fatalf("attach %s = %q (err=%v, %d attachments)", p, res.Text, res.IsError, len(res.Attachments))
+		}
+		if a := res.Attachments[0]; a.Name != "cat.png" || a.MIME != "image/png" || !bytes.Equal(blobs.body, pngMagic) {
+			t.Errorf("attach %s sent %q as %s: %q", p, a.Name, a.MIME, blobs.body)
+		}
+	}
+}
+
+func TestFetchSavedNames(t *testing.T) {
+	srv := fileServer(t)
+	scratch := t.TempDir()
+	f := newFetch(true, nil)
+
+	// No name in the URL: the type gives the extension, and a second file
+	// does not replace the first.
+	for _, tc := range []struct{ url, want string }{
+		{srv.URL + "/photo", "photo.png"},
+		{srv.URL + "/photo", "photo-2.png"},
+		{srv.URL, "file.png"},
+		{srv.URL + "/a/..%2f..%2fescape.png", "escape.png"},
+	} {
+		res := saveIn(t, f, "", scratch, map[string]any{"url": tc.url})
+		if res.IsError || !strings.Contains(res.Text, "saved "+tc.want+" ") {
+			t.Errorf("fetch %s = %q (err=%v), want %s", tc.url, res.Text, res.IsError, tc.want)
+		}
+		if _, err := os.Stat(filepath.Join(scratch, tc.want)); err != nil {
+			t.Errorf("fetch %s: %v", tc.url, err)
+		}
+	}
+}
+
+func TestFetchSaveFailures(t *testing.T) {
+	srv := fileServer(t)
+	ws, scratch := t.TempDir(), t.TempDir()
+	f := newFetch(true, nil)
+
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"missing", map[string]any{"url": srv.URL + "/missing.png"}, "404"},
+		{"declared too big", map[string]any{"url": srv.URL + "/declared-big"}, "cap is"},
+		{"streamed too big", map[string]any{"url": srv.URL + "/streamed-big"}, "the cap"},
+	} {
+		res := saveIn(t, f, ws, scratch, tc.args)
+		if !res.IsError || !strings.Contains(res.Text, tc.want) {
+			t.Errorf("%s: fetch = %q (err=%v), want %q", tc.name, res.Text, res.IsError, tc.want)
+		}
+		if !res.Tainted {
+			t.Errorf("%s: failed fetch is not tainted", tc.name)
+		}
+	}
+	// Nothing is left behind, a file cut at the cap least of all.
+	if entries, _ := os.ReadDir(scratch); len(entries) != 0 {
+		t.Errorf("scratch holds %v after the failures", entries)
+	}
+	if entries, _ := os.ReadDir(ws); len(entries) != 0 {
+		t.Errorf("workspace holds %v", entries)
+	}
+
+	// A run with no scratch folder has nowhere to save.
+	res := runTool(t, f, fetchArgs(t, srv.URL+"/a.png", 0))
+	if !res.IsError || !strings.Contains(res.Text, "image/png") || !strings.Contains(res.Text, "no scratch folder") {
+		t.Errorf("fetch without a scratch folder = %q (err=%v)", res.Text, res.IsError)
 	}
 	if !res.Tainted {
 		t.Error("failed fetch is not tainted")

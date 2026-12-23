@@ -235,6 +235,11 @@ reaches it by absolute path only, so sharing a file is a deliberate step.
   the workspace. Any other absolute path is refused, another conversation's
   scratch folder included. The refusal names the workspace, so the agent
   can correct the path in the same turn.
+- **Downloads land in it.** When `fetch` gets a file that is not text, like
+  an image or a PDF, it saves the file in the scratch folder under the name
+  its URL ends in. The agent can then send it with `attach` or work on it
+  with `exec`. A file can be 20 MiB at most, and a name that is taken gets
+  `-2`, `-3` and so on, so a download never replaces a file.
 - **Your prompts name the folder.** A file you keep in the workspace for the
   agent, like a price list, is not found by its bare name. Say in the
   agent's prompt or in the skill that it is in the workspace.
