@@ -125,6 +125,7 @@ func Rules() []Rule {
 		acc001Rule(), acc002Rule(), acc003Rule(),
 		pol001Rule(), pol002Rule(), pol003Rule(), pol004Rule(),
 		dep001Rule(), // @Deprecated DEP001
+		dep002Rule(), // @Deprecated DEP002
 		mod001Rule(), mod002Rule(), mod003Rule(),
 		bud001Rule(), bud002Rule(),
 		dat001Rule(), dat002Rule(),

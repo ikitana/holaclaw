@@ -22,6 +22,7 @@ validates against, so this table can never disagree with `holaclaw check`.
 | `models.<name>.api` | string | chat, decisions, images | chat |  | wire API this model speaks |
 | `models.<name>.context` | integer |  |  |  | context window in tokens; required for a chat model, ignored otherwise |
 | `models.<name>.id` | string |  |  | yes | model id on the wire |
+| `models.<name>.max_output` | integer |  |  |  | most tokens one reply of the model may have, its reasoning included; unset or 0 sends no limit, and the server's own applies |
 | `models.<name>.provider` | string |  |  | yes | provider instance serving this model |
 | `models.<name>.reasoning` | string | "", none, minimal, low, medium, high, xhigh, max, ultra |  |  | reasoning effort of every call that sets none: none turns thinking off, the others are passed through and the model may refuse one it does not support; unset = the model's default |
 | `models.<name>.schema_profile` | string | "", llamacpp |  |  | strips grammar-hostile JSON-schema keywords |
@@ -90,7 +91,7 @@ validates against, so this table can never disagree with `holaclaw check`.
 | `limits` | table |  |  |  | per-turn limits; unset means the built-in default |
 | `limits.images_per_day` | integer |  | 20 |  | generated images per day; 0 refuses every call |
 | `limits.max_steps` | integer |  |  |  | hard step limit per turn |
-| `limits.reply_reserve` | integer |  |  |  | tokens reserved for the reply |
+| `limits.reply_reserve` | integer |  |  |  | deprecated (check DEP002): tokens of the window kept free for the reply, 1024 when unset; it does not limit the reply, models.<name>.max_output does |
 | `models` | table |  |  |  | model roles (docs/models.md) |
 | `models.chat` | string |  |  | yes | the agent's main model |
 | `models.decide` | string |  |  |  | decision model that judges a browser step's risk, picks a box's suggestion and says what blocks a stuck run |
@@ -129,7 +130,7 @@ validates against, so this table can never disagree with `holaclaw check`.
 | `tools` | list<string> |  |  |  | tool names or groups this agent may use |
 | `version` | integer |  |  | yes | config directory version |
 
-Total keys: **88** (from `config.KeyCount()`).
+Total keys: **89** (from `config.KeyCount()`).
 
 ## Problem codes
 

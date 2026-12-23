@@ -77,7 +77,7 @@ func TestChooseCutAdjacencyFallback(t *testing.T) {
 	// Candidate boundaries are the user messages at 2 and 4. Cutting at 4
 	// would need the id above msgs[3], which is msgs[4] itself.
 	items := cpItems(msgs)
-	cut, summaryID, ok := chooseCut(msgs, items)
+	cut, summaryID, ok := chooseCut(msgs, items, len(msgs), 0)
 	if !ok {
 		t.Fatal("chooseCut refused")
 	}
@@ -141,7 +141,7 @@ func TestChooseCutNeverSplitsToolGroups(t *testing.T) {
 	}
 	for name, msgs := range shapes {
 		t.Run(name, func(t *testing.T) {
-			cut, _, ok := chooseCut(msgs, cpItems(msgs))
+			cut, _, ok := chooseCut(msgs, cpItems(msgs), len(msgs), 0)
 			if !ok {
 				t.Fatal("chooseCut refused")
 			}
@@ -181,7 +181,7 @@ func TestChooseCutNeverSplitsToolGroups(t *testing.T) {
 
 func TestChooseCutNothingToSummarise(t *testing.T) {
 	msgs := []event.Message{cpAt(0, event.RoleUser, "hi"), cpAt(1, event.RoleAssistant, "hello")}
-	if _, _, ok := chooseCut(msgs, cpItems(msgs)); ok {
+	if _, _, ok := chooseCut(msgs, cpItems(msgs), len(msgs), 0); ok {
 		t.Fatal("chooseCut accepted a transcript with a single user turn")
 	}
 }
@@ -203,7 +203,7 @@ func TestCompactNoCutPoint(t *testing.T) {
 func TestChooseCutKeepsMinimalTail(t *testing.T) {
 	msgs := cpChat(20, 200)
 	items := cpItems(msgs)
-	cut, _, ok := chooseCut(msgs, items)
+	cut, _, ok := chooseCut(msgs, items, len(msgs), 0)
 	if !ok {
 		t.Fatal("chooseCut refused")
 	}
@@ -251,7 +251,7 @@ func TestChooseCutUsesPosition(t *testing.T) {
 		{ID: "01ARZ3NDEM0000000000000000", Role: event.RoleAssistant, Text: cpFiller(400)},
 		{ID: "01ARZ3NDEK0000000000000001", Pos: "01ARZ3NDEN0000000000000000", Role: event.RoleUser, Text: cpFiller(400)},
 	}
-	cut, summaryID, ok := chooseCut(msgs, cpItems(msgs))
+	cut, summaryID, ok := chooseCut(msgs, cpItems(msgs), len(msgs), 0)
 	if !ok || cut != 2 {
 		t.Fatalf("cut = %d, ok = %v", cut, ok)
 	}

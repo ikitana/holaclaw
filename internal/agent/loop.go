@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,8 +80,14 @@ const (
 	noteSkillSaved  = "The skill is saved; answer now without further tool calls."
 	noteTextLeak    = "Your last message contained a tool call written as text. " +
 		"Use the tool interface to call tools, or answer in plain text."
-	noteTruncated = "Your reply was cut off. Answer more briefly."
-	noteEmpty     = "Your reply was empty."
+	noteEmpty = "Your reply was empty."
+	// noteCutOffCall and noteDroppedCall take the names of the tools whose
+	// calls the output limit cut off. A model that is not told the call did
+	// not run tells the person it did.
+	noteCutOffCall = "Your call to %s was cut off at the output limit and did not run. " +
+		"Send less in one call: write a long file in parts, the first part, then the rest appended in further calls."
+	noteDroppedCall = "Your call to %s was cut off at the output limit again and did not run. " +
+		"Do not call it again. Tell the user it did not run because it was too long for one step."
 	// noteRefusedCall takes the provider's message, which names the tool and
 	// what is wrong with its arguments.
 	noteRefusedCall = "Your last tool call was rejected: %s\n" +
@@ -89,8 +96,9 @@ const (
 
 // Canned replies for turns the model could not finish itself.
 const (
-	emptyReply = "Sorry, I have nothing to add."
-	leakReply  = "Sorry, I could not complete that."
+	emptyReply  = "Sorry, I have nothing to add."
+	leakReply   = "Sorry, I could not complete that."
+	cutOffReply = "Sorry, I could not do that: it was too long for one step, and it did not run."
 )
 
 // ErrDroppedStream is returned when a stream ends without a finish reason
@@ -131,6 +139,11 @@ type Runner struct {
 	// TaintThreshold is the score at or above which an untrusted result arms
 	// the taint; 0 means DefaultTaintThreshold.
 	TaintThreshold float64
+	// Compact shortens the session inside a turn, when a prompt did not fit
+	// or a reply ran out of window. The result carries the transcript after
+	// the new compaction point when it compacted. nil means a turn never
+	// compacts: what does not fit is left out or cut.
+	Compact func(ctx context.Context, in TurnInput) CompactResult
 }
 
 // TurnInput is one turn: the stored transcript plus the trusted fields every
@@ -209,9 +222,17 @@ type turnState struct {
 	stop      StopReason
 	partial   strings.Builder // text streamed for the current step
 	compact   bool
-	leakDone  bool
-	truncated bool
-	emptyDone bool
+	// compactTried says Compact was already asked since the transcript last
+	// grew: asking again would summarise the same messages.
+	compactTried bool
+	// compactOff says a Compact of this turn failed. It is not asked again in
+	// the turn: each failed attempt counts against the session. One that had
+	// nothing to cut yet does not count, and is asked again once the
+	// transcript has grown.
+	compactOff bool
+	leakDone     bool
+	truncated    bool // the last response was cut off in its tool calls
+	emptyDone    bool
 }
 
 func (r *Runner) now() time.Time {
@@ -327,6 +348,37 @@ func (r *Runner) Turn(ctx context.Context, in TurnInput) (TurnResult, error) {
 	}, err
 }
 
+// cutOff handles a response the output limit cut off in its tool calls. They
+// are never trusted, so none runs and nothing of the response is kept. The
+// model is told its call did not run and asked for a smaller one. A second
+// cut-off in a row takes the tools away, so the model tells the person what
+// happened, and one more ends the turn with a reply that says so.
+func (r *Runner) cutOff(ctx context.Context, st *turnState, calls []provider.ToolCall) (bool, error) {
+	var names []string
+	for _, c := range calls {
+		r.emit(ctx, r.newEvent(event.ToolRejected, st, st.run, map[string]any{
+			"tool": c.Name, "reason": "truncated",
+		}))
+		if c.Name != "" && !slices.Contains(names, c.Name) {
+			names = append(names, c.Name)
+		}
+	}
+	tools := "a tool"
+	if len(names) > 0 {
+		tools = strings.Join(names, ", ")
+	}
+	switch {
+	case !st.truncated:
+		st.truncated = true
+		st.note(fmt.Sprintf(noteCutOffCall, tools))
+	case !st.final:
+		st.withdrawTools(StopFinal, fmt.Sprintf(noteDroppedCall, tools))
+	default:
+		return true, r.finish(ctx, st, cutOffReply)
+	}
+	return false, nil
+}
+
 // run is the step loop.
 func (r *Runner) run(ctx context.Context, st *turnState) error {
 	for {
@@ -346,6 +398,9 @@ func (r *Runner) run(ctx context.Context, st *turnState) error {
 		p, err := r.build(ctx, st)
 		if err != nil {
 			return err
+		}
+		if p.Overflow && r.compactNow(ctx, st) {
+			continue // build again, from the summary
 		}
 		resp, err := r.chat(ctx, st, p)
 		if err != nil {
@@ -371,6 +426,27 @@ func (r *Runner) run(ctx context.Context, st *turnState) error {
 			return nil
 		}
 	}
+}
+
+// compactNow compacts the session in the middle of the turn and goes on from
+// the shortened transcript. It reports whether anything changed. The notes at
+// the end of the history are prompt-only, so they are kept.
+func (r *Runner) compactNow(ctx context.Context, st *turnState) bool {
+	if r.Compact == nil || st.compactTried || st.compactOff {
+		return false
+	}
+	st.compactTried = true
+	res := r.Compact(ctx, st.in)
+	if !res.Compacted {
+		st.compactOff = res.Reason != reasonNoCut
+		return false
+	}
+	n := len(st.history)
+	for n > 0 && st.history[n-1].ID == "" {
+		n--
+	}
+	st.history = append(res.History, st.history[n:]...)
+	return true
 }
 
 // build asks the context builder for a prompt and records context.built.
@@ -415,12 +491,14 @@ func (r *Runner) chat(ctx context.Context, st *turnState, p Prompt) (*provider.R
 		System:    p.System,
 		Messages:  p.Messages,
 		Tools:     p.Tools,
-		MaxTokens: p.Breakdown.ReplyReserve,
 		SessionID: string(st.in.SessionID),
 	}
 	drops, retries := 0, 0
 	for {
 		req.Model = st.model
+		// The reply may use all the prompt left of the window. The reserve is
+		// what the prompt leaves at least, never the limit.
+		req.MaxTokens = OutputLimit(st.model, p.Breakdown.room())
 		st.partial.Reset()
 		r.emit(ctx, r.newEvent(event.ModelRequest, st, st.run, map[string]any{
 			"model":      st.model.Name,
@@ -556,15 +634,18 @@ func (r *Runner) handle(ctx context.Context, st *turnState, resp *provider.Respo
 	calls := resp.ToolCalls
 
 	if resp.Finish == provider.FinishLength {
-		// Truncated tool calls are never trusted: they are discarded, nothing
-		// is fed back, and the model is asked once for a shorter answer.
-		if len(calls) > 0 && !st.truncated {
-			st.truncated = true
-			st.note(noteTruncated)
+		// With the history over its compaction mark, the reply ran out of
+		// window more likely than of an output limit: the step is made again
+		// from a shorter history, and what was cut off is dropped.
+		if st.compact && r.compactNow(ctx, st) {
 			return false, nil
+		}
+		if len(calls) > 0 {
+			return r.cutOff(ctx, st, calls)
 		}
 		return true, r.finish(ctx, st, truncateMark(text))
 	}
+	st.truncated = false
 
 	if len(calls) > 0 && !st.final && r.Tools != nil {
 		return false, r.runTools(ctx, st, resp, calls)
@@ -1037,6 +1118,7 @@ func (r *Runner) append(ctx context.Context, st *turnState, m event.Message) err
 	}
 	st.history = append(st.history, m)
 	st.newMsgs = append(st.newMsgs, m)
+	st.compactTried = false
 	return nil
 }
 

@@ -122,6 +122,10 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 		if m := a.Config.Agents[name].Policy.GuardMode; m != "" {
 			d.log.Warn("policy.guard_mode is deprecated: run `holaclaw check` (DEP001)", "agent", name, "guard_mode", m)
 		}
+		// @Deprecated DEP002: remove with limits.reply_reserve.
+		if n := a.Config.Agents[name].Limits.ReplyReserve; n != 0 {
+			d.log.Warn("limits.reply_reserve is deprecated: run `holaclaw check` (DEP002)", "agent", name, "reply_reserve", n)
+		}
 	}
 
 	// Event fan-out: the store first, so every streamed event has its stored id.
@@ -411,12 +415,15 @@ func (d *Daemon) runner(sess store.Session) (session.Turner, error) {
 		},
 		log: d.log,
 	}
+	r.Compact = t.overflow
 	d.runners[sess.Agent] = t
 	return t, nil
 }
 
-// compacting runs compaction right after a turn that asked for it. It runs
-// inside the session actor, so it is serialized with the session's turns.
+// compacting runs compaction for a turn that asks for it: inside the turn
+// when a prompt did not fit, and right after it when the history passed its
+// mark. Both run inside the session actor, so they are serialized with the
+// session's turns.
 type compacting struct {
 	*agent.Runner
 	d         *Daemon
@@ -431,18 +438,41 @@ func (c *compacting) Turn(ctx context.Context, in agent.TurnInput) (agent.TurnRe
 	if err != nil || !res.NeedsCompaction || ctx.Err() != nil {
 		return res, err
 	}
-	var specs = c.Tools
-	def := c.Def
-	def.Skills = in.Skills
-	ci := agent.CompactInput{SessionID: in.SessionID, TraceID: in.TraceID, Def: def, Model: c.Model}
-	if specs != nil {
-		ci.Tools = agent.VisibleTools(specs.Specs(), in.Skills, in.Call)
-	}
-	if _, cerr := c.compactor.Compact(ctx, ci); cerr != nil {
+	if _, cerr := c.compactor.Compact(ctx, c.input(in, agent.CompactGrowth)); cerr != nil {
 		// Loud, but the reply already exists: never fail the turn for it.
 		c.log.Warn("compaction failed", "session", in.SessionID, "err", cerr)
 	}
 	return res, nil
+}
+
+// overflow is the Runner's Compact: the compaction inside a turn. A failure
+// is logged and the turn goes on with what fits.
+func (c *compacting) overflow(ctx context.Context, in agent.TurnInput) agent.CompactResult {
+	res, err := c.compactor.Compact(ctx, c.input(in, agent.CompactOverflow))
+	if err != nil {
+		c.log.Warn("compaction failed", "session", in.SessionID, "err", err)
+	}
+	return res
+}
+
+func (c *compacting) input(in agent.TurnInput, trigger agent.CompactTrigger) agent.CompactInput {
+	def := c.Def
+	def.Skills = in.Skills
+	ci := agent.CompactInput{
+		SessionID: in.SessionID, TraceID: in.TraceID, Def: def, Model: c.Model, Trigger: trigger,
+	}
+	// The turn started at the newest user message it was given. A later one
+	// came in while it ran.
+	for i := len(in.History) - 1; i >= 0; i-- {
+		if in.History[i].Role == event.RoleUser {
+			ci.Turn = in.History[i].ID
+			break
+		}
+	}
+	if c.Tools != nil {
+		ci.Tools = agent.VisibleTools(c.Tools.Specs(), in.Skills, in.Call)
+	}
+	return ci
 }
 
 func (d *Daemon) ingestRecall(ctx context.Context, sess store.Session, summary string, tainted bool) {

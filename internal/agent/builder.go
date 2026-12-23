@@ -21,6 +21,8 @@ import (
 // (docs/context.md).
 const (
 	// DefaultReplyReserve is the reply reserve when the definition sets none.
+	// The reserve is the part of the window a prompt leaves free for the
+	// reply. It is room, not a limit: OutputLimit is the limit.
 	DefaultReplyReserve = 1024
 	// MinTailTokens is the smallest history tail worth building a prompt for.
 	// If system + tool schemas + reply reserve leave less than this, the
@@ -187,11 +189,9 @@ func (builder) Build(ctx context.Context, in BuildInput) (Prompt, error) {
 		}
 		items = append(items, convert(ctx, in, m))
 	}
-	kept, dropped := fit(groupMessages(pairResults(items)), available)
+	kept, overflow := fit(groupMessages(pairResults(items)), available)
 	kept = repairPairing(kept)
-	if len(kept) != len(items) {
-		dropped = true
-	}
+	dropped := overflow || len(kept) != len(items)
 
 	history := 0
 	for _, it := range kept {
@@ -214,8 +214,26 @@ func (builder) Build(ctx context.Context, in BuildInput) (Prompt, error) {
 		ReplyReserve: reserve,
 		Total:        sysTokens + schemaTokens + connTokens + history + volatile,
 	}
+	p.Overflow = overflow
 	p.NeedsCompaction = dropped || history*100 > available*CompactionPct
 	return p, nil
+}
+
+// OutputLimit is the max_tokens of a call to m when room tokens of its window
+// are free: the model's own limit, and never more than the room. 0 sends no
+// limit, and the server's applies. The reply reserve is never the limit: it
+// is the least room a prompt leaves, and a reply may use all there is.
+func OutputLimit(m provider.Model, room int) int {
+	if m.MaxOutput <= 0 {
+		return 0
+	}
+	return max(min(m.MaxOutput, room), 1)
+}
+
+// room is what a prompt leaves of the window for the reply: at least the
+// reserve, which the prompt goes into only when the floors of fit win.
+func (b Breakdown) room() int {
+	return max(b.Window-b.Total, b.ReplyReserve)
 }
 
 // built is one converted transcript message with its budgeted cost.
@@ -505,7 +523,15 @@ func convert(ctx context.Context, in BuildInput, m event.Message) built {
 	// The model's own answer is not wrapped even when it drew on untrusted
 	// content: replayed with the tags, the model learns to emit them.
 	if m.Tainted && m.Role != event.RoleAssistant {
-		text = wrapUntrusted(text)
+		request := ""
+		if m.Role == event.RoleSystem {
+			// What the person asked is not what the summary covers: the
+			// line that quotes it stays outside the span (withRequest).
+			if body, line := splitRequest(text); line != "" {
+				text, request = body, "\n\n"+line
+			}
+		}
+		text = wrapUntrusted(text) + request
 	}
 	if m.Role == event.RoleSystem {
 		text = SummaryPrefix + text
@@ -829,6 +855,7 @@ func BuiltAttrs(p Prompt) map[string]any {
 		"fragments":        frags,
 		"prefix_hash":      p.PrefixHash,
 		"needs_compaction": p.NeedsCompaction,
+		"overflow":         p.Overflow,
 		"window":           b.Window,
 		"system":           b.System,
 		"tool_schemas":     b.ToolSchemas,

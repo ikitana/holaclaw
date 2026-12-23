@@ -79,14 +79,14 @@ func TestCompactWindowTooSmall(t *testing.T) {
 	}
 }
 
-// Force bypasses the trigger, never the floor.
+// CompactForced bypasses the trigger, never the floor.
 func TestCompactForceDoesNotBypassFloor(t *testing.T) {
 	g := newCompactRig(t, cpSummaryStep("s"))
 	g.in.Model.Context = 2000
-	g.in.Force = true
+	g.in.Trigger = CompactForced
 	g.add(cpChat(20, 200)...)
 	if _, err := g.c.Compact(context.Background(), g.in); err == nil {
-		t.Fatal("want window_too_small even with Force")
+		t.Fatal("want window_too_small even when forced")
 	}
 	if g.prov.n != 0 {
 		t.Fatalf("%d summarize calls, want 0", g.prov.n)
@@ -115,7 +115,7 @@ func TestCompactBelowTrigger(t *testing.T) {
 func TestCompactForceBypassesTrigger(t *testing.T) {
 	g := newCompactRig(t, cpSummaryStep("summary of the beginning"))
 	g.add(cpChat(12, 60)...)
-	g.in.Force = true
+	g.in.Trigger = CompactForced
 	res, err := g.c.Compact(context.Background(), g.in)
 	if err != nil {
 		t.Fatalf("Compact: %v", err)
@@ -199,8 +199,8 @@ func TestCompactEvents(t *testing.T) {
 		t.Fatal("no context.compacted")
 	}
 	a := g.ev.attrs(t, e)
-	if a["outcome"] != "committed" {
-		t.Fatalf("outcome = %v", a["outcome"])
+	if a["outcome"] != "committed" || a["trigger"] != "growth" {
+		t.Fatalf("outcome = %v, trigger = %v", a["outcome"], a["trigger"])
 	}
 	for _, k := range []string{"before", "after", "reclaimed", "summarised_messages", "summary_msg_id", "anchors"} {
 		if _, ok := a[k]; !ok {
@@ -292,10 +292,10 @@ func TestCompactRearm(t *testing.T) {
 		t.Fatal("the re-arm gate must not cost a summarize call")
 	}
 
-	// Force ignores the gate and reaches the summarizer.
-	g.in.Force = true
+	// CompactForced ignores the gate and reaches the summarizer.
+	g.in.Trigger = CompactForced
 	if _, err = g.c.Compact(context.Background(), g.in); g.prov.n == calls {
-		t.Fatalf("Force did not bypass the re-arm gate (err = %v)", err)
+		t.Fatalf("CompactForced did not bypass the re-arm gate (err = %v)", err)
 	}
 }
 
@@ -379,8 +379,8 @@ func TestCompactDisabledAfterRepeatedFailures(t *testing.T) {
 		t.Fatalf("attrs = %v", a)
 	}
 
-	// Force still works: the operator asked for it.
-	g.in.Force = true
+	// CompactForced still works: the operator asked for it.
+	g.in.Trigger = CompactForced
 	if res, err = g.c.Compact(context.Background(), g.in); err != nil || !res.Compacted {
 		t.Fatalf("forced res = %+v, err = %v", res, err)
 	}

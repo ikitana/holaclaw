@@ -598,25 +598,138 @@ func TestDroppedTwiceFails(t *testing.T) {
 	}
 }
 
-func TestTruncatedWithToolCallsReElicits(t *testing.T) {
-	g := newRig(t,
-		step{resp: &provider.Response{Finish: provider.FinishLength, ToolCalls: []provider.ToolCall{call("c1", "echo", `{}`)}}},
-		textStep("short answer"),
-	).withTools(spec("echo", objectSchema))
+// cutOffStep is a response the output limit cut off in a tool call, after
+// the sentence that announced it.
+func cutOffStep(name string) step {
+	return step{resp: &provider.Response{
+		Text: "Saving it now:", Finish: provider.FinishLength,
+		ToolCalls: []provider.ToolCall{call("c1", name, `{"content":"half of`)},
+	}}
+}
+
+// A tool call the output limit cut off does not run, and the model is told
+// so, and what to do about it: it is not asked for a shorter answer.
+func TestCutOffToolCallIsReportedToTheModel(t *testing.T) {
+	g := newRig(t, cutOffStep("echo"), callStep(call("c2", "echo", `{}`)), textStep("saved")).
+		withTools(spec("echo", objectSchema))
+
+	res, err := g.turn(context.Background())
+	if err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	if len(g.tools.calls) != 1 || g.tools.calls[0].CallID != "c2" {
+		t.Fatalf("tool calls = %+v, want only the one that was whole", g.tools.calls)
+	}
+	second := g.prov.reqs[1]
+	note := second.Messages[len(second.Messages)-1].Text()
+	for _, want := range []string{"echo", "did not run", "output limit", "in parts"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the note does not say %q: %q", want, note)
+		}
+	}
+	if len(second.Tools) == 0 {
+		t.Error("the tools were withdrawn after one cut-off call")
+	}
+	// Nothing of the cut-off response is kept: not its sentence either.
+	for _, m := range g.tr.msgs {
+		if strings.Contains(m.Text, "Saving it now") || strings.Contains(m.Text, "cut off") {
+			t.Errorf("the transcript kept %q", m.Text)
+		}
+	}
+	if res.Reply.Text != "saved" {
+		t.Fatalf("reply %q", res.Reply.Text)
+	}
+	if n := g.ev.count(event.ToolRejected); n != 1 {
+		t.Errorf("tool.rejected events = %d, want 1", n)
+	}
+}
+
+// A second cut-off in a row takes the tools away and has the model tell the
+// person what happened: the sentence that announced the call is never the
+// reply.
+func TestSecondCutOffToolCallHasTheModelSaySo(t *testing.T) {
+	g := newRig(t, cutOffStep("echo"), cutOffStep("echo"), textStep("I could not save it: it is too long for one step.")).
+		withTools(spec("echo", objectSchema))
 
 	res, err := g.turn(context.Background())
 	if err != nil {
 		t.Fatalf("Turn: %v", err)
 	}
 	if len(g.tools.calls) != 0 {
-		t.Fatalf("truncated tool call was executed")
+		t.Fatal("a cut-off tool call was executed")
 	}
 	last := lastReq(g)
-	if !strings.Contains(last.Messages[len(last.Messages)-1].Text(), "cut off") {
-		t.Fatalf("no truncation note: %+v", last.Messages)
+	note := last.Messages[len(last.Messages)-1].Text()
+	for _, want := range []string{"echo", "again", "did not run", "Tell the user"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the note does not say %q: %q", want, note)
+		}
 	}
-	if res.Reply.Text != "short answer" {
+	if len(last.Tools) != 0 {
+		t.Error("the tools were still offered after two cut-off calls")
+	}
+	if res.Reply.Text != "I could not save it: it is too long for one step." {
 		t.Fatalf("reply %q", res.Reply.Text)
+	}
+	if strings.Contains(res.Reply.Text, "[…]") || strings.Contains(res.Reply.Text, "Saving it now") {
+		t.Errorf("the reply reads like progress: %q", res.Reply.Text)
+	}
+	if n := g.ev.count(event.ToolRejected); n != 2 {
+		t.Errorf("tool.rejected events = %d, want 2", n)
+	}
+}
+
+// A model that is cut off in a call even with the tools withdrawn gets no
+// more steps: the person is told plainly.
+func TestThirdCutOffToolCallEndsTheTurn(t *testing.T) {
+	g := newRig(t, cutOffStep("echo"), cutOffStep("echo"), cutOffStep("")).
+		withTools(spec("echo", objectSchema))
+
+	res, err := g.turn(context.Background())
+	if err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	if len(g.tools.calls) != 0 || len(g.prov.reqs) != 3 {
+		t.Fatalf("tool calls = %d, model calls = %d", len(g.tools.calls), len(g.prov.reqs))
+	}
+	if res.Reply.Text != cutOffReply {
+		t.Fatalf("reply %q, want %q", res.Reply.Text, cutOffReply)
+	}
+}
+
+// One retry for each cut-off, not one for the turn: a call that was whole
+// in between starts the count again, as when a file is written in parts.
+func TestCutOffToolCallsAreCountedInARow(t *testing.T) {
+	g := newRig(t,
+		cutOffStep("echo"), callStep(call("c2", "echo", `{}`)),
+		cutOffStep("echo"), callStep(call("c4", "echo", `{}`)),
+		textStep("saved in two parts"),
+	).withTools(spec("echo", objectSchema))
+
+	res, err := g.turn(context.Background())
+	if err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	if len(g.tools.calls) != 2 {
+		t.Fatalf("tool calls = %d, want the two that were whole", len(g.tools.calls))
+	}
+	if len(lastReq(g).Tools) == 0 {
+		t.Error("the tools were withdrawn though no two cut-offs were in a row")
+	}
+	if res.Reply.Text != "saved in two parts" {
+		t.Fatalf("reply %q", res.Reply.Text)
+	}
+}
+
+// A cut-off call with no name is still reported.
+func TestCutOffToolCallWithNoName(t *testing.T) {
+	g := newRig(t, cutOffStep(""), textStep("ok")).withTools(spec("echo", objectSchema))
+	if _, err := g.turn(context.Background()); err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	last := lastReq(g)
+	if note := last.Messages[len(last.Messages)-1].Text(); !strings.Contains(note, "Your call to a tool was cut off") {
+		t.Errorf("note = %q", note)
 	}
 }
 

@@ -59,3 +59,38 @@ func dep001Rule() Rule {
 		},
 	}
 }
+
+// dep002Rule: `limits.reply_reserve` is deprecated (ARCHITECTURE.md §7.1). It
+// keeps working, as the room a prompt leaves free; it was mostly set to get
+// longer replies, which it no longer limits.
+//
+// @Deprecated DEP002: once the key is removed, keep the rule id retired in
+// RULES.md (ids are never reused) and delete this rule and its test.
+func dep002Rule() Rule {
+	return Rule{
+		ID:      "DEP002",
+		Summary: "agent limits set the deprecated reply_reserve",
+		Run: func(_ context.Context, in *Input) []Finding {
+			if in.Config == nil {
+				return nil
+			}
+			var out []Finding
+			for _, name := range sortedKeys(in.Config.Agents) {
+				a := in.Config.Agents[name]
+				if a.Limits.ReplyReserve == 0 {
+					continue
+				}
+				out = append(out, Finding{
+					ID:       "DEP002",
+					Severity: SeverityWarning,
+					File:     path.Join("agents", name, config.FileAgent),
+					Key:      "limits.reply_reserve",
+					Message: fmt.Sprintf("limits.reply_reserve = %d is deprecated: it no longer limits a reply, "+
+						"it only keeps that much of the window free", a.Limits.ReplyReserve),
+					Fix: fmt.Sprintf("remove limits.reply_reserve; to limit a reply, set models.%s.max_output", a.Models.Chat),
+				})
+			}
+			return out
+		},
+	}
+}

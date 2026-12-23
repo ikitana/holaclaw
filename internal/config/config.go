@@ -134,6 +134,7 @@ type Model struct {
 	API           string // "chat" | "decisions" | "images"; never empty after Load
 	URL           string // absolute endpoint override; set for every decisions model
 	Context       int
+	MaxOutput     int
 	Tools         bool
 	Vision        bool
 	Strict        bool
@@ -248,6 +249,7 @@ type Roles struct {
 // default is applied when the key is absent.
 type Limits struct {
 	MaxSteps     int
+	// Deprecated: DEP002, it is room only; Model.MaxOutput limits a reply.
 	ReplyReserve int
 	ImagesPerDay int
 }
@@ -480,6 +482,7 @@ func (c *Config) Model(name string) (provider.Model, error) {
 		API:           provider.API(m.API),
 		URL:           m.URL,
 		Context:       m.Context,
+		MaxOutput:     m.MaxOutput,
 		Tools:         m.Tools,
 		Vision:        m.Vision,
 		Strict:        m.Strict,
@@ -1077,6 +1080,7 @@ func loadConfigFile(cfg *Config, m map[string]any) {
 			API:           or(str(md, "api"), apiChat),
 			URL:           str(md, "url"),
 			Context:       integer(md, "context"),
+			MaxOutput:     integer(md, "max_output"),
 			Tools:         boolean(md, "tools"),
 			Vision:        boolean(md, "vision"),
 			Strict:        boolean(md, "strict"),
@@ -1256,7 +1260,7 @@ func loadAgentFile(name string, m map[string]any) Agent {
 		},
 		Limits: Limits{
 			MaxSteps:     integer(lim, "max_steps"),
-			ReplyReserve: integer(lim, "reply_reserve"),
+			ReplyReserve: integer(lim, "reply_reserve"), // @Deprecated DEP002
 			// 0 is a configured refusal, absent is the default.
 			ImagesPerDay: integerOr(lim, "images_per_day", 20),
 		},
