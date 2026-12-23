@@ -1,7 +1,10 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"slices"
@@ -176,6 +179,72 @@ func TestAttachmentsStayInTheirConversation(t *testing.T) {
 		if got, err := (attachments{f.e.daemon}).ListAttachments(f.e.ctx, c); err != nil || len(got) != 0 {
 			t.Errorf("%s lists %v, %v; want nothing", name, got, err)
 		}
+	}
+}
+
+// An image files.read showed the model is stored with the tool message, and
+// is no attachment of the conversation: attachment.list shows the photo that
+// was sent once, however many times the agent looked at it.
+func TestAttachmentListLeavesOutImagesAToolShowed(t *testing.T) {
+	f := newAttachFixture(t)
+	st := f.e.daemon.App.Store
+	var photo bytes.Buffer
+	if err := png.Encode(&photo, image.NewGray(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	b, err := st.PutBlob(f.e.ctx, bytes.NewReader(photo.Bytes()), "image/png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := event.Attachment{ID: event.NewID(), BlobID: b.ID, SHA256: b.ID, MIME: b.MIME, Name: "photo.png", Size: b.Size, Kind: event.KindImage}
+	m := fromUser(f.owner)
+	m.ID, m.SessionID, m.TraceID, m.Attachments = event.NewID(), f.dm.ID, event.NewID(), []event.Attachment{sent}
+	if _, err := st.AppendMessage(f.e.ctx, m, false); err != nil {
+		t.Fatal(err)
+	}
+
+	res := f.run(t, f.dm, "attachment.open", map[string]any{"id": string(sent.ID)})
+	if res.IsError {
+		t.Fatalf("attachment.open: %q", res.Text)
+	}
+	path, _, _ := strings.Cut(res.Text, "\n")
+	// The agent looks at the photo twice; the loop stores each image with
+	// its tool message.
+	for range 2 {
+		tl, _ := f.e.daemon.App.Registry.Get("files.read")
+		c := f.call(t, f.dm)
+		c.Name, c.Vision = "files.read", true
+		if c.Args, err = json.Marshal(map[string]any{"path": path}); err != nil {
+			t.Fatal(err)
+		}
+		res, err := tl.Run(f.e.ctx, c)
+		if err != nil || res.IsError || len(res.Images) != 1 {
+			t.Fatalf("files.read = %q (err=%v, %v, images=%d)", res.Text, res.IsError, err, len(res.Images))
+		}
+		img := res.Images[0]
+		shown, err := st.PutBlob(f.e.ctx, bytes.NewReader(img.Data), img.MIME)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tm := event.Message{
+			ID: event.NewID(), SessionID: f.dm.ID, TraceID: m.TraceID, Role: event.RoleTool,
+			ToolCallID: "c1", ToolName: "files.read", Text: res.Text,
+			Attachments: []event.Attachment{{
+				ID: event.NewID(), BlobID: shown.ID, SHA256: shown.ID, MIME: img.MIME, Name: img.Name, Size: shown.Size, Kind: event.KindImage,
+			}},
+		}
+		if _, err := st.AppendMessage(f.e.ctx, tm, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := attachments{f.e.daemon}.ListAttachments(f.e.ctx, f.call(t, f.dm))
+	if err != nil || len(got) != 1 || got[0].ID != sent.ID {
+		t.Fatalf("attachments = %+v, %v; want only the photo that was sent", got, err)
+	}
+	res = f.run(t, f.dm, "attachment.list", nil)
+	if res.IsError || strings.Count(res.Text, "\n") != 1 || !strings.HasPrefix(res.Text, string(sent.ID)+"\t") {
+		t.Errorf("attachment.list = %q (err=%v), want the photo once", res.Text, res.IsError)
 	}
 }
 

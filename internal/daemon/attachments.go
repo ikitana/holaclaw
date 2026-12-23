@@ -27,6 +27,11 @@ func (b attachments) ListAttachments(ctx context.Context, c tool.Call) ([]tools.
 	owners := map[event.ID]bool{}
 	var out []tools.AttachmentInfo
 	for _, m := range msgs {
+		// An image a tool showed the model is no file the conversation was
+		// sent: files.read on its path shows it again.
+		if m.Role == event.RoleTool {
+			continue
+		}
 		tainted := m.Tainted
 		if m.Role == event.RoleUser {
 			// From a person: outside content unless the owner sent it. A

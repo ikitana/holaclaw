@@ -122,7 +122,7 @@ lists the sessions).
 5. cut        the newest whole groups from a user message, at least 512 tokens, are kept
 6. stage 1    on what is summarised: results over 2000 tokens cut (the full text kept in a blob),
               a repeated result replaced by a pointer to the first, images dropped except in
-              the newest 2 user messages
+              the newest 2 user messages and the tool results after them
 7. stage 2    one summarize call
 8. commit     only if it reclaims at least 25% of the history; otherwise "ineffective"
 ```

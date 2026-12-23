@@ -230,6 +230,13 @@ too large or the call failed, gets one fixed sentence in the reply ("I can't
 see images here: …") and a `media.refused` event; the turn goes on without
 it. A derived text is stored with the message, so it is made once.
 
+The agent can also look at an image on disk. For that, it uses the
+`files.read` tool on an image file. This only works if the chat model has
+`vision = true`. Otherwise, the agent gets an error. PNG, JPEG, GIF and WebP
+are recognised, up to 8 MiB. An image that is damaged, or larger than about
+32 megapixels, gets an error too. The image is kept in the session as a tool
+result, so the agent can check it again if required.
+
 ## 7. Decision models
 
 A decision model doesn't chat. It is asked typed questions about a piece of

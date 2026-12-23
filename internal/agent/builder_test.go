@@ -1124,3 +1124,47 @@ func TestTaintedSummaryWrapping(t *testing.T) {
 		t.Fatalf("clean summary wrapped: %q", clean)
 	}
 }
+
+// toolImageHistory is a turn whose tool result carries an image.
+func toolImageHistory() []event.Message {
+	return []event.Message{
+		{ID: "m1", Role: event.RoleUser, Text: "what does the chart show?"},
+		{ID: "m2", Role: event.RoleAssistant, ToolCalls: []event.ToolCall{{ID: "c1", Name: "files.read", Arguments: `{"path":"chart.png"}`}}},
+		{ID: "m3", Role: event.RoleTool, ToolCallID: "c1", ToolName: "files.read", Text: "chart.png is an image",
+			Attachments: []event.Attachment{{ID: "a1", BlobID: "b1", MIME: "image/png", Name: "chart.png", Size: 2048, Kind: event.KindImage}}},
+	}
+}
+
+// The image of a tool result reaches a vision model through the same loader
+// as an image someone sent.
+func TestToolResultImageForVisionModel(t *testing.T) {
+	in := budgetInput(8192, toolImageHistory()...)
+	in.Model.Vision = true
+	in.Images = func(_ context.Context, a event.Attachment) ([]byte, error) { return []byte("PNG:" + a.BlobID), nil }
+	m := build(t, in).Messages[2]
+	if m.Role != provider.RoleTool || m.ToolCallID != "c1" || len(m.Parts) != 2 {
+		t.Fatalf("tool message = %+v", m)
+	}
+	if !strings.Contains(m.Text(), "chart.png is an image") || strings.Contains(m.Text(), "id=") {
+		t.Errorf("text = %q", m.Text())
+	}
+	if img := m.Parts[1].Image; img == nil || img.MIME != "image/png" || string(img.Data) != "PNG:b1" {
+		t.Errorf("image part = %+v", m.Parts[1])
+	}
+}
+
+// A model without vision (a fallback, say) gets the stub and no image.
+func TestToolResultImageWithoutVision(t *testing.T) {
+	in := budgetInput(8192, toolImageHistory()...)
+	in.Images = func(context.Context, event.Attachment) ([]byte, error) { return []byte("PNG"), nil }
+	m := build(t, in).Messages[2]
+	for _, p := range m.Parts {
+		if p.Image != nil {
+			t.Fatal("non-vision model got an image part")
+		}
+	}
+	// No id: the attachment tools don't serve the image of a tool result.
+	if !strings.Contains(m.Text(), "[attachment: chart.png (image, image/png, 2.0 KB)]") {
+		t.Errorf("text = %q", m.Text())
+	}
+}

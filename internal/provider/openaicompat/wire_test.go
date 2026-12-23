@@ -2,6 +2,7 @@ package openaicompat
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -144,4 +145,67 @@ func TestSortGoesOutAsProviderBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = s.Close()
+}
+
+// Chat completions takes images only in user messages: the image of a tool
+// result goes out in one, right after the results of the assistant's calls.
+func TestBuildRequestToolResultImages(t *testing.T) {
+	shown := func(callID string) provider.Message {
+		return provider.Message{Role: provider.RoleTool, ToolCallID: callID, ToolName: "files.read", Parts: []provider.Part{
+			{Text: callID + " is an image"},
+			{Image: &provider.Image{MIME: "image/jpeg", Data: []byte(callID)}},
+		}}
+	}
+	w := buildRequest(provider.Request{Model: provider.Model{ID: "m", Tools: true, Vision: true}, Messages: []provider.Message{
+		provider.TextMessage(provider.RoleUser, "compare the two"),
+		{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{ID: "c1", Name: "files.read"}, {ID: "c2", Name: "files.read"}}},
+		shown("c1"),
+		shown("c2"),
+		provider.TextMessage(provider.RoleAssistant, "they differ"),
+	}})
+
+	var roles []string
+	for _, m := range w.Messages {
+		roles = append(roles, m.Role)
+	}
+	if got := strings.Join(roles, " "); got != "user assistant tool tool user user assistant" {
+		t.Fatalf("roles = %s", got)
+	}
+	for i, callID := range []string{"c1", "c2"} {
+		if tm := w.Messages[2+i]; tm.Content != callID+" is an image" || tm.ToolCallID != callID {
+			t.Errorf("tool message %d = %+v", i, tm)
+		}
+		parts, ok := w.Messages[4+i].Content.([]contentPart)
+		if !ok || len(parts) != 2 {
+			t.Fatalf("image message %d = %#v", i, w.Messages[4+i].Content)
+		}
+		if parts[0].Type != "text" || parts[0].Text != "[image from the files.read result]" {
+			t.Errorf("label %d = %+v", i, parts[0])
+		}
+		want := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString([]byte(callID))
+		if parts[1].Type != "image_url" || parts[1].ImageURL.URL != want {
+			t.Errorf("image %d = %+v", i, parts[1])
+		}
+	}
+}
+
+// A request that ends on the tool result still sends its image, and a result
+// without one adds no message.
+func TestBuildRequestToolResultImageLast(t *testing.T) {
+	w := buildRequest(provider.Request{Model: provider.Model{ID: "m"}, Messages: []provider.Message{
+		{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{ID: "c1", Name: "files.read"}, {ID: "c2", Name: "files.read"}}},
+		{Role: provider.RoleTool, ToolCallID: "c1", ToolName: "files.read", Parts: []provider.Part{
+			{Text: "an image"}, {Image: &provider.Image{MIME: "image/png", Data: []byte("png")}},
+		}},
+		{Role: provider.RoleTool, ToolCallID: "c2", ToolName: "files.read", Parts: []provider.Part{{Text: "plain text"}}},
+	}})
+	if len(w.Messages) != 4 {
+		t.Fatalf("messages = %+v", w.Messages)
+	}
+	if last := w.Messages[3]; last.Role != "user" {
+		t.Errorf("last message = %+v", last)
+	}
+	if w.Messages[2].Role != "tool" || w.Messages[2].Content != "plain text" {
+		t.Errorf("second result = %+v", w.Messages[2])
+	}
 }

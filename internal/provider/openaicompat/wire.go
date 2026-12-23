@@ -104,9 +104,23 @@ func buildRequest(req provider.Request) wireRequest {
 	if req.System != "" {
 		w.Messages = append(w.Messages, wireMessage{Role: string(provider.RoleSystem), Content: req.System})
 	}
+	// Chat completions takes images only in user messages, so the images of a
+	// tool result follow it in one. They wait for the last result of the
+	// assistant's calls: nothing may sit between a call and its results.
+	var shown []wireMessage
 	for _, m := range req.Messages {
+		if m.Role != provider.RoleTool {
+			w.Messages = append(w.Messages, shown...)
+			shown = nil
+		}
 		w.Messages = append(w.Messages, buildMessage(m))
+		if m.Role == provider.RoleTool {
+			if _, parts, hasImage := splitParts(imageParts(m)); hasImage {
+				shown = append(shown, wireMessage{Role: string(provider.RoleUser), Content: parts})
+			}
+		}
 	}
+	w.Messages = append(w.Messages, shown...)
 	// Tools are only advertised to models that claim native tool calling.
 	if req.Model.Tools && len(req.Tools) > 0 {
 		for _, t := range req.Tools {
@@ -151,6 +165,18 @@ func buildMessage(m provider.Message) wireMessage {
 		w.Content = txt
 	}
 	return w
+}
+
+// imageParts is the content of the user message that carries the images of a
+// tool result: a line naming the tool, then the images.
+func imageParts(m provider.Message) []provider.Part {
+	out := []provider.Part{{Text: "[image from the " + m.ToolName + " result]"}}
+	for _, p := range m.Parts {
+		if p.Image != nil {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // splitParts flattens parts to a plain string, or to a content-part array when

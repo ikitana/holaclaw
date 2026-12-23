@@ -3,8 +3,15 @@ package tools
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"  // files.read checks that a GIF decodes
+	_ "image/jpeg" // and a JPEG
+	_ "image/png"  // and a PNG
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -27,15 +34,22 @@ const (
 	maxListEntries = 200
 	// sniffBytes is how much of a file is inspected for NUL bytes.
 	sniffBytes = 8000
+	// maxImageBytes is the cap on an image files.read shows to the model, the
+	// same as for an image someone sends (docs/models.md §6).
+	maxImageBytes = 8 << 20
+	// maxImagePixels is the cap on the size of an image files.read decodes
+	// to check it, so a small file cannot ask for gigabytes of pixels.
+	maxImagePixels = 32 << 20
 )
 
-// filesRead reads a text file from the workspace or the scratch folder.
+// filesRead reads a text file from the workspace or the scratch folder, or
+// shows an image in them to a model that reads images.
 type filesRead struct{}
 
 func (filesRead) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name:        "files.read",
-		Description: "Read a text file. Paths: relative to your scratch folder, or absolute inside it or the workspace. offset is the first line, limit the line count.",
+		Description: "Read a text file, or view an image. Paths: relative to your scratch folder, or absolute inside it or the workspace. offset is the first line, limit the line count.",
 		Parameters: object{
 			Properties: map[string]prop{"path": {Type: tString}, "offset": {Type: tInteger}, "limit": {Type: tInteger}},
 			Required:   []string{"path"},
@@ -68,9 +82,16 @@ func (filesRead) Run(_ context.Context, c tool.Call) (tool.Result, error) {
 	if st, err := f.Stat(); err == nil && st.IsDir() {
 		return errf("files.read: %s is a directory; use files.list", a.Path), nil
 	}
-	body, err := io.ReadAll(io.LimitReader(f, maxScanBytes))
+	// One byte past the image cap tells an image at the cap from one over it.
+	body, err := io.ReadAll(io.LimitReader(f, maxImageBytes+1))
 	if err != nil {
 		return errf("files.read: %s: %v", a.Path, err), nil
+	}
+	if mt := imageMIME(body); mt != "" {
+		return readImage(c, a.Path, at, mt, body), nil
+	}
+	if len(body) > maxScanBytes {
+		body = body[:maxScanBytes]
 	}
 	head := body
 	if len(head) > sniffBytes {
@@ -85,6 +106,59 @@ func (filesRead) Run(_ context.Context, c tool.Call) (tool.Result, error) {
 	// The workspace and the scratch folder are the agent's own, but a copy
 	// of an attachment holds what someone sent.
 	return tool.Result{Text: capText(string(body), maxReadBytes), Tainted: at.attachment()}, nil
+}
+
+// imageMIME is the type of an image a chat model takes, found from the
+// content, never the file name; "" for anything else.
+func imageMIME(body []byte) string {
+	switch mt := http.DetectContentType(body); mt {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return mt
+	}
+	return ""
+}
+
+// readImage is the result of files.read on an image: the image itself for a
+// model that reads images, and an error that says what is left otherwise.
+func readImage(c tool.Call, path string, at place, mt string, body []byte) tool.Result {
+	switch {
+	case !c.Vision:
+		return errf("files.read: %s is an image, and this model cannot view images; use exec to process the file", path)
+	case len(body) > maxImageBytes:
+		return errf("files.read: %s is an image over the cap of %d bytes; use exec to make it smaller", path, maxImageBytes)
+	}
+	if err := checkImage(mt, body); err != nil {
+		return errf("files.read: %s is an image (%s) that cannot be shown: %v", path, mt, err)
+	}
+	// As for text: the image of a copy of an attachment is what someone sent.
+	return tool.Result{
+		Text:    fmt.Sprintf("%s is an image (%s, %d bytes)", at.shown, mt, len(body)),
+		Images:  []tool.Image{{Name: safeName(at.shown), MIME: mt, Data: body}},
+		Tainted: at.attachment(),
+	}
+}
+
+// checkImage refuses an image that is cut short or corrupt. A provider
+// rejects the whole request for one, and a stored image is sent again on
+// every later turn. PNG, JPEG and GIF are decoded; the standard library
+// decodes no WebP, so only its declared length is checked.
+func checkImage(mt string, body []byte) error {
+	if mt == "image/webp" {
+		// RIFF: "RIFF", the length of what follows, "WEBP".
+		if len(body) < 12 || int64(binary.LittleEndian.Uint32(body[4:8]))+8 > int64(len(body)) {
+			return errors.New("the file is cut short")
+		}
+		return nil
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > maxImagePixels {
+		return fmt.Errorf("%dx%d is over the cap of %d pixels; use exec to make it smaller", cfg.Width, cfg.Height, maxImagePixels)
+	}
+	_, _, err = image.Decode(bytes.NewReader(body))
+	return err
 }
 
 // selectLines keeps limit lines starting at the 1-based offset (0 or 1 means

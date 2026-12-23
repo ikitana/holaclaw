@@ -293,12 +293,17 @@ func (g *rig) withTools(specs ...provider.ToolSpec) *rig {
 }
 
 func (g *rig) turn(ctx context.Context) (TurnResult, error) {
-	return g.r.Turn(ctx, TurnInput{
+	return g.r.Turn(ctx, g.input())
+}
+
+// input is the turn every rig runs; a test that needs more changes it.
+func (g *rig) input() TurnInput {
+	return TurnInput{
 		SessionID: "S1",
 		TraceID:   "T1",
 		History:   []event.Message{{Schema: event.SchemaVersion, ID: "M1", Role: event.RoleUser, Text: "hello"}},
 		Call:      tool.Call{Agent: "test", Role: "owner", RunKind: tool.RunInteractive, Workspace: "/ws"},
-	})
+	}
 }
 
 func providerError(kind provider.ErrorKind) error {

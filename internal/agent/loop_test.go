@@ -1293,3 +1293,99 @@ func TestTurnTellsWhereFilesGo(t *testing.T) {
 		}
 	}
 }
+
+// imageRig runs one tool call whose result shows an image to the model.
+func imageRig(t *testing.T) *rig {
+	g := newRig(t, callStep(call("c1", "echo", `{}`)), textStep("a chart")).
+		withTools(spec("echo", objectSchema))
+	g.r.Model.Vision = true
+	g.tools.fn = func(tool.Call) (tool.Result, error) {
+		return tool.Result{Text: "chart.png is an image", Images: []tool.Image{
+			{Name: "chart.png", MIME: "image/png", Data: []byte("PNG")},
+		}}, nil
+	}
+	return g
+}
+
+// An image in a tool result is stored as a blob with the tool message, for
+// the model: it never reaches the reply.
+func TestToolResultImageIsStoredWithTheToolMessage(t *testing.T) {
+	g := imageRig(t)
+	var stored []string
+	g.r.Blobs = func(_ context.Context, data []byte, mime string) (string, error) {
+		stored = append(stored, mime+":"+string(data))
+		return "blob1", nil
+	}
+	in := g.input()
+	in.Images = func(context.Context, event.Attachment) ([]byte, error) { return []byte("PNG"), nil }
+	res, err := g.r.Turn(context.Background(), in)
+	if err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	if len(stored) != 1 || stored[0] != "image/png:PNG" {
+		t.Fatalf("stored = %v", stored)
+	}
+	if !g.tools.calls[0].Vision {
+		t.Error("the call did not say the model reads images")
+	}
+	tm := g.tr.msgs[1]
+	if tm.Role != event.RoleTool || len(tm.Attachments) != 1 {
+		t.Fatalf("tool message = %+v", tm)
+	}
+	a := tm.Attachments[0]
+	if a.BlobID != "blob1" || a.Kind != event.KindImage || a.MIME != "image/png" || a.Name != "chart.png" || a.Size != 3 || a.ID == "" {
+		t.Errorf("attachment = %+v", a)
+	}
+	if len(res.Reply.Attachments) != 0 {
+		t.Errorf("the image was sent with the reply: %+v", res.Reply.Attachments)
+	}
+}
+
+// An image that cannot be stored is dropped, and the result says so: the turn
+// goes on.
+func TestToolResultImageThatCannotBeStored(t *testing.T) {
+	for name, blobs := range map[string]func(context.Context, []byte, string) (string, error){
+		"no blob store": nil,
+		"store fails":   func(context.Context, []byte, string) (string, error) { return "", errors.New("disk full") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := imageRig(t)
+			g.r.Blobs = blobs
+			res, err := g.turn(context.Background())
+			if err != nil || res.Reply.Text != "a chart" {
+				t.Fatalf("Turn: %q, %v", res.Reply.Text, err)
+			}
+			tm := g.tr.msgs[1]
+			if len(tm.Attachments) != 0 || tm.Text != "chart.png is an image\n(image unavailable)" {
+				t.Errorf("tool message = %q, attachments %+v", tm.Text, tm.Attachments)
+			}
+		})
+	}
+}
+
+// A run that cannot show an image is not told otherwise: a model that reads
+// none, or a caller that gave the builder no way to load one.
+func TestToolCallVisionNeedsAModelAndALoader(t *testing.T) {
+	loader := func(context.Context, event.Attachment) ([]byte, error) { return nil, nil }
+	for name, tc := range map[string]struct {
+		vision bool
+		images func(context.Context, event.Attachment) ([]byte, error)
+	}{
+		"no vision":            {false, loader},
+		"vision but no loader": {true, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newRig(t, callStep(call("c1", "echo", `{}`)), textStep("done")).
+				withTools(spec("echo", objectSchema))
+			g.r.Model.Vision = tc.vision
+			in := g.input()
+			in.Images = tc.images
+			if _, err := g.r.Turn(context.Background(), in); err != nil {
+				t.Fatalf("Turn: %v", err)
+			}
+			if g.tools.calls[0].Vision {
+				t.Error("Vision set for a run that cannot show an image")
+			}
+		})
+	}
+}

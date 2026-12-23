@@ -57,7 +57,7 @@ func execPath() string {
 	return tools.DefaultExecPath
 }
 
-// blobs adapts the store to the attach tool.
+// blobs adapts the store to the tools that keep a file, and to the agent loop.
 type blobs struct{ a *App }
 
 func (b blobs) PutBlob(ctx context.Context, r io.Reader, mime string) (string, int64, error) {

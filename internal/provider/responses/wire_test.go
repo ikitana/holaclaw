@@ -182,6 +182,49 @@ func TestImageInputWireShape(t *testing.T) {
 	}
 }
 
+// The Responses API takes the image of a tool result in the output of its
+// function call; a result without one keeps the plain string.
+func TestToolResultImageWireShape(t *testing.T) {
+	var got map[string]any
+	c := newTestClient(t, captureBody(t, fixture(t, "text.sse"), &got, nil), Options{})
+	req := testRequest()
+	req.Messages = []provider.Message{
+		provider.TextMessage(provider.RoleUser, "compare the chart with the notes"),
+		{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{ID: "call_a", Name: "files.read", Arguments: `{"path":"chart.png"}`}}},
+		{Role: provider.RoleTool, ToolCallID: "call_a", ToolName: "files.read", Parts: []provider.Part{
+			{Text: "chart.png is an image"},
+			{Image: &provider.Image{MIME: "image/png", Data: []byte{0x89, 'P', 'N', 'G'}}},
+		}},
+		{Role: provider.RoleAssistant, ToolCalls: []provider.ToolCall{{ID: "call_b", Name: "files.read", Arguments: `{"path":"notes.md"}`}}},
+		{Role: provider.RoleTool, ToolCallID: "call_b", ToolName: "files.read", Parts: []provider.Part{{Text: "notes"}}},
+	}
+	if _, _, err := chatOnce(t, c, req); err != nil {
+		t.Fatalf("chat: %v", err)
+	}
+	input, _ := field(t, got, "input").([]any)
+	if len(input) != 5 {
+		t.Fatalf("input = %v", input)
+	}
+	shown, _ := input[2].(map[string]any)
+	if shown["type"] != "function_call_output" || shown["call_id"] != "call_a" {
+		t.Fatalf("image result = %v", shown)
+	}
+	output, _ := shown["output"].([]any)
+	if len(output) != 2 {
+		t.Fatalf("output = %v", shown["output"])
+	}
+	if text, _ := output[0].(map[string]any); text["type"] != "input_text" || text["text"] != "chart.png is an image" {
+		t.Errorf("text part = %v", output[0])
+	}
+	img, _ := output[1].(map[string]any)
+	if url, _ := img["image_url"].(string); img["type"] != "input_image" || url != "data:image/png;base64,iVBORw==" {
+		t.Errorf("image part = %v", img)
+	}
+	if plain, _ := input[4].(map[string]any); plain["output"] != "notes" {
+		t.Errorf("text result = %v", plain)
+	}
+}
+
 func TestToolsOnlyWhenModelSupportsThem(t *testing.T) {
 	var got map[string]any
 	c := newTestClient(t, captureBody(t, fixture(t, "text.sse"), &got, nil), Options{})
