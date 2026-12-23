@@ -132,13 +132,14 @@ func fileServer(t *testing.T) *httptest.Server {
 		case "/missing.png":
 			w.Header().Set("Content-Type", "image/png")
 			w.WriteHeader(http.StatusNotFound)
-		case "/declared-big":
+		case "/big.zip":
 			w.Header().Set("Content-Type", "application/zip")
-			w.Header().Set("Content-Length", fmt.Sprint(maxAttachBytes+1))
-		case "/streamed-big":
-			w.Header().Set("Content-Type", "application/zip")
-			w.(http.Flusher).Flush() // chunked: the size is not declared
 			_, _ = w.Write(make([]byte, maxAttachBytes+1))
+		case "/cut-short":
+			// Fewer bytes than declared: the server drops the connection.
+			w.Header().Set("Content-Type", "application/zip")
+			w.Header().Set("Content-Length", "10")
+			_, _ = w.Write([]byte("abc"))
 		default:
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(pngMagic)
@@ -278,6 +279,20 @@ func TestFetchPathRefused(t *testing.T) {
 	}
 }
 
+// A download has no cap of its own: a file that attach would refuse is still
+// saved whole, for exec to work on.
+func TestFetchSavesAFileOverTheAttachCap(t *testing.T) {
+	srv := fileServer(t)
+	scratch := t.TempDir()
+	res := saveIn(t, newFetch(true, nil), t.TempDir(), scratch, map[string]any{"url": srv.URL + "/big.zip"})
+	if res.IsError || !strings.Contains(res.Text, "saved big.zip") {
+		t.Fatalf("fetch = %q (err=%v)", res.Text, res.IsError)
+	}
+	if st, err := os.Stat(filepath.Join(scratch, "big.zip")); err != nil || st.Size() != maxAttachBytes+1 {
+		t.Fatalf("saved file: %v, %v", st, err)
+	}
+}
+
 func TestFetchSaveFailures(t *testing.T) {
 	srv := fileServer(t)
 	ws, scratch := t.TempDir(), t.TempDir()
@@ -289,9 +304,8 @@ func TestFetchSaveFailures(t *testing.T) {
 		want string
 	}{
 		{"missing", map[string]any{"url": srv.URL + "/missing.png"}, "404"},
-		{"declared too big", map[string]any{"url": srv.URL + "/declared-big"}, "cap is"},
-		{"streamed too big", map[string]any{"url": srv.URL + "/streamed-big"}, "the cap"},
-		{"too big for its path", map[string]any{"url": srv.URL + "/streamed-big", "path": "big.zip"}, "the cap"},
+		{"cut short", map[string]any{"url": srv.URL + "/cut-short"}, "saving the application/zip"},
+		{"cut short at its path", map[string]any{"url": srv.URL + "/cut-short", "path": "part.zip"}, "saving the application/zip"},
 	} {
 		res := saveIn(t, f, ws, scratch, tc.args)
 		if !res.IsError || !strings.Contains(res.Text, tc.want) {
@@ -301,7 +315,7 @@ func TestFetchSaveFailures(t *testing.T) {
 			t.Errorf("%s: failed fetch is not tainted", tc.name)
 		}
 	}
-	// Nothing is left behind, a file cut at the cap least of all.
+	// Nothing is left behind, half a file least of all.
 	if entries, _ := os.ReadDir(scratch); len(entries) != 0 {
 		t.Errorf("scratch holds %v after the failures", entries)
 	}

@@ -318,13 +318,10 @@ func savePath(c tool.Call, p string) (string, error) {
 
 // save writes the body of resp to the conversation's scratch folder: at dest,
 // replacing a file that is there, or without one under the name the URL ends
-// in. It keeps to the cap of attach, which is how a saved file reaches the
-// person.
+// in. The file has no cap of its own: the time a fetch may take is what
+// bounds it.
 func save(c tool.Call, resp *http.Response, dest string) tool.Result {
 	host, mt := resp.Request.URL.Host, mediaType(resp.Header.Get("Content-Type"))
-	if resp.ContentLength > maxAttachBytes {
-		return errf("fetch: the %s that %s returns is %d bytes, cap is %d", mt, host, resp.ContentLength, maxAttachBytes)
-	}
 	root, err := openScratch(c)
 	if err != nil {
 		return errf("fetch: cannot save the %s that %s returns: %v", mt, host, err)
@@ -350,12 +347,9 @@ func save(c tool.Call, resp *http.Response, dest string) tool.Result {
 	if err != nil {
 		return jailErr("fetch", name, err)
 	}
-	n, err := io.Copy(file, io.LimitReader(resp.Body, maxAttachBytes+1))
+	n, err := io.Copy(file, resp.Body)
 	if cerr := file.Close(); err == nil {
 		err = cerr
-	}
-	if err == nil && n > maxAttachBytes {
-		err = fmt.Errorf("it is over %d bytes, the cap", maxAttachBytes)
 	}
 	if err != nil {
 		_ = root.Remove(name) // no partial file left behind

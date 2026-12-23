@@ -238,8 +238,10 @@ reaches it by absolute path only, so sharing a file is a deliberate step.
 - **Downloads land in it.** When `fetch` gets a file that is not text, like
   an image or a PDF, it saves the file in the scratch folder under the name
   its URL ends in. The agent can then send it with `attach` or work on it
-  with `exec`. A file can be 20 MiB at most, and a name that is taken gets
-  `-2`, `-3` and so on, so a download never replaces a file.
+  with `exec`. A name that is taken gets `-2`, `-3` and so on, so a
+  download never replaces a file. A download has no size limit, but it has
+  to finish in the 20 seconds a `fetch` may take, and `attach` sends files
+  of 20 MiB at most.
 
   The agent can also give `fetch` a `path`. The response is then saved
   there whatever its type, a web page included, and it replaces a file that
