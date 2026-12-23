@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"holaclaw/internal/provider"
+	"holaclaw/internal/tokens"
 	"holaclaw/internal/tool"
 )
 
@@ -37,8 +39,17 @@ func registry(t *testing.T, d Deps) *tool.Registry {
 	return r
 }
 
-// TestSchemaSizes registers every built-in tool in a real registry (which
-// rejects anything over tool.MaxSchemaTokens) and logs the budget.
+// checkDescription holds a tool's description to tool.MaxDescriptionTokens,
+// the cap of docs/context.md. Its name and parameters are outside the cap.
+func checkDescription(t *testing.T, s provider.ToolSpec) {
+	t.Helper()
+	if n := tokens.Estimate(s.Description); n > tool.MaxDescriptionTokens {
+		t.Errorf("%s: description is %d tokens, cap is %d", s.Name, n, tool.MaxDescriptionTokens)
+	}
+}
+
+// TestSchemaSizes registers every built-in tool in a real registry, holds
+// each description to the cap and logs the budget.
 func TestSchemaSizes(t *testing.T) {
 	r := registry(t, Deps{Blobs: &fakeBlobs{}})
 	want := []string{"attach", "exec", "fetch", "files.list", "files.read", "files.rm", "files.write"}
@@ -52,9 +63,7 @@ func TestSchemaSizes(t *testing.T) {
 		size := tool.SchemaTokens(tl.Spec())
 		total += size
 		t.Logf("%-12s %3d tokens", n, size)
-		if size > tool.MaxSchemaTokens {
-			t.Errorf("%s: %d tokens, cap is %d", n, size, tool.MaxSchemaTokens)
-		}
+		checkDescription(t, tl.Spec())
 	}
 	t.Logf("%-12s %3d tokens", "TOTAL", total)
 }

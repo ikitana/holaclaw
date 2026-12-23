@@ -82,9 +82,7 @@ func TestMemorySchemaSizes(t *testing.T) {
 		n := tool.SchemaTokens(s)
 		total += n
 		t.Logf("%-14s %3d tokens", s.Name, n)
-		if n > tool.MaxSchemaTokens {
-			t.Errorf("%s: %d tokens, cap is %d", s.Name, n, tool.MaxSchemaTokens)
-		}
+		checkDescription(t, s)
 	}
 	t.Logf("%-14s %3d tokens", "TOTAL", total)
 }

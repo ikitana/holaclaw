@@ -94,7 +94,8 @@ func TestLoadFileRejects(t *testing.T) {
 	}
 }
 
-func TestLoadFileRejectsOversizedSchema(t *testing.T) {
+func TestLoadFileRejectsOversizedDescription(t *testing.T) {
+	// Long parameter docs are outside the cap; a long description is not.
 	params, err := json.Marshal(map[string]any{
 		"type":       "object",
 		"properties": map[string]any{"a": map[string]any{"type": "string", "description": strings.Repeat("very long field docs ", 60)}},
@@ -102,10 +103,15 @@ func TestLoadFileRejectsOversizedSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := "name=\"x\"\n[[tools]]\nname=\"t\"\nparameters='''" + string(params) + "'''\n[[turns]]\nuser=\"hi\"\n"
-	_, err = LoadFile(write(t, body))
+	tools := "[[tools]]\nname=\"t\"\nparameters='''" + string(params) + "'''\n"
+	turns := "[[turns]]\nuser=\"hi\"\n"
+	if _, err := LoadFile(write(t, "name=\"x\"\n"+tools+turns)); err != nil {
+		t.Fatalf("long parameters: %v", err)
+	}
+	desc := "description=\"" + strings.Repeat("word ", tool.MaxDescriptionTokens+1) + "\"\n"
+	_, err = LoadFile(write(t, "name=\"x\"\n"+tools+desc+turns))
 	if err == nil || !strings.Contains(err.Error(), "cap is") {
-		t.Fatalf("got %v, want a schema cap error (cap %d)", err, tool.MaxSchemaTokens)
+		t.Fatalf("got %v, want a description cap error (cap %d)", err, tool.MaxDescriptionTokens)
 	}
 }
 

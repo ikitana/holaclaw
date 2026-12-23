@@ -128,11 +128,19 @@ func TestRemoveFolderRefusesOtherNames(t *testing.T) {
 			t.Errorf("%s was deleted: %v", p, err)
 		}
 	}
+	mkfile(t, FetchedList(data, "main", "sa"), "\"f.txt\"\n")
+	mkfile(t, FetchedList(data, "main", "sb"), "\"g.txt\"\n")
 	if err := RemoveFolder(data, "main", "sa"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(Dir(data, "main", "sa")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the folder is still there: %v", err)
+	}
+	if _, err := os.Stat(FetchedList(data, "main", "sa")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("its list of fetched files is still there: %v", err)
+	}
+	if _, err := os.Stat(FetchedList(data, "main", "sb")); err != nil {
+		t.Fatalf("the list of another session was deleted: %v", err)
 	}
 }
 

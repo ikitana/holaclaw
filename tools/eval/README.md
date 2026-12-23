@@ -148,8 +148,8 @@ user = "What is the weather in Mirefield right now?"
     # [[turns.expect.tool_calls_any_order]] for order-independent sets
 ```
 
-The tool schema cap is the production one (`tool.MaxSchemaTokens`); a scenario
-with an oversized schema fails to load.
+The tool description cap is the production one (`tool.MaxDescriptionTokens`); a
+scenario with an oversized description fails to load.
 
 ## Record / replay
 

@@ -24,9 +24,7 @@ func (f *fakeReacter) React(_ context.Context, _ tool.Call, emoji string) error 
 
 func TestReactSchema(t *testing.T) {
 	s := (&reactTool{}).Spec()
-	if n := tool.SchemaTokens(s); n > tool.MaxSchemaTokens {
-		t.Fatalf("schema is %d tokens, cap %d", n, tool.MaxSchemaTokens)
-	}
+	checkDescription(t, s)
 	if err := RegisterReact(tool.NewRegistry(), nil); err == nil {
 		t.Fatal("nil reacter accepted")
 	}

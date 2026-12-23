@@ -22,12 +22,12 @@ func connectorInput(window int, specs ...provider.ToolSpec) BuildInput {
 }
 
 func TestConnectorSchemaOutsideTheCap(t *testing.T) {
-	fat := builderSpec("github-admin.create_issue", words(tool.MaxSchemaTokens+100))
+	fat := builderSpec("github-admin.create_issue", words(tool.MaxDescriptionTokens+100))
 	in := connectorInput(32768, builderSpec("memory.save", "save"), fat)
 	p := build(t, in)
 	b := p.Breakdown
 	n := tool.SchemaTokens(fat)
-	if n <= tool.MaxSchemaTokens {
+	if n <= tool.MaxDescriptionTokens {
 		t.Fatalf("fixture is %d tokens, want over the cap", n)
 	}
 	var connFrag, toolFrag *Fragment
@@ -70,17 +70,17 @@ func TestConnectorSchemaOutsideTheCap(t *testing.T) {
 
 func TestBuiltInSchemaStillCapped(t *testing.T) {
 	for name, spec := range map[string]provider.ToolSpec{
-		"built-in":              builderSpec("memory.save", words(tool.MaxSchemaTokens+5)),
-		"ungranted connector":   builderSpec("foo.bar", words(tool.MaxSchemaTokens+5)),
-		"granted id, no tool":   builderSpec("wiki.", words(tool.MaxSchemaTokens+5)),
-		"granted id, bad tool":  builderSpec("wiki.a.b", words(tool.MaxSchemaTokens+5)),
-		"granted id, long tool": builderSpec("wiki."+strings.Repeat("x", 65), words(tool.MaxSchemaTokens+5)),
+		"built-in":              builderSpec("memory.save", words(tool.MaxDescriptionTokens+5)),
+		"ungranted connector":   builderSpec("foo.bar", words(tool.MaxDescriptionTokens+5)),
+		"granted id, no tool":   builderSpec("wiki.", words(tool.MaxDescriptionTokens+5)),
+		"granted id, bad tool":  builderSpec("wiki.a.b", words(tool.MaxDescriptionTokens+5)),
+		"granted id, long tool": builderSpec("wiki."+strings.Repeat("x", 65), words(tool.MaxDescriptionTokens+5)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := NewBuilder().Build(context.Background(), connectorInput(32768, spec))
 			var be *BudgetError
-			if !errors.As(err, &be) || be.What != "tool schema "+spec.Name || be.Cap != tool.MaxSchemaTokens {
-				t.Fatalf("err = %v, want the schema cap", err)
+			if !errors.As(err, &be) || be.What != "tool description "+spec.Name || be.Cap != tool.MaxDescriptionTokens {
+				t.Fatalf("err = %v, want the description cap", err)
 			}
 		})
 	}

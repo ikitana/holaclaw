@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -146,6 +147,8 @@ type place struct {
 	shown string
 	// scratch says root is the scratch folder, not the workspace.
 	scratch bool
+	// fetchedList is the list of what fetch saved in the scratch folder.
+	fetchedList string
 }
 
 // attachment reports a path where attachment.open keeps its copies. Who sent
@@ -154,6 +157,51 @@ type place struct {
 func (p place) attachment() bool {
 	return p.scratch && strings.HasPrefix(p.rel, attachmentsDir+string(filepath.Separator))
 }
+
+// markFetched lists rel, a path inside the scratch folder, as saved by fetch.
+// Where a file came from is not known from its path, so fetch writes it down
+// in c.Fetched, one quoted path a line. The list is outside the scratch
+// folder and the workspace, so no path a tool takes can replace it.
+func markFetched(c tool.Call, rel string) error {
+	if !filepath.IsAbs(c.Fetched) {
+		return fmt.Errorf("no list of fetched files in this conversation")
+	}
+	if err := os.MkdirAll(filepath.Dir(c.Fetched), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(c.Fetched, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(f, "%q\n", filepath.Clean(rel))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// fetched reports a file that fetch saved: outside content, like a page it
+// reads. A file written over it later keeps the mark.
+func (p place) fetched() bool {
+	if !p.scratch {
+		return false
+	}
+	list, err := os.ReadFile(p.fetchedList)
+	if err != nil {
+		return false
+	}
+	want := strconv.Quote(p.rel)
+	for line := range strings.Lines(string(list)) {
+		if strings.TrimSuffix(line, "\n") == want {
+			return true
+		}
+	}
+	return false
+}
+
+// outside reports a file that holds what someone else wrote: a copy of an
+// attachment, or a file that fetch saved.
+func (p place) outside() bool { return p.attachment() || p.fetched() }
 
 // openPath resolves a model-supplied path and opens the folder it is in. A
 // relative path is in this call's scratch folder, so a file is private unless
@@ -170,12 +218,12 @@ func openPath(c tool.Call, p string) (place, error) {
 			return place{}, err
 		}
 		root, err := openScratch(c)
-		return place{root: root, rel: rel, shown: rel, scratch: true}, err
+		return place{root: root, rel: rel, shown: rel, scratch: true, fetchedList: c.Fetched}, err
 	}
 	clean := filepath.Clean(p)
 	if rel, ok := inside(c.Scratch, clean); ok {
 		root, err := openScratch(c)
-		return place{root: root, rel: rel, shown: clean, scratch: true}, err
+		return place{root: root, rel: rel, shown: clean, scratch: true, fetchedList: c.Fetched}, err
 	}
 	if rel, ok := inside(c.Workspace, clean); ok {
 		root, err := openWorkspace(c)

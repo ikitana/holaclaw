@@ -166,7 +166,7 @@ func (*skillSave) Spec() provider.ToolSpec {
 		Name:        "skill.save",
 		Description: "Save a procedure the person corrected (origin correction) or asked to keep (explicit) as last call of the turn.",
 		// Every field is needed, but a "required" list and string types do not
-		// fit under tool.MaxSchemaTokens: Run reports every missing or wrong
+		// fit under the cap a schema had: Run reports every missing or wrong
 		// field in one error instead.
 		Parameters: object{Properties: map[string]prop{
 			"name":     {},

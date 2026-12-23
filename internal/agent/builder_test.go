@@ -180,10 +180,10 @@ func TestBudgetErrorCore(t *testing.T) {
 
 func TestBudgetErrorToolSchema(t *testing.T) {
 	in := budgetInput(8192)
-	in.Tools = []provider.ToolSpec{builderSpec("ok", "fine"), builderSpec("fat", words(tool.MaxSchemaTokens+5))}
+	in.Tools = []provider.ToolSpec{builderSpec("ok", "fine"), builderSpec("fat", words(tool.MaxDescriptionTokens+5))}
 	var be *BudgetError
 	_, err := NewBuilder().Build(context.Background(), in)
-	if !errors.As(err, &be) || be.What != "tool schema fat" || be.Cap != tool.MaxSchemaTokens {
+	if !errors.As(err, &be) || be.What != "tool description fat" || be.Cap != tool.MaxDescriptionTokens {
 		t.Fatalf("err = %v", err)
 	}
 }

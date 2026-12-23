@@ -23,7 +23,7 @@ type Definition struct {
 	Workspace string
 	// Connectors are the connector ids granted to the agent. A tool spec
 	// named "<id>.<tool>" for one of them is a connector schema: outside
-	// tool.MaxSchemaTokens, counted in Breakdown.Connectors.
+	// tool.MaxDescriptionTokens, counted in Breakdown.Connectors.
 	Connectors []string
 	// Skills is the run's skill index: entries the daemon already found
 	// eligible (docs/skills.md §3). The builder renders them, never filters.

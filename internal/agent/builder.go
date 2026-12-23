@@ -61,7 +61,7 @@ const (
 // BudgetError is returned when a prompt cannot be built within the model's
 // window. It names the offending part so `holaclaw check` can point at it.
 type BudgetError struct {
-	What   string // "core", "persona", "skills", "tool schema <name>", "window too small"
+	What   string // "core", "persona", "skills", "tool description <name>", "window too small"
 	Tokens int
 	Cap    int
 }
@@ -135,8 +135,8 @@ func (builder) Build(ctx context.Context, in BuildInput) (Prompt, error) {
 			byConn[id] = append(byConn[id], server)
 			name = "connector:" + s.Name
 			connTokens += n
-		} else if n > tool.MaxSchemaTokens {
-			return p, &BudgetError{What: "tool schema " + s.Name, Tokens: n, Cap: tool.MaxSchemaTokens}
+		} else if d := tokens.Estimate(s.Description); d > tool.MaxDescriptionTokens {
+			return p, &BudgetError{What: "tool description " + s.Name, Tokens: d, Cap: tool.MaxDescriptionTokens}
 		} else {
 			schemaTokens += n
 		}
