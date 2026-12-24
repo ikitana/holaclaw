@@ -52,8 +52,8 @@ holaclaw chat
 ```
 
 It attaches to the running daemon. At a terminal it opens a full-screen UI,
-with the reply on the left and the trace of the run on the right. `ctrl+p`
-lists the slash commands and `F1` lists every key. To ask one question and
+with the reply on the left and the trace of the run on the right. At the
+prompt, `ctrl+p` lists the slash commands. `F1` lists every key. To ask one question and
 print the answer:
 
 ```

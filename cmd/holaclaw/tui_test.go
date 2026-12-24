@@ -1122,7 +1122,7 @@ func thumbRow(pane string) int {
 }
 
 // The transcript pages on vim's and emacs' keys once tab has reached it; the
-// prompt keeps them for editing, and ctrl+p stays the palette.
+// prompt keeps them for editing, and ctrl+p is the palette there alone.
 func TestTranscriptPagesOnVimAndEmacsKeys(t *testing.T) {
 	m := newTestUI(t, &fakeEngine{})
 	m.body.SetContent(strings.Repeat("a line of the transcript\n", 300))
@@ -1153,7 +1153,51 @@ func TestTranscriptPagesOnVimAndEmacsKeys(t *testing.T) {
 		t.Fatal("alt+> did not reach the end of the transcript")
 	}
 	m.onKey(memKeyMsg("ctrl+p"))
+	if m.showPal {
+		t.Fatal("ctrl+p on the transcript opened the palette")
+	}
+	if m.body.AtBottom() {
+		t.Fatal("ctrl+p did not scroll the transcript up a line")
+	}
+	m.onKey(memKeyMsg("ctrl+n"))
+	if !m.body.AtBottom() {
+		t.Fatal("ctrl+n did not scroll the transcript back down")
+	}
+}
+
+// The activity pane and the palette are lists, and walk on the same keys.
+func TestListsWalkOnEmacsKeys(t *testing.T) {
+	m := newTestUI(t, &fakeEngine{})
+	for range 5 {
+		m.addActivity(gen.Event{Type: "model.step"})
+	}
+	m.acts.Select(0)
+	m.focus = focusActivity
+	m.onKey(memKeyMsg("ctrl+n"))
+	m.onKey(memKeyMsg("ctrl+n"))
+	if got := m.acts.Index(); got != 2 {
+		t.Fatalf("ctrl+n twice left the activity cursor at %d, want 2", got)
+	}
+	m.onKey(memKeyMsg("ctrl+p"))
+	if m.showPal {
+		t.Fatal("ctrl+p on the activity pane opened the palette")
+	}
+	if got := m.acts.Index(); got != 1 {
+		t.Fatalf("ctrl+p left the activity cursor at %d, want 1", got)
+	}
+
+	m.focus = focusInput
+	m.onKey(memKeyMsg("ctrl+p"))
 	if !m.showPal {
-		t.Fatal("ctrl+p on the transcript did not open the palette")
+		t.Fatal("ctrl+p at the prompt did not open the palette")
+	}
+	m.pal.Select(0)
+	m.onKey(memKeyMsg("ctrl+n"))
+	if got := m.pal.Index(); got != 1 {
+		t.Fatalf("ctrl+n left the palette cursor at %d, want 1", got)
+	}
+	m.onKey(memKeyMsg("ctrl+p"))
+	if got := m.pal.Index(); got != 0 || !m.showPal {
+		t.Fatalf("ctrl+p in the palette: cursor %d, open %v, want 0 and still open", got, m.showPal)
 	}
 }
