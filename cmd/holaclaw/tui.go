@@ -186,6 +186,17 @@ func runChatTUI(ctx context.Context, c *cli, eng chatEngine, o chatOptions) erro
 	return err
 }
 
+// emacsListKeys makes a list walk and page on the keys every other pane
+// does. ctrl+d stays quit: the screen takes it first.
+func emacsListKeys(km *list.KeyMap) {
+	km.CursorUp.SetKeys(append(km.CursorUp.Keys(), "ctrl+p")...)
+	km.CursorDown.SetKeys(append(km.CursorDown.Keys(), "ctrl+n")...)
+	km.PrevPage.SetKeys(append(km.PrevPage.Keys(), "ctrl+b", "alt+v")...)
+	km.NextPage.SetKeys(append(km.NextPage.Keys(), "ctrl+f", "ctrl+v")...)
+	km.GoToStart.SetKeys(append(km.GoToStart.Keys(), "alt+<")...)
+	km.GoToEnd.SetKeys(append(km.GoToEnd.Keys(), "alt+>")...)
+}
+
 func newChatUI(ctx context.Context, eng chatEngine, o chatOptions, sink *tuiSink, md ansi.StyleConfig) *chatUI {
 	st := newTUIStyles()
 
@@ -211,14 +222,7 @@ func newChatUI(ctx context.Context, eng chatEngine, o chatOptions, sink *tuiSink
 	acts.SetFilteringEnabled(true)
 	acts.Styles.Title = st.paneTitle
 	acts.Styles.TitleBar = lipgloss.NewStyle().Padding(0, 0, 1, 0)
-	// The pane walks and pages on the keys every other pane does. ctrl+p and
-	// ctrl+d stay the palette and quit: the screen takes those first.
-	km := &acts.KeyMap
-	km.CursorDown.SetKeys(append(km.CursorDown.Keys(), "ctrl+n")...)
-	km.PrevPage.SetKeys(append(km.PrevPage.Keys(), "ctrl+b", "alt+v")...)
-	km.NextPage.SetKeys(append(km.NextPage.Keys(), "ctrl+f", "ctrl+v")...)
-	km.GoToStart.SetKeys(append(km.GoToStart.Keys(), "alt+<")...)
-	km.GoToEnd.SetKeys(append(km.GoToEnd.Keys(), "alt+>")...)
+	emacsListKeys(&acts.KeyMap)
 
 	pal := list.New(commandItems(), list.NewDefaultDelegate(), 0, 0)
 	pal.Title = "commands"
@@ -226,6 +230,7 @@ func newChatUI(ctx context.Context, eng chatEngine, o chatOptions, sink *tuiSink
 	pal.SetShowHelp(false)
 	pal.Styles.Title = st.paneTitle
 	pal.Styles.TitleBar = lipgloss.NewStyle().Padding(0, 0, 1, 0)
+	emacsListKeys(&pal.KeyMap)
 
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
@@ -449,7 +454,9 @@ func (m *chatUI) onKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 	switch {
-	case bkey.Matches(msg, m.keys.Palette):
+	// ctrl+p is the palette at the prompt only: on a pane it is emacs' up,
+	// as ctrl+n is down.
+	case bkey.Matches(msg, m.keys.Palette) && m.focus == focusInput:
 		m.showPal = true
 		m.pal.ResetFilter()
 		return nil

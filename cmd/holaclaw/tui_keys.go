@@ -66,7 +66,7 @@ func newKeyMap() keyMap {
 		),
 		Palette: bkey.NewBinding(
 			bkey.WithKeys("ctrl+p"),
-			bkey.WithHelp("ctrl+p", "commands"),
+			bkey.WithHelp("ctrl+p", "commands (at the prompt)"),
 		),
 		Help: bkey.NewBinding(
 			bkey.WithKeys("f1", "?"),
