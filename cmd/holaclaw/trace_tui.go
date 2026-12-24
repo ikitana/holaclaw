@@ -814,14 +814,6 @@ func (m *traceUI) detailKey(msg tea.KeyMsg) tea.Cmd {
 	case bkey.Matches(msg, m.keys.Quit):
 		m.quitting = true
 		return tea.Quit
-	case bkey.Matches(msg, m.keys.Up), bkey.Matches(msg, m.keys.Down):
-		// The cursor keeps walking the events with the panel open, so
-		// reading down a trace is one key rather than open-close-open.
-		cmd := m.moveCursor(map[bool]int{true: -1, false: 1}[bkey.Matches(msg, m.keys.Up)])
-		if r, ok := m.row(); ok {
-			m.refreshDetail(r)
-		}
-		return cmd
 	}
 	if scrollKey(&m.detail, msg) {
 		return nil

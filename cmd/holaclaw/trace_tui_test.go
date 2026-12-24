@@ -714,6 +714,32 @@ func TestTheDetailsPanelFitsUnderTheColumns(t *testing.T) {
 	}
 }
 
+// With the panel open the keys read it: a long event scrolls a line at a
+// time, and the cursor of the events stays on the row the panel is about.
+func TestTheLineKeysScrollTheOpenDetails(t *testing.T) {
+	m := openOnTheWholeRun(t, twoSessions())
+	pressTrace(t, m, "enter")
+	m.detail.SetContent(strings.Repeat("a line\n", 200))
+	at := m.evCur.at
+	for _, tc := range []struct {
+		keys []string
+		want int
+	}{
+		{[]string{"down", "j", "ctrl+n"}, 3},
+		{[]string{"up", "k", "ctrl+p"}, 0},
+	} {
+		for _, k := range tc.keys {
+			pressTrace(t, m, k)
+		}
+		if m.detail.YOffset != tc.want {
+			t.Errorf("%v scrolled the details to %d, want %d", tc.keys, m.detail.YOffset, tc.want)
+		}
+	}
+	if m.evCur.at != at || !m.showDet {
+		t.Errorf("the line keys moved the events cursor to %d (was %d, panel open: %v)", m.evCur.at, at, m.showDet)
+	}
+}
+
 // --- the command ---------------------------------------------------------------
 
 func TestTraceBrowserNeedsATerminal(t *testing.T) {
