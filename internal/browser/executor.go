@@ -29,7 +29,7 @@ import (
 // Defaults for Options.
 const (
 	DefaultMaxSteps        = 40
-	DefaultMaxMoveCalls    = 10
+	DefaultMaxMoveCalls    = 15
 	DefaultMoveCallCeiling = 25
 	DefaultDeadline        = 4 * time.Minute
 	DefaultMaxAnswerBytes  = 4096
@@ -59,7 +59,7 @@ const (
 	// progressWindow how recently its last progress has to have been — past
 	// that the run is going in circles and the budget ends. MoveCallCeiling,
 	// MaxSteps and Deadline are the hard stops either way.
-	moveCallExtension = 3
+	moveCallExtension = 5
 	progressWindow    = 2
 
 	// The load gate. The waiting itself is the browser's, not ours: the
@@ -279,6 +279,26 @@ type run struct {
 // model's own account of itself.
 func (r *run) progress() { r.progressAt, r.progresses = r.moveCalls, r.progresses+1 }
 
+// extends reports whether the budget grows when it runs out, as things stand.
+// progressAt is zero for a run that has not yet got anywhere: nothing to
+// extend for.
+func (e *Executor) extends(r *run) bool {
+	return r.moveBudget < e.o.MoveCallCeiling && r.progressAt != 0 && r.moveBudget-r.progressAt <= progressWindow
+}
+
+// turnsLeft is what the model is told before each turn of how many it still
+// has, the coming one included.
+func (e *Executor) turnsLeft(r *run) string {
+	left := r.moveBudget - r.moveCalls
+	switch {
+	case left > 1:
+		return fmt.Sprintf("turns left: %d", left)
+	case e.extends(r):
+		return saysMoreTurns
+	}
+	return saysLastTurn
+}
+
 // spent reports whether the run has no move call left, extending the budget
 // first when it is still getting somewhere: another moveCallExtension calls
 // while the last progress is no further back than progressWindow, up to
@@ -288,9 +308,7 @@ func (e *Executor) spent(r *run) bool {
 	if r.moveCalls < r.moveBudget {
 		return false
 	}
-	// progressAt is zero for a run that has not yet got anywhere: nothing to
-	// extend for.
-	if r.moveBudget >= e.o.MoveCallCeiling || r.progressAt == 0 || r.moveCalls-r.progressAt > progressWindow {
+	if !e.extends(r) {
 		return true
 	}
 	r.moveBudget = min(r.moveBudget+moveCallExtension, e.o.MoveCallCeiling)

@@ -477,13 +477,14 @@ click that opens it. Either way the executor waits for the list:
 A `type` into such a box never submits with Enter, so the pick comes first. A
 `type` the box didn't take is retried as a click.
 
-**Budget and progress.** The move budget starts at 10 turns and grows by three
+**Budget and progress.** The move budget starts at 15 turns and grows by five
 whenever it runs out while the last progress is no more than two turns back,
 up to 25. Progress is a fact about the page, never the model's account of
 itself: an address never visited, an alert or invalid mark gone after a step,
 a field holding something new, a box ticked or unticked, a suggestion taken,
-or a file saved. A run that spends its budget ends `failed` and says where it
-stopped.
+or a file saved. Before each turn the model is told how many are left, and on
+the last one that it has to call `finish`. A run that spends its budget all the
+same ends `failed` and says where it stopped.
 
 ## 5. The answer
 
