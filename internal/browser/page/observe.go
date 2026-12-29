@@ -457,6 +457,7 @@ func assemble(obs *proto.Observation, all []candidate, structs []*pageStruct, re
 	for _, st := range structs {
 		byID[st.session] = st
 	}
+	setPictures(all, byID)
 	var at nodeKey
 	obs.Dialogs, obs.Modal, at = dialogsOf(structs)
 	pool := all

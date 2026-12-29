@@ -1,8 +1,11 @@
 package page
 
 import (
+	"hash/fnv"
+	"io"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"holaclaw/internal/browser/cdp"
@@ -80,6 +83,15 @@ type pageStruct struct {
 	active   map[int64]int64 // aria-activedescendant
 	dialogs  []dialogNode
 	dlg      map[int64]*dialogNode
+	// images is the images of the frame, in document order, and what each one
+	// shows.
+	images []imageNode
+}
+
+// imageNode is one image element and the address it was loaded from.
+type imageNode struct {
+	backend int64
+	source  string
 }
 
 func newPageStruct(session string) *pageStruct {
@@ -140,6 +152,13 @@ func (st *pageStruct) within(node int64, roots map[int64]bool) bool {
 func (x *domIndex) structure(session string) *pageStruct {
 	st := newPageStruct(session)
 	for _, d := range x.docs {
+		for k, i := range d.doc.Nodes.CurrentSourceURL.Index {
+			if i < d.n && d.tags[i] == "img" && k < len(d.doc.Nodes.CurrentSourceURL.Value) {
+				if src := d.snap.Str(d.doc.Nodes.CurrentSourceURL.Value[k]); src != "" {
+					st.images = append(st.images, imageNode{d.doc.Nodes.BackendNodeID[i], src})
+				}
+			}
+		}
 		for i := range d.n {
 			id := d.doc.Nodes.BackendNodeID[i]
 			if p := d.parent(i); p >= 0 && p < d.n {
@@ -355,6 +374,33 @@ func (st *pageStruct) rootsOf(nodes ...int64) map[int64]bool {
 		}
 	}
 	return roots
+}
+
+// setPictures gives every candidate the pictures it shows: each image counts
+// for the nearest candidate it is, or is inside of.
+func setPictures(all []candidate, structs map[string]*pageStruct) {
+	at := make(map[nodeKey]int, len(all))
+	for i := range all {
+		at[nodeKey{all[i].ref.session, all[i].ref.backend}] = i
+	}
+	sources := map[int]string{}
+	for _, st := range structs {
+		for _, img := range st.images {
+			id := img.backend
+			for n := 0; n < ancestorLimit && id != 0; n++ {
+				if i, ok := at[nodeKey{st.session, id}]; ok {
+					sources[i] += img.source + "\n"
+					break
+				}
+				id = st.parent[id]
+			}
+		}
+	}
+	for i, s := range sources {
+		h := fnv.New64a()
+		_, _ = io.WriteString(h, s) // never fails on a hash
+		all[i].c.Picture = strconv.FormatUint(h.Sum64(), 36)
+	}
 }
 
 // inIndex is what Candidate.In is decided from: the shortlist, where each of

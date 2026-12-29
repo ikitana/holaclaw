@@ -336,6 +336,7 @@ func testServer(t *testing.T) *httptest.Server {
 		mux.HandleFunc("/frame", func(w http.ResponseWriter, _ *http.Request) { html(w, frameHTML) })
 		mux.HandleFunc("/twins", func(w http.ResponseWriter, _ *http.Request) { html(w, twinsHTML) })
 		mux.HandleFunc("/slide", func(w http.ResponseWriter, _ *http.Request) { html(w, slideHTML) })
+		mux.HandleFunc("/gallery", func(w http.ResponseWriter, _ *http.Request) { html(w, galleryHTML) })
 		mux.HandleFunc("/zoom", func(w http.ResponseWriter, _ *http.Request) { html(w, zoomHTML) })
 		mux.HandleFunc("/secret-frame", func(w http.ResponseWriter, _ *http.Request) { html(w, secretFrameHTML) })
 		mux.HandleFunc("/secrets", func(w http.ResponseWriter, r *http.Request) {

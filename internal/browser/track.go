@@ -41,12 +41,14 @@ type track struct {
 	// failed or changed nothing.
 	failed map[string]int
 	seen   map[string]bool // URLs visited
+	// pictures is every picture the run has seen an element show.
+	pictures map[string]bool
 	// calls is the last move call the tracker was told about.
 	calls int
 }
 
 func newTrack() *track {
-	return &track{failed: map[string]int{}, seen: map[string]bool{}}
+	return &track{failed: map[string]int{}, seen: map[string]bool{}, pictures: map[string]bool{}}
 }
 
 // observed books one reading of the page and reports whether its address is
@@ -69,6 +71,18 @@ func (t *track) observed(o proto.Observation, movesCall int) bool {
 	}
 	t.seen[o.URL] = true
 	return true
+}
+
+// pictured books the pictures of a page, and reports whether one was new to
+// the run. A gallery gone back and forth in shows nothing new.
+func (t *track) pictured(o proto.Observation) bool {
+	news := false
+	for _, c := range o.Candidates {
+		if c.Picture != "" && !t.pictures[c.Picture] {
+			t.pictures[c.Picture], news = true, true
+		}
+	}
+	return news
 }
 
 // failedOn books a move that did not do what it was for, against the element

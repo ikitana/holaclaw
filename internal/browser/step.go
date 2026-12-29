@@ -148,6 +148,10 @@ type diff struct {
 	// New is how many controls the page put on the screen with this action,
 	// as the sidecar marks them. The names are in Added already.
 	New int
+	// Pictures are the elements in view that show another picture now, each
+	// as the model names it. They are not in Nothing: a carousel changes its
+	// own, whatever the action did.
+	Pictures []string
 	// Text says the page's text is not what it was: a counter a stepper shows
 	// as plain text, a message that only appears as text.
 	Text bool
@@ -159,7 +163,7 @@ type diff struct {
 // diffOf compares two observations by role, name and value: a ref lasts only
 // as long as the document, and a move may lead to another.
 func diffOf(before, after proto.Observation) diff {
-	d := diff{}
+	d := diff{Pictures: otherPictures(before.Candidates, after.Candidates)}
 	before.Candidates, after.Candidates = stillListed(before, after), arrivedOn(before, after)
 	if before.URL != after.URL {
 		d.URLFrom, d.URLTo = before.URL, after.URL
@@ -315,6 +319,19 @@ func backInPlace(before, after []proto.Candidate) bool {
 	return fits[len(fresh)]
 }
 
+// otherPictures is the elements in view on both lists that show another
+// picture on the second. An image that only now loaded is not another one.
+func otherPictures(before, after []proto.Candidate) []string {
+	var out []string
+	for _, c := range after {
+		was, ok := candidateByRef(before, c.Ref)
+		if ok && !was.Offscreen && !c.Offscreen && was.Picture != "" && c.Picture != "" && was.Picture != c.Picture {
+			out = append(out, c.Ref+" "+oneLine(c.Role, 40)+" "+quote(c.Name))
+		}
+	}
+	return out
+}
+
 // countNew is how many of a shortlist the sidecar says were not on the
 // previous observation of the same tab. It is a count and never a rendering:
 // the names of those elements are page content and go through the diff.
@@ -457,6 +474,9 @@ func (d diff) render() string {
 	writeList(&b, "appeared", d.Added)
 	writeList(&b, "went away", d.Removed)
 	writeList(&b, "hold something else now", d.Changed)
+	for _, p := range capItems(d.Pictures) {
+		fmt.Fprintf(&b, "  another picture is shown in %s\n", p)
+	}
 	if b.Len() == 0 && d.Text {
 		b.WriteString("  only the page's text changed\n")
 	}
