@@ -430,7 +430,7 @@ func TestFindAndReadReachNoTraceAndNoLog(t *testing.T) {
 	r.side.html = map[string]string{"https://search.example/": "<p>" + marker + "</p>"}
 	r.chat.turns = []fakeTurn{
 		calls(call(t, "find", map[string]any{"query": marker + " " + query}), call(t, "read", nil)),
-		calls(call(t, "give_up", map[string]any{"why": "stuck"})),
+		calls(finishWith(t, finishStuck, "no way on")),
 	}
 
 	_ = r.run(Task{Detached: true})
@@ -450,7 +450,7 @@ func TestFindAndReadReachNoTraceAndNoLog(t *testing.T) {
 			calls = append(calls, c.Tool)
 		}
 	}
-	if strings.Join(calls, " ") != "find read give_up" {
+	if strings.Join(calls, " ") != "find read finish" {
 		t.Errorf("traced calls %q", calls)
 	}
 }

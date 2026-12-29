@@ -175,7 +175,7 @@ func (b *bench) ended(n int) view {
 }
 
 func TestRunKeepsWhatTheModelSaw(t *testing.T) {
-	b := newBench(t, &scripted{resp: []*provider.Response{says("find", `{"query":"beans"}`), says("done", `{"answer":"14 EUR"}`)}})
+	b := newBench(t, &scripted{resp: []*provider.Response{says("find", `{"query":"beans"}`), says("finish", `{"outcome":"done","answer":"14 EUR"}`)}})
 	b.ok("/api/cases", Case{Name: "beans", Request: "Price of the beans", URL: "https://shop.example/", Want: "14", Match: []string{"14"}})
 	b.ok("/api/runs", startIn{Cases: []string{"beans"}})
 	v := b.ended(1)
@@ -203,7 +203,7 @@ func TestRunKeepsWhatTheModelSaw(t *testing.T) {
 }
 
 func TestRunKeepsHowItWasAsked(t *testing.T) {
-	b := newBench(t, &scripted{resp: []*provider.Response{says("done", `{"answer":"one"}`), says("done", `{"answer":"two"}`)}})
+	b := newBench(t, &scripted{resp: []*provider.Response{says("finish", `{"outcome":"done","answer":"one"}`), says("finish", `{"outcome":"done","answer":"two"}`)}})
 	asked := []Call{{ID: "c", Name: "browser.do", Args: `{"intent":"x"}`}, {ID: "d", Name: "web.search", Args: `{"query":"x"}`}}
 	b.ok("/api/runs", startIn{Request: "x", Chat: "what is x?", Asked: asked})
 	v := b.ended(1)
@@ -226,7 +226,7 @@ func TestRunKeepsHowItWasAsked(t *testing.T) {
 }
 
 func TestStepByStep(t *testing.T) {
-	b := newBench(t, &scripted{resp: []*provider.Response{says("done", `{"answer":"one"}`), says("done", `{"answer":"two"}`)}})
+	b := newBench(t, &scripted{resp: []*provider.Response{says("finish", `{"outcome":"done","answer":"one"}`), says("finish", `{"outcome":"done","answer":"two"}`)}})
 	b.lab.deadline = 300 * time.Millisecond
 	b.ok("/api/runs", startIn{Request: "x", Step: true})
 
@@ -261,16 +261,16 @@ func TestStepByStep(t *testing.T) {
 }
 
 func TestPersonAnswersForTheModel(t *testing.T) {
-	p := &scripted{resp: []*provider.Response{says("done", `{"answer":"theirs"}`)}}
+	p := &scripted{resp: []*provider.Response{says("finish", `{"outcome":"stuck","answer":"theirs"}`)}}
 	b := newBench(t, p)
 	b.ok("/api/runs", startIn{Request: "x", Step: true})
 	id := b.stopAt(stopAsk, 1)
-	for _, bad := range []callIn{{Name: ""}, {Name: "done", Args: json.RawMessage(`[]`)}} {
+	for _, bad := range []callIn{{Name: ""}, {Name: "finish", Args: json.RawMessage(`[]`)}} {
 		if code, _ := b.post("/api/command", command{Stop: id, Do: doCalls, Calls: []callIn{bad}}); code == http.StatusOK {
 			t.Errorf("took the call %+v", bad)
 		}
 	}
-	b.ok("/api/command", command{Stop: id, Do: doCalls, Calls: []callIn{{Name: "done", Args: json.RawMessage(`{"answer":"mine"}`)}}})
+	b.ok("/api/command", command{Stop: id, Do: doCalls, Calls: []callIn{{Name: "finish", Args: json.RawMessage(`{"outcome":"done","answer":"mine"}`)}}})
 	v := b.ended(1)
 	if v.Run.Answer != "mine" || !v.Run.Assisted || p.calls != 0 {
 		t.Fatalf("run = %+v after %d model calls", v.Run, p.calls)
@@ -353,7 +353,7 @@ func TestOwnPagesOnly(t *testing.T) {
 }
 
 func TestReviewIsKept(t *testing.T) {
-	b := newBench(t, &scripted{resp: []*provider.Response{says("done", `{"answer":"a"}`)}})
+	b := newBench(t, &scripted{resp: []*provider.Response{says("finish", `{"outcome":"done","answer":"a"}`)}})
 	b.ok("/api/runs", startIn{Request: "x"})
 	id := b.ended(1).Run.ID
 	b.ok("/api/runs/"+id+"/comments", Comment{Turn: 1, Text: "why?"})

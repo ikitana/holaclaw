@@ -22,7 +22,7 @@ func pictureRun(t *testing.T, screenshot bool) (*rig, Result) {
 	r.side.shot = []byte(shotBytes)
 	r.chat.turns = []fakeTurn{
 		calls(clickOn(t, "r2")),
-		calls(call(t, "done", map[string]any{"answer": "12 EUR", "screenshot": screenshot})),
+		calls(call(t, "finish", map[string]any{"outcome": finishDone, "answer": "12 EUR", "screenshot": screenshot})),
 	}
 	return r, r.run(Task{Intent: "find the widget and send me a screenshot of the results"})
 }
@@ -94,7 +94,7 @@ func TestAFailingScreenshotKeepsTheOutcome(t *testing.T) {
 	r := newRig(t, nil)
 	r.searchSite()
 	r.side.shotErr = errors.New("the tab is gone")
-	r.chat.turns = []fakeTurn{calls(call(t, "done", map[string]any{"answer": "12 EUR", "screenshot": true}))}
+	r.chat.turns = []fakeTurn{calls(call(t, "finish", map[string]any{"outcome": finishDone, "answer": "12 EUR", "screenshot": true}))}
 
 	res := r.run(Task{})
 	if res.Outcome != OutcomeDone || res.Answer != "12 EUR" {

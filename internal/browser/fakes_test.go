@@ -930,5 +930,9 @@ func typeIn(t *testing.T, ref, text string, submit bool) provider.ToolCall {
 }
 
 func doneWith(t *testing.T, answer string) provider.ToolCall {
-	return call(t, "done", map[string]any{"answer": answer})
+	return finishWith(t, finishDone, answer)
+}
+
+func finishWith(t *testing.T, outcome, answer string) provider.ToolCall {
+	return call(t, "finish", map[string]any{"outcome": outcome, "answer": answer})
 }

@@ -46,9 +46,9 @@ type Task struct {
 type Outcome string
 
 const (
-	OutcomeDone    Outcome = "done"    // the intent was carried out
+	OutcomeDone    Outcome = "done"    // the model gave an answer, complete or partial, or looked and found nothing
 	OutcomeBlocked Outcome = "blocked" // login, captcha, 2fa, refused approval, allow-list
-	OutcomeFailed  Outcome = "failed"  // gave up, or ran out of moves, steps or time
+	OutcomeFailed  Outcome = "failed"  // got stuck, or ran out of moves, steps or time
 )
 
 // Result is all the agent loop ever sees of a browsing session: no snapshot,
@@ -56,14 +56,14 @@ const (
 // the turn tainted.
 type Result struct {
 	Outcome Outcome
-	Answer  string // what was asked for, as the model gave it with done; capped
+	Answer  string // what was asked for, as the model gave it with finish; capped. A stuck run's says what it saw
 	Notes   string // one line on where it stopped and why, for a blocked or failed task
 	URL     string // where the browser ended up
 	Title   string // the final page's own title, alongside URL
 	// Downloads are files saved during the task, in the sidecar's quarantine.
 	Downloads []proto.Download
 	// Screenshot is one JPEG of the page a done run ended on, when the model
-	// asked for one with done; nil otherwise. It is the page's own pixels:
+	// asked for one with finish; nil otherwise. It is the page's own pixels:
 	// tainted like Answer, and never logged or traced.
 	Screenshot []byte
 	Stats      Stats

@@ -102,7 +102,7 @@ func TestPartsOfTheRealLoop(t *testing.T) {
 	first.ToolCalls = append(first.ToolCalls, says("read", `{}`).ToolCalls...)
 	// Without a decision model the plan model is asked what the click commits.
 	risk := &provider.Response{Text: `{"risk":"none"}`, Finish: provider.FinishStop}
-	b := newBench(t, &scripted{resp: []*provider.Response{first, says("click", `{"ref":"e3"}`), risk, says("done", `{"answer":"14"}`)}})
+	b := newBench(t, &scripted{resp: []*provider.Response{first, says("click", `{"ref":"e3"}`), risk, says("finish", `{"outcome":"done","answer":"14"}`)}})
 	b.lab.side = &shop{fakeBrowser: b.web}
 	b.ok("/api/runs", startIn{Request: "Price of the beans", URL: "https://shop.example/"})
 	v := b.ended(1)

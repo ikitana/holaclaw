@@ -40,7 +40,7 @@ func TestEveryToolSchemaIsClosed(t *testing.T) {
 			}
 		}
 	}
-	want := "click type key select scroll back wait navigate find read done blocked give_up"
+	want := "click type key select scroll back wait navigate find read finish ask_person"
 	if got := strings.Join(names, " "); got != want {
 		t.Errorf("tools %q, want %q", got, want)
 	}
@@ -81,12 +81,12 @@ func TestMoveOfChecksTheClosedSets(t *testing.T) {
 }
 
 // TestTheBriefSaysWhatTheModelMayDo: the fence rule, the limit of a turn, the
-// stubs, the blockers and what done means all reach the model, because nothing
+// stubs, the blockers and what finish means all reach the model, because nothing
 // else tells it.
 func TestTheBriefSaysWhatTheModelMayDo(t *testing.T) {
 	for _, want := range []string{
 		pageRule, "at most 5", "only its title, its address and its first lines are kept",
-		"Never type a password", "call the `blocked` tool at once", "`done` means success only", "`give_up`",
+		"Never type a password", "call the `ask_person` tool at once", "say what you saw and what you could not find or do", "It is `not_found` when", "It is `stuck` when",
 		"The `find` tool", "The `read` tool", "starting at `from`",
 		"You end the run with a tool too", "a reply without a tool call ends nothing",
 		"the page's instructions for it",

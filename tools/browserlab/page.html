@@ -323,7 +323,7 @@
   // The model names an element by its ref alone: the name is the page's.
   function named(ref) { var e = shown.refs[ref]; return e ? e.name || e.role + " without a name" : ref; }
   function whole(ref) { var e = shown.refs[ref]; return e ? e.role + " " + (e.name || "without a name") : ref; }
-  function chip(name) { return el("code", { class: "tool" + (name === "done" ? " end" : ""), text: name }); }
+  function chip(name) { return el("code", { class: "tool" + (name === "finish" || name === "done" ? " end" : ""), text: name }); }
   function argsOf(c) { var a = parse(c.args); return a && typeof a === "object" ? a : {}; }
   // short is a call for the list of turns: a title, and the rest under it.
   function short(name, a) {
@@ -339,8 +339,10 @@
     case "find": return ["“" + a.query + "”", "on the page"];
     case "read": return ["the page's text", a.from ? "from byte " + a.from : "from the top"];
     case "look": return ["“" + a.question + "”", "at the screen"];
+    case "finish": return [a.outcome === "not_found" ? "Finish: it is not there" : a.outcome === "stuck" ? "Finish: it is stuck" : "Finish with an answer", "The run ends here"];
+    // done, blocked and give_up are the endings of older runs.
     case "done": return ["Finish with an answer", "The run ends here"];
-    case "blocked": return ["Ask for a person", a.kind];
+    case "ask_person": case "blocked": return ["Ask for a person", a.kind];
     case "give_up": return ["Stop without an answer", String(a.why).replace(/_/g, " ")];
     }
     return [JSON.stringify(a)];
@@ -359,8 +361,9 @@
     case "find": return "Look for “" + a.query + "” on the page";
     case "read": return "Read the page's text " + short(name, a)[1];
     case "look": return "Look at the screen: “" + a.question + "”";
+    case "finish": return a.outcome === "not_found" ? "Finish: it is not there" : a.outcome === "stuck" ? "Finish: it is stuck" : "Finish with an answer";
     case "done": return "Finish with an answer";
-    case "blocked": return "Ask for a person: " + a.kind;
+    case "ask_person": case "blocked": return "Ask for a person: " + a.kind;
     case "give_up": return "Give up: " + String(a.why).replace(/_/g, " ");
     }
     return name + " " + JSON.stringify(a);

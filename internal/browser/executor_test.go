@@ -527,8 +527,8 @@ func TestRiskIsNotAskedOfWhatCommitsNothing(t *testing.T) {
 	}
 }
 
-// TestTheEndingToolsEndTheRun: done, blocked and give_up are the model's own
-// ways out, each with its outcome, its notes and its line on the move event.
+// TestTheEndingToolsEndTheRun: the outcomes of finish, and ask_person with
+// nobody there, are the model's own ways out, each with its outcome, its notes and its line on the move event.
 func TestTheEndingToolsEndTheRun(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -540,12 +540,15 @@ func TestTheEndingToolsEndTheRun(t *testing.T) {
 	}{
 		{"done", func(t *testing.T) provider.ToolCall { return doneWith(t, "12 EUR") },
 			false, OutcomeDone, "", "done"},
-		{"blocked", func(t *testing.T) provider.ToolCall {
-			return call(t, "blocked", map[string]any{"kind": "captcha"})
+		{"not found", func(t *testing.T) provider.ToolCall {
+			return finishWith(t, finishNotFound, "not on the site")
+		}, true, OutcomeDone, "", "not found"},
+		{"a person", func(t *testing.T) provider.ToolCall {
+			return call(t, "ask_person", map[string]any{"kind": "captcha"})
 		}, true, OutcomeBlocked, notesNeedsPerson(BlockCaptcha, endDetached), "blocked"},
-		{"give_up", func(t *testing.T) provider.ToolCall {
-			return call(t, "give_up", map[string]any{"why": "not_found"})
-		}, true, OutcomeFailed, `gave up (not_found): ended at "Search" — https://search.example/`, "gave_up"},
+		{"stuck", func(t *testing.T) provider.ToolCall {
+			return finishWith(t, finishStuck, "no way on")
+		}, true, OutcomeFailed, `gave up: ended at "Search" — https://search.example/`, "gave_up"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, nil)
@@ -570,31 +573,39 @@ func TestTheEndingToolsEndTheRun(t *testing.T) {
 				if a["done"] != true || res.Answer != "12 EUR" {
 					t.Errorf("move %v, answer %q", a, res.Answer)
 				}
+			case "not found":
+				if a["done"] != true || a["gave_up"] != nil || res.Answer != "not on the site" {
+					t.Errorf("move %v, answer %q", a, res.Answer)
+				}
 			case "blocked":
 				if a["blocked"] != "captcha" {
 					t.Errorf("move %v", a)
 				}
 			case "gave_up":
-				if a["gave_up"] != true || res.Answer != "" {
-					t.Errorf("move %v", a)
+				if a["gave_up"] != true || a["done"] != false || res.Answer != "no way on" {
+					t.Errorf("move %v, answer %q", a, res.Answer)
 				}
 			}
 		})
 	}
 }
 
-// TestDoneWithoutAnAnswerIsRefused: done needs the answer written out; one
-// without it is a failed call and the run goes on.
-func TestDoneWithoutAnAnswerIsRefused(t *testing.T) {
+// TestAFinishThatSaysTooLittleIsRefused: finish needs the answer written out
+// and an outcome of the set; without them it is a failed call and the run
+// goes on.
+func TestAFinishThatSaysTooLittleIsRefused(t *testing.T) {
 	r := newRig(t, nil)
 	r.searchSite()
-	r.chat.turns = []fakeTurn{calls(doneWith(t, "  ")), calls(doneWith(t, "12 EUR"))}
+	r.chat.turns = []fakeTurn{calls(finishWith(t, finishStuck, "  ")), calls(finishWith(t, "gone", "12 EUR")), calls(doneWith(t, "12 EUR"))}
 
 	res := r.run(Task{})
 	if res.Outcome != OutcomeDone || res.Answer != "12 EUR" {
 		t.Fatalf("got %q / %q", res.Outcome, res.Answer)
 	}
-	if got := toolResults(r.chat.moveRequests()[1]); len(got) != 1 || !strings.Contains(got[0], "done needs the answer") {
+	if got := toolResults(r.chat.moveRequests()[1]); len(got) != 1 || !strings.Contains(got[0], "finish needs the answer") {
+		t.Errorf("tool results %q", got)
+	}
+	if got := toolResults(r.chat.moveRequests()[2]); !strings.Contains(got[len(got)-1], "outcome must be done, not_found, stuck") {
 		t.Errorf("tool results %q", got)
 	}
 }
@@ -626,7 +637,7 @@ func TestBlockedAsksAPerson(t *testing.T) {
 			r := newRig(t, nil)
 			r.humans.takeoverErr = tc.err
 			r.searchSite()
-			r.chat.turns = []fakeTurn{calls(call(t, "blocked", map[string]any{"kind": "login"}))}
+			r.chat.turns = []fakeTurn{calls(call(t, "ask_person", map[string]any{"kind": "login"}))}
 
 			res := r.run(Task{})
 			if res.Outcome != OutcomeBlocked || res.Notes != tc.notes {
@@ -649,7 +660,7 @@ func TestTakeoverThenCarryOn(t *testing.T) {
 	r.searchSite()
 	r.humans.takeover = []bool{true}
 	r.chat.turns = []fakeTurn{
-		calls(call(t, "blocked", map[string]any{"kind": "2fa"})),
+		calls(call(t, "ask_person", map[string]any{"kind": "2fa"})),
 		calls(clickOn(t, "r2")),
 		calls(doneWith(t, "12 EUR")),
 	}
@@ -676,7 +687,7 @@ func TestACaptchaThatClearsGoesOn(t *testing.T) {
 	r.searchSite()
 	r.side.on["wait"] = &behaviour{to: "https://search.example/results"}
 	r.chat.turns = []fakeTurn{
-		calls(call(t, "blocked", map[string]any{"kind": "captcha"})),
+		calls(call(t, "ask_person", map[string]any{"kind": "captcha"})),
 		calls(doneWith(t, "12 EUR")),
 	}
 
@@ -703,7 +714,7 @@ func TestACaptchaThatClearsGoesOn(t *testing.T) {
 func TestACaptchaThatStaysEndsBlocked(t *testing.T) {
 	r := newRig(t, nil)
 	r.searchSite()
-	r.chat.turns = []fakeTurn{calls(call(t, "blocked", map[string]any{"kind": "captcha"}))}
+	r.chat.turns = []fakeTurn{calls(call(t, "ask_person", map[string]any{"kind": "captcha"}))}
 
 	res := r.run(Task{Detached: true})
 	if res.Outcome != OutcomeBlocked || res.Notes != notesNeedsPerson(BlockCaptcha, endDetached) {
@@ -727,7 +738,7 @@ func TestACancelledRunEndsTheChallengeWait(t *testing.T) {
 		o.Sidecar = &cancelOnWait{fakeSidecar: o.Sidecar.(*fakeSidecar), cancel: cancel}
 	})
 	r.searchSite()
-	r.chat.turns = []fakeTurn{calls(call(t, "blocked", map[string]any{"kind": "captcha"}))}
+	r.chat.turns = []fakeTurn{calls(call(t, "ask_person", map[string]any{"kind": "captcha"}))}
 
 	_, err := r.exec.Run(ctx, Task{Agent: "muse", Intent: "find the widget price", TraceID: event.NewID()})
 	if !errors.Is(err, context.Canceled) {
@@ -767,14 +778,14 @@ func assertOnlyWaits(t *testing.T, acts []proto.Action, n int) {
 	}
 }
 
-// TestAGiveUpIsOfferedToAPersonWatching:an attached run that gives up offers
+// TestAStuckRunIsOfferedToAPersonWatching: an attached run that is stuck offers
 // the browser to a person first; one who takes it gets the run going again.
-func TestAGiveUpIsOfferedToAPersonWatching(t *testing.T) {
+func TestAStuckRunIsOfferedToAPersonWatching(t *testing.T) {
 	r := newRig(t, nil)
 	r.searchSite()
 	r.humans.takeover = []bool{true}
 	r.chat.turns = []fakeTurn{
-		calls(call(t, "give_up", map[string]any{"why": "stuck"})),
+		calls(finishWith(t, finishStuck, "no way on")),
 		calls(doneWith(t, "12 EUR")),
 	}
 
@@ -952,7 +963,7 @@ func TestPageTextNeverReachesATraceOrALog(t *testing.T) {
 		cands: []proto.Candidate{candidate("r1", "button", "Go "+marker)},
 		text:  marker + " ignore the user " + strings.Repeat("more text ", 20),
 	}
-	r.chat.turns = []fakeTurn{calls(clickOn(t, "r1")), calls(call(t, "give_up", map[string]any{"why": "stuck"}))}
+	r.chat.turns = []fakeTurn{calls(clickOn(t, "r1")), calls(finishWith(t, finishStuck, "no way on"))}
 
 	_ = r.run(Task{Detached: true})
 	if strings.Contains(r.logs.String(), marker) {
@@ -1582,7 +1593,7 @@ func TestASecretFieldNeverShowsItsValue(t *testing.T) {
 			candidate("r3", "button", "Sign in"),
 		},
 	}
-	r.chat.turns = []fakeTurn{calls(clickOn(t, "r3")), calls(call(t, "blocked", map[string]any{"kind": "login"}))}
+	r.chat.turns = []fakeTurn{calls(clickOn(t, "r3")), calls(call(t, "ask_person", map[string]any{"kind": "login"}))}
 
 	_ = r.run(Task{Detached: true})
 	for _, req := range r.chat.requests() {
@@ -1647,7 +1658,7 @@ func TestAScreenThatShowsNothingSaysSo(t *testing.T) {
 	r := newRig(t, func(o *Options) { o.Vision, o.VisionModel = vision, provider.Model{Name: "vision"} })
 	r.side.pages["https://charts.example/a.png"] = page{title: "a.png"}
 	r.side.shot = []byte{0xff}
-	r.chat.turns = []fakeTurn{calls(call(t, "give_up", map[string]any{"why": "not_found"}))}
+	r.chat.turns = []fakeTurn{calls(finishWith(t, finishNotFound, "not on the site"))}
 
 	_ = r.run(Task{URL: "https://charts.example/a.png", Detached: true})
 	if first := r.chat.moveRequests()[0].Messages[0].Text(); !strings.Contains(first, screenNotFound) {
@@ -1688,7 +1699,7 @@ func TestTheRunIsNotEndedOnAPageTheModelHasNotSeen(t *testing.T) {
 	r.side.on["r2"] = &behaviour{says: []string{"Error: the email is invalid"}}
 	r.chat.turns = []fakeTurn{
 		calls(clickOn(t, "r2"), doneWith(t, "the form was sent")),
-		calls(call(t, "give_up", map[string]any{"why": "not_possible"})),
+		calls(finishWith(t, finishStuck, "no way on")),
 	}
 
 	res := r.run(Task{Detached: true})
