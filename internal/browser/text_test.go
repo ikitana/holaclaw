@@ -706,3 +706,31 @@ func TestATypeAfterAFindIsComparedWithThePageShown(t *testing.T) {
 		t.Errorf("actions %+v: want the type only", acts)
 	}
 }
+
+// TestAFindDoesNotTakeThePagesRefs: a find lists other elements of the page,
+// and a ref the model was shown before it still means its element, one of
+// several of the same name included.
+func TestAFindDoesNotTakeThePagesRefs(t *testing.T) {
+	r := newRig(t, nil)
+	cands := []proto.Candidate{candidate("t1", "button", "Thumbnail"), candidate("t2", "button", "Thumbnail")}
+	for i := 1; i <= 30; i++ {
+		cands = append(cands, candidate(fmt.Sprintf("c%d", i), "button", fmt.Sprintf("Coupon %d", i)))
+	}
+	r.side.pages["https://search.example/"] = page{title: "Shop", cands: cands}
+	r.chat.turns = []fakeTurn{
+		calls(call(t, "find", map[string]any{"query": "coupon"})),
+		calls(clickOn(t, "t2")),
+		calls(doneWith(t, "x")),
+	}
+
+	_ = r.run(Task{})
+	var clicked []string
+	for _, a := range r.side.actions() {
+		if a.Kind == proto.ActClick {
+			clicked = append(clicked, a.Ref)
+		}
+	}
+	if len(clicked) != 1 || clicked[0] != "t2" {
+		t.Errorf("clicked %q, want t2: %q", clicked, lastResult(r.chat.moveRequests()[2]))
+	}
+}

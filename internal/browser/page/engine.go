@@ -597,6 +597,9 @@ type attachment struct {
 	// gen numbers the observations: it is minted into every ref, so a handle
 	// from a superseded observation cannot be mistaken for a current one.
 	gen uint64
+	// named keeps an element's ref the same from one observation to the next
+	// (observe.go).
+	named named
 	// prev is what the observation before this one found, so this one can say
 	// what the last move put on the screen and what the page has started
 	// saying since (observe.go).
@@ -662,7 +665,7 @@ type tab struct {
 }
 
 // elemRef is what one opaque ref of the last observation points at. It is
-// replaced on every Observe, which is what makes an older ref stale.
+// replaced on every Observe, so the ref of an element that has gone is stale.
 type elemRef struct {
 	tab     string
 	session string

@@ -297,9 +297,11 @@ the top. When the page has more text than that, the model is told so. A page
 that reports itself loading gets up to three 10-second waits before the model
 is shown it.
 
-- **Refs.** `g3r7` is observation 3, element 7 in document order among every
-  candidate on the page. A stale ref can never resolve to whatever is seventh
-  now.
+- **Refs.** `g3r7` is the element that was seventh in document order when
+  observation 3 first saw it. An element keeps its ref until the page goes to
+  another document or draws the element again, so looking around with `find`
+  doesn't invalidate the refs the model holds. A ref never comes to mean a
+  different element.
 - **The shortlist** is 25 candidates: what the last action put on the screen
   first, then what is visible, then form controls before buttons before
   links, then document order. The element the last action touched always

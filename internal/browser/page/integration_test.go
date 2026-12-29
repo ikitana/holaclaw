@@ -330,6 +330,7 @@ func testServer(t *testing.T) *httptest.Server {
 		mux.HandleFunc("/widgets", func(w http.ResponseWriter, _ *http.Request) { html(w, widgetsHTML) })
 		mux.HandleFunc("/dates", func(w http.ResponseWriter, _ *http.Request) { html(w, datesHTML) })
 		mux.HandleFunc("/frame", func(w http.ResponseWriter, _ *http.Request) { html(w, frameHTML) })
+		mux.HandleFunc("/zoom", func(w http.ResponseWriter, _ *http.Request) { html(w, zoomHTML) })
 		mux.HandleFunc("/secret-frame", func(w http.ResponseWriter, _ *http.Request) { html(w, secretFrameHTML) })
 		mux.HandleFunc("/secrets", func(w http.ResponseWriter, r *http.Request) {
 			_, port, _ := net.SplitHostPort(r.Host)
@@ -601,8 +602,7 @@ func TestIntegrationClickTypeSubmit(t *testing.T) {
 	if err != nil || !res.OK {
 		t.Fatalf("type: %+v %v", res, err)
 	}
-	// Refs belong to the observation that minted them: the box is found again
-	// on the fresh page, and the old handle would be stale_ref.
+	// The box is found again on the fresh page.
 	obs = observe(t, e, "alpha", proto.ObserveRequest{Hints: []string{"departure"}})
 	ref = refOf(t, obs, "textbox", "Departure airport")
 	if c, ok := candidateOf(obs, ref); !ok || c.Value != "Bilbao" {
@@ -1437,8 +1437,6 @@ func TestIntegrationObserveStates(t *testing.T) {
 	// made: the complaint is what sits beside the field it is about, and the
 	// beginning of the page is not what a reader of a rejected form needs.
 	const textBytes = 24
-	// The window first: the ref belongs to the observation just made, and the
-	// next one supersedes it.
 	around := observe(t, e, "alpha", proto.ObserveRequest{TextBytes: textBytes, TextAround: email.Ref})
 	top := observe(t, e, "alpha", proto.ObserveRequest{TextBytes: textBytes})
 	if !top.Truncated || !around.Truncated {
@@ -1453,9 +1451,9 @@ func TestIntegrationObserveStates(t *testing.T) {
 	if around.Text == top.Text {
 		t.Fatalf("TextAround gave the top of the page: %q", top.Text)
 	}
-	// A ref of an observation that has been superseded is not a place on the
-	// page: the text is the beginning of it, as it is without one.
-	stale := observe(t, e, "alpha", proto.ObserveRequest{TextBytes: textBytes, TextAround: email.Ref})
+	// A ref no element has is not a place on the page: the text is the
+	// beginning of it, as it is without one.
+	stale := observe(t, e, "alpha", proto.ObserveRequest{TextBytes: textBytes, TextAround: "g1r999"})
 	if stale.Text != top.Text {
 		t.Fatalf("an unknown ref gave %q, want the top %q", stale.Text, top.Text)
 	}
@@ -1603,8 +1601,7 @@ func TestIntegrationObserveDates(t *testing.T) {
 
 	// Clicking the field opens a calendar of divs with no role at all. They
 	// rank below every field, button and link on the page and would be cut —
-	// what puts them on the list is that they were not there before. The ref
-	// is the one the observation just made minted; the earlier one is stale.
+	// what puts them on the list is that they were not there before.
 	res, err := e.Act(ctxT(t), "alpha", proto.Action{
 		Kind: proto.ActClick, Ref: refOf(t, again, "textbox", "Fecha vuelta"),
 	})
@@ -1635,7 +1632,7 @@ func TestIntegrationObserveDates(t *testing.T) {
 
 	// And they are still there on the next observation: a cell that vanished
 	// the moment it stopped being new would be a calendar nobody can finish
-	// using. The picker is worked through the ref this observation minted.
+	// using.
 	obs = observe(t, e, "alpha", all)
 	if c := candidateNamed(t, obs, "button", "17"); c.New {
 		t.Fatalf("a cell that was there before is marked new: %+v", c)

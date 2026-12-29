@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -186,6 +187,46 @@ func TestARefNeverMeansADifferentElement(t *testing.T) {
 	}
 	if got, err := at.resolve(refName(2, 4)); err != nil || got.backend != 22 {
 		t.Fatalf("the button of this observation = %+v, %v", got, err)
+	}
+}
+
+// An element keeps its ref while its document stands, and a node id that comes
+// back in another document is another element.
+func TestAnElementKeepsItsRef(t *testing.T) {
+	var n named
+	read := func(gen uint64, doc string, backends ...int64) []string {
+		docs := map[string]string{}
+		if doc != "" {
+			docs["S1"] = doc
+		}
+		var all []candidate
+		for _, b := range backends {
+			all = append(all, candidate{ref: elemRef{session: "S1", backend: b}})
+		}
+		nameRefs(all, gen, n.in(docs))
+		n.add(docs, all)
+		var out []string
+		for _, c := range all {
+			out = append(out, c.c.Ref)
+		}
+		return out
+	}
+	for i, tc := range []struct {
+		doc      string
+		backends []int64
+		want     []string
+	}{
+		{"L1", []int64{11, 22}, []string{"g1r1", "g1r2"}},
+		{"L1", []int64{33, 22}, []string{"g2r1", "g1r2"}},
+		{"L1", []int64{11, 33}, []string{"g1r1", "g2r1"}}, // gone for a read, and back
+		{"L2", []int64{11, 22}, []string{"g4r1", "g4r2"}}, // the ids start over
+		{"", []int64{11}, []string{"g5r1"}},
+		{"", []int64{11}, []string{"g6r1"}},
+	} {
+		gen := uint64(i + 1)
+		if got := read(gen, tc.doc, tc.backends...); !slices.Equal(got, tc.want) {
+			t.Errorf("read %d of %q = %q, want %q", gen, tc.doc, got, tc.want)
+		}
 	}
 }
 

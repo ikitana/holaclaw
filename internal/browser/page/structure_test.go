@@ -26,7 +26,7 @@ func observeOf(t *testing.T, nodes []map[string]any, snap any, req proto.Observe
 	if err != nil {
 		t.Fatalf("collect: %v", err)
 	}
-	nameRefs(all, 1)
+	nameRefs(all, 1, nil)
 	var obs proto.Observation
 	assemble(&obs, all, []*pageStruct{st}, req)
 	return obs
