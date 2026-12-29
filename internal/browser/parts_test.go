@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -764,5 +765,58 @@ func TestCarriedOut(t *testing.T) {
 	}
 	if got, want := carriedOut(Move{Action: MoveType, Submit: true}, true), "the text was typed and Enter was pressed"; got != want {
 		t.Errorf("a type with Enter: %q, want %q", got, want)
+	}
+}
+
+// links is n links, Link 1 to Link n.
+func links(n int) []proto.Candidate {
+	var out []proto.Candidate
+	for i := 1; i <= n; i++ {
+		out = append(out, candidate(fmt.Sprintf("r%d", i), "link", fmt.Sprintf("Link %d", i)))
+	}
+	return out
+}
+
+// TestALongerListIsNotAChange: the read after a click lists more of the page
+// than the one before it, and only what is new there appeared.
+func TestALongerListIsNotAChange(t *testing.T) {
+	all := links(60)
+	short := proto.Observation{Candidates: all[:25], Total: 60}
+	long := proto.Observation{Candidates: all, Total: 60}
+	if d := diffOf(short, long); !d.Nothing || len(d.Added) != 0 {
+		t.Errorf("a longer list of the same page: nothing %t, added %q", d.Nothing, d.Added)
+	}
+	if d := diffOf(long, short); !d.Nothing || len(d.Removed) != 0 {
+		t.Errorf("a shorter list of the same page: nothing %t, removed %q", d.Nothing, d.Removed)
+	}
+	day := candidate("d1", "button", "17")
+	day.New = true
+	opened := proto.Observation{Candidates: append(slices.Clone(all), day), Total: 61}
+	if d := diffOf(short, opened); d.Nothing || len(d.Added) != 1 {
+		t.Errorf("a new element past the shorter list: nothing %t, added %q", d.Nothing, d.Added)
+	}
+	// A page listed whole has no more elements to list: what comes is new.
+	few := proto.Observation{Candidates: all[:25], Total: 25}
+	if d := diffOf(few, long); len(d.Added) != 35 {
+		t.Errorf("a page that grew: %d added, want 35", len(d.Added))
+	}
+}
+
+// TestWhatWasNewIsNotAChange: what a step put on the page is listed first on
+// the read after it and in its place on the next, where elements that were
+// there all along take its room. None of that is the next step's doing.
+func TestWhatWasNewIsNotAChange(t *testing.T) {
+	all := links(60)
+	fresh := slices.Clone(all[40:50])
+	for i := range fresh {
+		fresh[i].New = true
+	}
+	before := proto.Observation{Candidates: append(fresh, all[:15]...), Total: 60}
+	if d := diffOf(before, proto.Observation{Candidates: all, Total: 60}); !d.Nothing || len(d.Added) != 0 {
+		t.Errorf("nothing %t, added %q", d.Nothing, d.Added)
+	}
+	// Another address marks nothing new, and all of its page is.
+	if d := diffOf(before, proto.Observation{URL: "https://b.example/", Candidates: all, Total: 60}); len(d.Added) != 35 {
+		t.Errorf("a new address: %d added, want 35", len(d.Added))
 	}
 }

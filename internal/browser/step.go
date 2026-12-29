@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -159,6 +160,7 @@ type diff struct {
 // observation, so they are no use for it.
 func diffOf(before, after proto.Observation) diff {
 	d := diff{}
+	before.Candidates, after.Candidates = stillListed(before, after), arrivedOn(before, after)
 	if before.URL != after.URL {
 		d.URLFrom, d.URLTo = before.URL, after.URL
 	}
@@ -211,8 +213,74 @@ func diffOf(before, after proto.Observation) diff {
 	// cut one is a window that moves with the element acted on, and two
 	// windows of the same page differ though nothing changed.
 	d.Text = !before.Truncated && !after.Truncated && before.Text != after.Text
+	if countNew(before.Candidates) > 0 {
+		// What was new then is listed first there and in its place now: the
+		// order says nothing.
+		before.Candidates, after.Candidates = byMark(before.Candidates), byMark(after.Candidates)
+	}
 	d.Nothing = fingerprintOf(before) == fingerprintOf(after) && !d.Text
 	return d
+}
+
+// cut reports whether a page had more elements than its shortlist holds. A
+// list shorter than the smallest cap left nothing out: a modal's is.
+func cut(o proto.Observation) bool {
+	return len(o.Candidates) >= proto.DefaultMaxCandidates && o.Total > len(o.Candidates)
+}
+
+// arrivedOn is after's shortlist without what cannot be told from an element
+// that was on the page all along: when before's list was cut, one it does not
+// have and the sidecar does not mark new was left out of it. On a new address
+// nothing is marked, and all of the list counts.
+func arrivedOn(before, after proto.Observation) []proto.Candidate {
+	if before.URL != after.URL || !cut(before) {
+		return after.Candidates
+	}
+	left := marksOf(before.Candidates)
+	out := make([]proto.Candidate, 0, len(after.Candidates))
+	for _, c := range after.Candidates {
+		if k := elementKey(c); c.New || left[k] > 0 {
+			out = append(out, c)
+			left[k]--
+		}
+	}
+	return out
+}
+
+// stillListed is before's shortlist as far as after's, when that one is cut
+// shorter: what is past it did not go away.
+func stillListed(before, after proto.Observation) []proto.Candidate {
+	n := len(after.Candidates)
+	if len(before.Candidates) <= n || !cut(after) {
+		return before.Candidates
+	}
+	left := marksOf(after.Candidates)
+	out := make([]proto.Candidate, 0, len(before.Candidates))
+	for i, c := range before.Candidates {
+		if k := elementKey(c); i < n || left[k] > 0 {
+			out = append(out, c)
+			left[k]--
+		}
+	}
+	return out
+}
+
+// marksOf counts the elements of a shortlist by role and name.
+func marksOf(cands []proto.Candidate) map[string]int {
+	out := make(map[string]int, len(cands))
+	for _, c := range cands {
+		out[elementKey(c)]++
+	}
+	return out
+}
+
+// byMark is a shortlist in an order of its own, whatever order it came in.
+func byMark(cands []proto.Candidate) []proto.Candidate {
+	out := slices.Clone(cands)
+	slices.SortStableFunc(out, func(a, b proto.Candidate) int {
+		return strings.Compare(candidateMark(a), candidateMark(b))
+	})
+	return out
 }
 
 // countNew is how many of a shortlist the sidecar says were not on the
@@ -873,8 +941,13 @@ func (e *Executor) waitQuiet(ctx context.Context, r *run, until proto.WaitUntil,
 // finish before it is handed to the model: a half-rendered page is where a
 // move is chosen from controls that are about to move.
 func (e *Executor) observe(ctx context.Context, r *run, around string, max int) (proto.Observation, error) {
+	var last proto.Observation
 	for waits := 0; ; waits++ {
 		obs, err := e.observeOnce(ctx, r, nil, around, max)
+		if waits > 0 && last.URL == obs.URL {
+			obs = keepNew(last, obs)
+		}
+		last = obs
 		if err != nil || !obs.Loading || waits == maxLoadWaits {
 			return obs, err
 		}

@@ -445,3 +445,23 @@ func TestADialogLeftOpenIsSaid(t *testing.T) {
 		}
 	}
 }
+
+// TestAClickThatDoesNothingOnALongPage: the read after a click lists more of
+// a long page than the one before it. That is not the click working, and what
+// is in its way is still asked about.
+func TestAClickThatDoesNothingOnALongPage(t *testing.T) {
+	r := newRig(t, nil)
+	shopFront(r)
+	p := r.side.pages["https://search.example/"]
+	p.cands = links(40)
+	r.side.pages["https://search.example/"] = p
+	r.chat.turns = []fakeTurn{calls(clickOn(t, "r1")), calls(doneWith(t, "12 EUR"))}
+
+	_ = r.run(Task{})
+	if got := lastResult(r.chat.moveRequests()[1]); !strings.Contains(got, "nothing on the page changed") {
+		t.Errorf("the click's result: %q", got)
+	}
+	if n := r.dec.timesAsked(QuestionObstacle); n != 1 {
+		t.Errorf("%d obstacle questions, want one", n)
+	}
+}
