@@ -338,7 +338,7 @@
     case "navigate": try { var u = new URL(a.url); return u.pathname === "/" ? [u.host, u.search] : [u.pathname, u.search || u.host]; } catch (e) { return [String(a.url)]; }
     case "find": return ["“" + a.query + "”", "on the page"];
     case "read": return ["the page's text", a.from ? "from byte " + a.from : "from the top"];
-    case "look": return ["“" + a.question + "”", "at the screen"];
+    case "look": return ["“" + a.question + "”", a.ref ? "zoomed in on " + named(a.ref) : "at the screen"];
     case "finish": return [a.outcome === "not_found" ? "Finish: it is not there" : a.outcome === "stuck" ? "Finish: it is stuck" : "Finish with an answer", "The run ends here"];
     // done, blocked and give_up are the endings of older runs.
     case "done": return ["Finish with an answer", "The run ends here"];
@@ -360,7 +360,7 @@
     case "navigate": return "Go to " + a.url;
     case "find": return "Look for “" + a.query + "” on the page";
     case "read": return "Read the page's text " + short(name, a)[1];
-    case "look": return "Look at the screen: “" + a.question + "”";
+    case "look": return (a.ref ? "Zoom in on " + named(a.ref) : "Look at the screen") + ": “" + a.question + "”";
     case "finish": return a.outcome === "not_found" ? "Finish: it is not there" : a.outcome === "stuck" ? "Finish: it is stuck" : "Finish with an answer";
     case "done": return "Finish with an answer";
     case "ask_person": case "blocked": return "Ask for a person: " + a.kind;
@@ -761,7 +761,7 @@
       case "navigate": what = "Opened the address"; more = a.url; break;
       default: what = Object.keys(a).map(function (k) { return k === "kind" ? a[k] : k + "=" + a[k]; }).join(" ");
       }
-    } else { what = { open: "Started the browser", observe: "Read the page", content: "Took all the text of the page", screenshot: "Took a screenshot" }[o.op] || o.op; }
+    } else { what = { open: "Started the browser", observe: "Read the page", content: "Took all the text of the page", screenshot: o.ref ? "Zoomed in on an element" : "Took a screenshot" }[o.op] || o.op; }
     if (o.op === "observe" && o.ok) { more = count(o.total || 0, "element") + ", " + size(o.text_bytes || 0) + " of text" + (o.cut ? ", cut" : ""); }
     if (!o.ok) { what += ": failed"; more = [more, o.error].filter(Boolean).join("\n"); }
     if (at && o.url && o.url !== at.url) { if (at.url && more.indexOf(o.url) < 0) { more = [more, "Now at " + o.url].filter(Boolean).join("\n"); } at.url = o.url; }

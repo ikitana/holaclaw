@@ -136,11 +136,11 @@ func (c *Client) Act(ctx context.Context, agent string, a proto.Action) (proto.A
 	return out, err
 }
 
-// Screenshot is one JPEG of the active tab.
-func (c *Client) Screenshot(ctx context.Context, agent string) ([]byte, error) {
+// Screenshot is one JPEG of the active tab, or of one element of it.
+func (c *Client) Screenshot(ctx context.Context, agent string, req proto.ScreenshotRequest) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	resp, err := c.send(ctx, http.MethodPost, proto.PathScreenshot, map[string]string{"agent": agent}, nil)
+	resp, err := c.send(ctx, http.MethodPost, proto.PathScreenshot, map[string]string{"agent": agent}, req)
 	if err != nil {
 		return nil, err
 	}

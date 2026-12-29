@@ -86,6 +86,13 @@ type ObserveRequest struct {
 	TextAround string `json:"text_around,omitempty"`
 }
 
+// ScreenshotRequest asks for a picture of the active tab.
+type ScreenshotRequest struct {
+	// Ref is the element to photograph alone, enlarged so that small print in
+	// it can be read; the page is scrolled to it. Empty is the whole viewport.
+	Ref string `json:"ref,omitempty"`
+}
+
 // Limits of an observation. A decision model takes at most 64 options.
 const (
 	DefaultMaxCandidates = 25 // M10: recall@25 == recall@40 on 20 real targets (tools/recall)

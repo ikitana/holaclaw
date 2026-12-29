@@ -34,6 +34,7 @@ type fakeEngine struct {
 	obs      proto.Observation
 	act      proto.ActResult
 	shot     []byte
+	shotOf   string // the ref the last screenshot asked for
 	content  proto.Content
 	download proto.Download
 	body     string
@@ -105,8 +106,9 @@ func (f *fakeEngine) Act(_ context.Context, agent string, a proto.Action) (proto
 	return f.act, nil
 }
 
-func (f *fakeEngine) Screenshot(_ context.Context, agent string) ([]byte, error) {
+func (f *fakeEngine) Screenshot(_ context.Context, agent string, req proto.ScreenshotRequest) ([]byte, error) {
 	f.note(agent)
+	f.shotOf = req.Ref
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -280,7 +282,7 @@ func TestActFailureIsStill200(t *testing.T) {
 func TestScreenshot(t *testing.T) {
 	f := &fakeEngine{shot: []byte{0xff, 0xd8, 0xff, 0xe0, 0x00}}
 	_, ts := newTestServer(t, f, Options{})
-	resp := do(t, ts, http.MethodPost, "/sessions/alice/screenshot", "")
+	resp := do(t, ts, http.MethodPost, "/sessions/alice/screenshot", `{"ref":"g1r2"}`)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
@@ -290,6 +292,9 @@ func TestScreenshot(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if !bytes.Equal(body, f.shot) {
 		t.Errorf("body = %x", body)
+	}
+	if f.shotOf != "g1r2" {
+		t.Errorf("the screenshot was asked of %q", f.shotOf)
 	}
 }
 

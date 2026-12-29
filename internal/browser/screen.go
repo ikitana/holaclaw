@@ -69,7 +69,7 @@ func (e *Executor) screenRead(ctx context.Context, r *run, obs proto.Observation
 		return r.screened
 	}
 	r.screenedAt, r.screened = fp, ""
-	shot := e.shoot(ctx, r, ShotThin, obs)
+	shot := e.shoot(ctx, r, ShotThin, obs, "")
 	if shot == nil {
 		e.log(r).Info("browser: the page could not be read off the screen")
 		return ""
@@ -168,10 +168,10 @@ const lookNotShown = "the screen does not show it"
 // look is the look tool: the model's question about what the screen shows,
 // answered off a screenshot by the reader. Only the answer comes back, never
 // the image, and it is page content: fenced, and bound to the page it was
-// asked on. The calls after a look are not run: what they do depends on its
-// answer. A screenshot or a reader call that failed fails the call, and the
+// asked on. With a ref the screenshot is of that element alone, enlarged. The
+// calls after a look are not run: what they do depends on its answer. A screenshot or a reader call that failed fails the call, and the
 // run goes on.
-func (e *Executor) look(ctx context.Context, r *run, cur *proto.Observation, question string, out callOut) (callOut, error) {
+func (e *Executor) look(ctx context.Context, r *run, c *conv, cur *proto.Observation, question, ref string, out callOut) (callOut, error) {
 	question = capAnswer(oneLine(question, 500), 500)
 	if question == "" {
 		out.text, out.stop = "failed: look needs a question", stopFailed
@@ -200,8 +200,29 @@ func (e *Executor) look(ctx context.Context, r *run, cur *proto.Observation, que
 		return e.elsewhere(ctx, r, cur, "not looked at", out)
 	}
 	*cur = obs
+	// What the reader is told the screenshot is of: the element alone.
+	element := ""
+	if ref != "" {
+		got, why, err := e.resolve(ctx, r, c, cur, ref)
+		if ended(err) {
+			res := r.result(OutcomeFailed, notesTime)
+			out.end = &res
+			return out, nil
+		}
+		if err != nil {
+			return out, fmt.Errorf("browser: observe: %w", err)
+		}
+		if got == "" {
+			out.text, out.stop = "failed: "+why, stopFailed
+			return out, nil
+		}
+		ref, obs = got, *cur
+		el, _ := candidateByRef(obs.Candidates, ref)
+		element = "the screenshot shows only: " + el.Role + " " + quote(el.Name) + "\n"
+		out.traced.Target = moveTarget(Move{Ref: ref}, obs)
+	}
 	model, prov, _ := e.reader()
-	shot := e.shoot(ctx, r, ShotLook, obs)
+	shot := e.shoot(ctx, r, ShotLook, obs, ref)
 	if shot == nil {
 		e.log(r).Info("browser: the screen could not be photographed to look at it")
 		out.text, out.stop = "failed: the screen could not be photographed", stopFailed
@@ -211,7 +232,7 @@ func (e *Executor) look(ctx context.Context, r *run, cur *proto.Observation, que
 	// The question alone, without the request: the reader answers it and
 	// nothing else.
 	msg := "question: " + question + "\n\n" +
-		fencePage("url: "+oneLine(obs.URL, 300)+"\ntitle: "+oneLine(obs.Title, proto.MaxNameBytes)+"\n")
+		fencePage("url: "+oneLine(obs.URL, 300)+"\ntitle: "+oneLine(obs.Title, proto.MaxNameBytes)+"\n"+element)
 	// A reader that hangs costs the call, not the run.
 	cctx, cancel := context.WithTimeout(ctx, e.o.PlanTimeout)
 	defer cancel()

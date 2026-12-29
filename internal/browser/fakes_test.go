@@ -93,11 +93,12 @@ type fakeSidecar struct {
 	slides []proto.Candidate
 	// typed is what a type action left in an element, by url and ref.
 	typed map[string]string
-	// shot is what a screenshot returns, shotErr what it fails with, and
-	// shots how many were taken.
+	// shot is what a screenshot returns, shotErr what it fails with, shots
+	// how many were taken, and shotOf the element each one zoomed in on.
 	shot    []byte
 	shotErr error
 	shots   int
+	shotOf  []string
 	// html is the document a page serialises to, by url, contentErr what
 	// reading it fails with, and reads how many times one was read.
 	html       map[string]string
@@ -439,10 +440,11 @@ func (f *fakeSidecar) typedIntoUneditable() []string {
 	return append([]string(nil), f.mistyped...)
 }
 
-func (f *fakeSidecar) Screenshot(context.Context, string) ([]byte, error) {
+func (f *fakeSidecar) Screenshot(_ context.Context, _ string, req proto.ScreenshotRequest) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.shots++
+	f.shotOf = append(f.shotOf, req.Ref)
 	if f.shotErr != nil {
 		return nil, f.shotErr
 	}

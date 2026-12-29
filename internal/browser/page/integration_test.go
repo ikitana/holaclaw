@@ -335,6 +335,7 @@ func testServer(t *testing.T) *httptest.Server {
 		mux.HandleFunc("/dates", func(w http.ResponseWriter, _ *http.Request) { html(w, datesHTML) })
 		mux.HandleFunc("/frame", func(w http.ResponseWriter, _ *http.Request) { html(w, frameHTML) })
 		mux.HandleFunc("/twins", func(w http.ResponseWriter, _ *http.Request) { html(w, twinsHTML) })
+		mux.HandleFunc("/zoom", func(w http.ResponseWriter, _ *http.Request) { html(w, zoomHTML) })
 		mux.HandleFunc("/secret-frame", func(w http.ResponseWriter, _ *http.Request) { html(w, secretFrameHTML) })
 		mux.HandleFunc("/secrets", func(w http.ResponseWriter, r *http.Request) {
 			_, port, _ := net.SplitHostPort(r.Host)
@@ -980,7 +981,7 @@ func TestIntegrationDialogClosedElsewhere(t *testing.T) {
 func TestIntegrationScreenshot(t *testing.T) {
 	e := open(t, "alpha")
 	goTo(t, e, "alpha", "/form")
-	img, err := e.Screenshot(ctxT(t), "alpha")
+	img, err := e.Screenshot(ctxT(t), "alpha", proto.ScreenshotRequest{})
 	if err != nil {
 		t.Fatalf("Screenshot: %v", err)
 	}
@@ -1022,7 +1023,7 @@ func TestIntegrationScreenshotAfterFramesAreGone(t *testing.T) {
 	frames(2)
 	goTo(t, e, "gone", "/form")
 	frames(0)
-	if _, err := e.Screenshot(ctxT(t), "gone"); err != nil {
+	if _, err := e.Screenshot(ctxT(t), "gone", proto.ScreenshotRequest{}); err != nil {
 		t.Fatalf("Screenshot: %v", err)
 	}
 }
@@ -1056,7 +1057,7 @@ func TestIntegrationScreenshotMasksSecretFields(t *testing.T) {
 	// Painted: red is a secret field showing, black a mask, green the field
 	// that is nobody's secret.
 	count := func() (red, black, green int) {
-		data, err := e.Screenshot(ctxT(t), "mask")
+		data, err := e.Screenshot(ctxT(t), "mask", proto.ScreenshotRequest{})
 		if err != nil {
 			t.Fatalf("Screenshot: %v", err)
 		}

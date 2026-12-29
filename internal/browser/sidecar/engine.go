@@ -27,7 +27,7 @@ type Engine interface {
 	Observe(ctx context.Context, agent string, req proto.ObserveRequest) (proto.Observation, error)
 	Act(ctx context.Context, agent string, a proto.Action) (proto.ActResult, error)
 	// Screenshot is one JPEG of the active tab.
-	Screenshot(ctx context.Context, agent string) ([]byte, error)
+	Screenshot(ctx context.Context, agent string, req proto.ScreenshotRequest) ([]byte, error)
 	// Content is the active tab's document as rendered, capped.
 	Content(ctx context.Context, agent string) (proto.Content, error)
 	// Download opens one quarantined file for reading and removes it from the

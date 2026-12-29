@@ -153,7 +153,7 @@ func (e *stubEngine) Act(context.Context, string, proto.Action) (proto.ActResult
 	return proto.ActResult{}, sidecar.Errorf(proto.ErrBrowser, stubDetail)
 }
 
-func (e *stubEngine) Screenshot(context.Context, string) ([]byte, error) {
+func (e *stubEngine) Screenshot(context.Context, string, proto.ScreenshotRequest) ([]byte, error) {
 	return nil, sidecar.Errorf(proto.ErrBrowser, stubDetail)
 }
 

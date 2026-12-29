@@ -248,7 +248,11 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request, agent string) {
 }
 
 func (s *Server) screenshot(w http.ResponseWriter, r *http.Request, agent string) {
-	jpeg, err := s.engine.Screenshot(r.Context(), agent)
+	var req proto.ScreenshotRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	jpeg, err := s.engine.Screenshot(r.Context(), agent, req)
 	if err != nil {
 		writeError(w, err)
 		return

@@ -281,3 +281,30 @@ func TestLookIsBoundedAndFenced(t *testing.T) {
 		t.Errorf("reader message %q", msg)
 	}
 }
+
+// TestLookZoomsInOnAnElement: with a ref the screenshot is of that element
+// alone, and the reader is told what it is looking at.
+func TestLookZoomsInOnAnElement(t *testing.T) {
+	vision, opt := withVision("211 kcal")
+	r := newRig(t, opt)
+	r.searchSite()
+	r.side.shot = []byte(shotBytes)
+	r.chat.turns = []fakeTurn{
+		calls(call(t, "look", map[string]any{"question": "how many kcal?", "ref": "r2"})),
+		calls(call(t, "look", map[string]any{"question": "how many kcal?", "ref": "r99"})),
+		calls(doneWith(t, "211")),
+	}
+
+	if res := r.run(Task{}); res.Outcome != OutcomeDone {
+		t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
+	}
+	if len(r.side.shotOf) != 1 || r.side.shotOf[0] != "r2" {
+		t.Fatalf("screenshots of %q, want r2 alone", r.side.shotOf)
+	}
+	if got := vision.requests()[0].Messages[0].Parts[1].Text; !strings.Contains(got, `the screenshot shows only: button "Go"`) {
+		t.Errorf("the reader is not told what the screenshot is of: %q", got)
+	}
+	if got := lastResult(r.chat.moveRequests()[2]); !strings.Contains(got, "there is no element r99") {
+		t.Errorf("a ref nobody was shown: %q", got)
+	}
+}

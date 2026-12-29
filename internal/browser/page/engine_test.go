@@ -80,7 +80,7 @@ func TestCallsWithoutASessionAreRefused(t *testing.T) {
 	if !isCode(err, proto.ErrNoSession) || res.Code != proto.ErrNoSession || res.OK {
 		t.Errorf("Act = %+v, %v", res, err)
 	}
-	if _, err := e.Screenshot(t.Context(), "ghost"); !isCode(err, proto.ErrNoSession) {
+	if _, err := e.Screenshot(t.Context(), "ghost", proto.ScreenshotRequest{}); !isCode(err, proto.ErrNoSession) {
 		t.Errorf("Screenshot = %v", err)
 	}
 	if _, err := e.Content(t.Context(), "ghost"); !isCode(err, proto.ErrNoSession) {

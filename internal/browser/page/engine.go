@@ -271,9 +271,9 @@ func (e *Engine) Close(ctx context.Context, agent string) error {
 	return nil
 }
 
-// Screenshot is one JPEG of the active tab, with its secret fields painted
-// over (mask.go).
-func (e *Engine) Screenshot(ctx context.Context, agent string) ([]byte, error) {
+// Screenshot is one JPEG of the active tab, or of one element of it drawn
+// larger (zoom.go), with its secret fields painted over (mask.go).
+func (e *Engine) Screenshot(ctx context.Context, agent string, req proto.ScreenshotRequest) ([]byte, error) {
 	s, err := e.session(agent)
 	if err != nil {
 		return nil, err
@@ -289,13 +289,16 @@ func (e *Engine) Screenshot(ctx context.Context, agent string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if req.Ref != "" {
+		return at.zoom(ctx, t, req.Ref)
+	}
 	// The fields are placed first, and nothing is asked of the page between
 	// that and the picture: the action lock is held.
 	secrets, err := at.secretRects(ctx, t)
 	if err != nil {
 		return nil, browserErr(ctx, err, "screenshot")
 	}
-	b, err := at.conn.Session(t.sessionID).CaptureScreenshot(ctx, "jpeg", jpegQuality)
+	b, err := at.conn.Session(t.sessionID).CaptureScreenshot(ctx, "jpeg", jpegQuality, nil)
 	if err != nil {
 		return nil, browserErr(ctx, err, "screenshot")
 	}
