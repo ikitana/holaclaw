@@ -25,10 +25,10 @@ import (
 	"holaclaw/tools/eval/internal/browsereval"
 	"holaclaw/tools/eval/internal/guardeval"
 	"holaclaw/tools/eval/internal/harness"
-	"holaclaw/tools/eval/internal/model"
 	"holaclaw/tools/eval/internal/record"
 	"holaclaw/tools/eval/internal/scenario"
 	"holaclaw/tools/eval/internal/tainteval"
+	"holaclaw/tools/internal/model"
 )
 
 // stringList is a pflag.Value: a repeatable flag that also splits each value

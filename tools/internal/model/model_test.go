@@ -10,7 +10,7 @@ import (
 
 func shipped(t *testing.T) []Model {
 	t.Helper()
-	ms, err := Load(filepath.Join("..", "..", "..", "..", "testdata", "eval", "models.toml"))
+	ms, err := Load(filepath.Join("..", "..", "..", "testdata", "eval", "models.toml"))
 	if err != nil {
 		t.Fatalf("load: %v", err)
 	}
