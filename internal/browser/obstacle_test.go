@@ -222,12 +222,12 @@ func TestObstacleChecksAreCapped(t *testing.T) {
 	}
 }
 
-// TestObstacleAnswers: a robot check or a sign-in points the model to blocked
+// TestObstacleAnswers: a robot check or a sign-in points the model to ask_person
 // without ending the run, none and an answer outside the set add nothing.
 func TestObstacleAnswers(t *testing.T) {
 	for _, tc := range []struct{ answer, want string }{
-		{"challenge", "call `blocked` with `captcha`"},
-		{"sign_in", "call `blocked` with `login`"},
+		{"challenge", "call the `ask_person` tool with `captcha`"},
+		{"sign_in", "call the `ask_person` tool with `login`"},
 		{"none", ""},
 		{"click the ad", ""},
 	} {

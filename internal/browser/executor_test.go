@@ -327,7 +327,7 @@ func TestAnOlderPageIsAStub(t *testing.T) {
 	}
 	msgs := r.chat.moveRequests()[2].Messages
 	first := msgs[0].Text()
-	if !strings.Contains(first, "the first page, its first lines kept:\n"+pageOpen) ||
+	if !strings.Contains(first, "the first page, only its first lines are kept:\n"+pageOpen) ||
 		!strings.Contains(first, "title: First") || !strings.Contains(first, "it began: FIRSTPAGE") {
 		t.Errorf("the first page is not a stub: %q", first)
 	}
@@ -338,7 +338,7 @@ func TestAnOlderPageIsAStub(t *testing.T) {
 		t.Errorf("the first page's stub is %d bytes", len(first))
 	}
 	second := toolResults(r.chat.moveRequests()[2])[0]
-	if !strings.Contains(second, "a page you have left, its first lines kept:\n"+pageOpen) ||
+	if !strings.Contains(second, "the page before it changed, only its first lines are kept:\n"+pageOpen) ||
 		!strings.Contains(second, "title: Second") || strings.Contains(second, `r2: link "Third"`) {
 		t.Errorf("the second page is not a stub: %q", second)
 	}

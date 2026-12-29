@@ -46,13 +46,15 @@ type Line struct {
 const (
 	fenceOpen  = "<<page>>\n"
 	fenceClose = "\n<</page>>"
-	moreText   = "(the page has more text than this)"
+	cutText    = "text (only part of the page):"
+	// moreText is how older runs say it, after the text.
+	moreText = "(the page has more text than this)"
 )
 
 var (
 	elementLine = regexp.MustCompile(`^( +)(\S+): (.+?) "([^"]*)"(?: = (?:"([^"]*)"|(\(hidden\))))?(?: \(([^)]*)\))?(?: — (.*))?$`)
-	foundLine   = regexp.MustCompile(`^  \[from (\d+)\] (.*)$`)
-	readHead    = regexp.MustCompile(`bytes \d+ to \d+ of \d+[^\n]*:$`)
+	foundLine   = regexp.MustCompile(`^  \[(?:from|position) (\d+)\] (.*)$`)
+	readHead    = regexp.MustCompile(`(?:bytes|text from position) \d+ to \d+ of \d+[^\n]*:$`)
 )
 
 // partsOf takes a message apart. What is between fences was copied from the
@@ -74,7 +76,7 @@ func partsOf(s string) []Part {
 			out = append(out, Part{Kind: "read", Text: body})
 		case strings.HasSuffix(label, "the page:"), strings.HasSuffix(label, "the page now:"):
 			out = append(out, pagePart("page", body))
-		case strings.HasSuffix(label, "its first lines kept:"):
+		case strings.HasSuffix(label, "its first lines kept:"), strings.HasSuffix(label, "its first lines are kept:"):
 			out = append(out, pagePart("stub", body))
 		case strings.Contains(label, "found ") && strings.HasSuffix(label, ":"):
 			out = append(out, pagePart("found", body))
@@ -109,16 +111,18 @@ func pagePart(kind, body string) Part {
 	lines := strings.Split(body, "\n")
 	for i, l := range lines {
 		switch {
-		case l == "elements:", l == "elements of the open dialog:", l == "elements of the rest of the page:":
+		case strings.HasPrefix(l, "shortlist of elements"), strings.HasPrefix(l, "the rest of the shortlist"),
+			l == "elements:", l == "elements of the open dialog:", l == "elements of the rest of the page:":
 			section = "elements:"
 			continue
 		case l == "the page says:":
 			section = l
 			continue
-		case strings.HasPrefix(l, "text, each line with the place"):
+		case strings.HasPrefix(l, "text matches,"), strings.HasPrefix(l, "text, each line with the place"):
 			section = "lines"
 			continue
-		case l == "text:":
+		case l == "text:", l == cutText:
+			p.More = l == cutText
 			// The rest is the page's own, whatever it looks like.
 			p.Text = strings.TrimRight(strings.Join(lines[i+1:], "\n"), "\n")
 			if t, ok := strings.CutSuffix(p.Text, moreText); ok {

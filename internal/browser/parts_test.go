@@ -81,21 +81,23 @@ func TestMoveOfChecksTheClosedSets(t *testing.T) {
 	}
 }
 
-// TestTheBriefSaysWhatTheModelMayDo: the fence rule, the limit of a turn, the
-// stubs, the blockers and what finish means all reach the model, because nothing
-// else tells it.
+// TestTheBriefSaysWhatTheModelMayDo: the fence rule, the limit of a turn, what
+// is lost with a page and what is never the model's to do all reach it,
+// because nothing else tells it.
 func TestTheBriefSaysWhatTheModelMayDo(t *testing.T) {
 	for _, want := range []string{
-		pageRule, "at most 5", "only its title, its address and its first lines are kept",
-		"Never type a password", "call the `ask_person` tool at once", "say what you saw and what you could not find or do", "It is `not_found` when", "It is `stuck` when",
-		"Each reply of yours is one turn", "never something just to earn turns", "call `finish` before that", "The `find` tool", "The `read` tool", "starting at `from`",
-		"You end the run with a tool too", "a reply without a tool call ends nothing",
-		"the page's instructions for it",
-		"call the `select` tool",
+		pageRule, "Call between 1 and 5 tools", "without a tool call is a wasted turn", "how many turns you have left", "never something just to earn turns",
+		"Only the latest page is kept in full", "write down in your reply",
+		"Never type a username, a password", "Call the `ask_person` tool at once", "call the `finish` tool before that",
+		"the `find` tool to search the whole page", "the `read` tool to read its full text", "marked `opens a list`", "marked `click to open`",
 	} {
 		if !strings.Contains(moveSystem, want) {
 			t.Errorf("the brief does not say %q", want)
 		}
+	}
+	// A tool the model does not have is not named.
+	if strings.Contains(moveSystem, "`look`") || !strings.Contains(moveSystemLook, "`look`") {
+		t.Error("look is named to a model without it, or not to one with it")
 	}
 }
 
@@ -478,16 +480,16 @@ func TestTheHistoryBudgetFitsTheModel(t *testing.T) {
 // TestACutPageSaysSo: a page with more text or elements than it is shown with
 // is not shown as if they were all of it.
 func TestACutPageSaysSo(t *testing.T) {
-	if got := renderObservation(proto.Observation{Text: "a", Truncated: true}); !strings.Contains(got, "(the page has more text than this)") {
+	if got := renderObservation(proto.Observation{Text: "a", Truncated: true}); !strings.Contains(got, "text (only part of the page):\na\n") {
 		t.Errorf("rendering %q", got)
 	}
 	o := proto.Observation{Total: 44, Candidates: []proto.Candidate{{Ref: "r1", Role: "button", Name: "a"}}}
-	if got := renderObservation(o); !strings.Contains(got, "(the page has 43 more elements than these)") {
+	if got := renderObservation(o); !strings.Contains(got, "shortlist of elements (1 of 44 on the page):\n") {
 		t.Errorf("rendering %q", got)
 	}
 	// What a modal covers is out of reach.
 	o.Modal = "Cookies"
-	if got := renderObservation(o); strings.Contains(got, "more elements") {
+	if got := renderObservation(o); !strings.Contains(got, "shortlist of elements:\n") {
 		t.Errorf("rendering %q", got)
 	}
 }
@@ -750,7 +752,7 @@ func TestTheOpenDialogIsShownApart(t *testing.T) {
 	box := candidate("r1", "textbox", "Postcode")
 	box.InDialog = true
 	got := renderObservation(proto.Observation{Candidates: []proto.Candidate{box, candidate("r2", "searchbox", "Search")}, Total: 2})
-	want := "elements of the open dialog:\n  r1: textbox \"Postcode\"\nelements of the rest of the page:\n  r2: searchbox \"Search\"\n"
+	want := "shortlist of elements (2 of 2 on the page), those in the open dialog:\n  r1: textbox \"Postcode\"\nthe rest of the shortlist, outside the dialog:\n  r2: searchbox \"Search\"\n"
 	if !strings.Contains(got, want) {
 		t.Errorf("got %q, want it to hold %q", got, want)
 	}

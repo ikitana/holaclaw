@@ -67,6 +67,25 @@ elements:
 	}
 }
 
+// The lab keeps older runs, and the loop has written its pages in other words.
+func TestPartsOfBothWordings(t *testing.T) {
+	for _, s := range []string{
+		"the page:\n<<page>>\nelements of the open dialog:\n  g1r1: button \"A\"\nelements of the rest of the page:\n  g1r2: button \"B\"\n(the page has 9 more elements than these)\ntext:\nhi\n(the page has more text than this)\n\n<</page>>",
+		"the page:\n<<page>>\nshortlist of elements (2 of 11 on the page), those in the open dialog:\n  g1r1: button \"A\"\nthe rest of the shortlist, outside the dialog:\n  g1r2: button \"B\"\ntext (only part of the page):\nhi\n\n<</page>>",
+	} {
+		got := partsOf(s)
+		if len(got) != 2 || len(got[1].Elements) != 2 || got[1].Text != "hi" || !got[1].More || len(got[1].Other) != 0 {
+			t.Errorf("partsOf(%q) = %+v", s, got)
+		}
+	}
+	for _, s := range []string{"found 0 element(s) and 1 line(s) of text:\n<<page>>\ntext, each line with the place `read` starts it from:\n  [from 7] hi\n\n<</page>>",
+		"found 0 element(s) and 1 line(s) of text:\n<<page>>\ntext matches, each with its position:\n  [position 7] hi\n\n<</page>>"} {
+		if got := partsOf(s); len(got) != 2 || !reflect.DeepEqual(got[1].Lines, []Line{{From: 7, Text: "hi"}}) {
+			t.Errorf("partsOf(%q) = %+v", s, got)
+		}
+	}
+}
+
 // shop is a page with something of everything the loop writes about one.
 type shop struct {
 	*fakeBrowser
