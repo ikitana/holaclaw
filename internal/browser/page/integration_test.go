@@ -335,6 +335,14 @@ func testServer(t *testing.T) *httptest.Server {
 			_, port, _ := net.SplitHostPort(r.Host)
 			html(w, secretsHTML("http://localhost:"+port))
 		})
+		mux.HandleFunc("/other-frames", func(w http.ResponseWriter, r *http.Request) {
+			_, port, _ := net.SplitHostPort(r.Host)
+			html(w, `<!doctype html><html><head><title>frames</title></head><body><iframe src="http://localhost:`+port+`/other-frame"></iframe></body></html>`)
+		})
+		mux.HandleFunc("/other-frame", func(w http.ResponseWriter, r *http.Request) {
+			_, port, _ := net.SplitHostPort(r.Host)
+			html(w, `<!doctype html><html><body><iframe src="http://127.0.0.1:`+port+`/other"></iframe></body></html>`)
+		})
 		mux.HandleFunc("/dialog",func(w http.ResponseWriter, _ *http.Request) { html(w, dialogHTML) })
 		mux.HandleFunc("/tick", func(w http.ResponseWriter, _ *http.Request) { html(w, tickHTML) })
 		mux.HandleFunc("/toggles", func(w http.ResponseWriter, _ *http.Request) { html(w, togglesHTML) })
@@ -943,6 +951,44 @@ func TestIntegrationScreenshot(t *testing.T) {
 	}
 	if len(img) < 1000 || img[0] != 0xFF || img[1] != 0xD8 {
 		t.Fatalf("screenshot is %d bytes and does not start with a JPEG marker", len(img))
+	}
+}
+
+// The frames of a page that was left are gone with it, one inside another
+// included: a screenshot of the next page does not look for them.
+func TestIntegrationScreenshotAfterFramesAreGone(t *testing.T) {
+	e := open(t, "gone", "127.0.0.1", "localhost")
+	goTo(t, e, "gone", "/other-frames")
+	s, err := e.session("gone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	at := s.at
+	s.mu.Unlock()
+	// frames waits for the tab to know n of them.
+	frames := func(n int) {
+		t.Helper()
+		got := -1
+		for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			tb, err := at.activeTab()
+			if err != nil {
+				t.Fatal(err)
+			}
+			at.mu.Lock()
+			got = len(tb.frames)
+			at.mu.Unlock()
+			if got == n {
+				return
+			}
+		}
+		t.Fatalf("the tab knows %d frames, want %d", got, n)
+	}
+	frames(2)
+	goTo(t, e, "gone", "/form")
+	frames(0)
+	if _, err := e.Screenshot(ctxT(t), "gone"); err != nil {
+		t.Fatalf("Screenshot: %v", err)
 	}
 }
 
