@@ -657,6 +657,9 @@ type tab struct {
 	// session id: they carry candidates of their own and enforce the
 	// allow-list on their own documents.
 	frames map[string]string
+	// within is the session each of them was attached from: the tab's or
+	// another frame's.
+	within map[string]string
 
 	waiters []chan string // lifecycle names, for settle waits
 }
@@ -835,6 +838,7 @@ func (a *attachment) setupPage(ctx context.Context, ev cdp.AttachedToTargetEvent
 		url:       info.URL,
 		title:     info.Title,
 		frames:    map[string]string{},
+		within:    map[string]string{},
 	}
 	a.tabs[info.TargetID] = t
 	a.order = append(a.order, info.TargetID)
@@ -851,14 +855,13 @@ func (a *attachment) setupPage(ctx context.Context, ev cdp.AttachedToTargetEvent
 	if err := sess.SetLifecycleEventsEnabled(ctx, true); err != nil {
 		return err
 	}
+	// Before what it subscribes to is turned on: a request or a frame that is
+	// paused while nobody listens stays paused, and its page never loads.
+	a.subscribePage(sess, t)
 	if err := sess.FetchEnable(ctx, documentPatterns); err != nil {
 		return err
 	}
-	if err := sess.SetAutoAttach(ctx, true, true); err != nil {
-		return err
-	}
-	a.subscribePage(sess, t)
-	return nil
+	return sess.SetAutoAttach(ctx, true, true)
 }
 
 // setupFrame attaches an out-of-process iframe to its tab: it is a document of
@@ -878,18 +881,14 @@ func (a *attachment) setupFrame(ctx context.Context, parent string, ev cdp.Attac
 	}
 	if owner != nil {
 		owner.frames[ev.SessionID] = ev.TargetInfo.TargetID
+		owner.within[ev.SessionID] = parent
 	}
 	a.mu.Unlock()
 	if owner == nil {
 		return nil
 	}
 	sess := a.conn.Session(ev.SessionID)
-	if err := sess.FetchEnable(ctx, documentPatterns); err != nil {
-		return err
-	}
-	if err := sess.SetAutoAttach(ctx, true, true); err != nil {
-		return err
-	}
+	// First, as for a page.
 	a.addCancels(
 		cdp.On(sess, cdp.EventRequestPaused, func(ev cdp.RequestPausedEvent) {
 			a.onRequestPaused(sess, owner, ev)
@@ -897,8 +896,17 @@ func (a *attachment) setupFrame(ctx context.Context, parent string, ev cdp.Attac
 		cdp.On(sess, cdp.EventAttachedToTarget, func(child cdp.AttachedToTargetEvent) {
 			a.onAttached(sess.ID(), child)
 		}),
+		cdp.On(sess, cdp.EventDetachedFromTarget, func(child cdp.DetachedFromTargetEvent) {
+			a.onDetached(child.SessionID)
+		}),
 	)
-	return nil
+	if err := sess.FetchEnable(ctx, documentPatterns); err != nil {
+		// It may be gone already, and its detachment handled before it was
+		// known: each kind of event has a queue of its own.
+		a.onDetached(ev.SessionID)
+		return err
+	}
+	return sess.SetAutoAttach(ctx, true, true)
 }
 
 // subscribePage registers the per-tab handlers.
@@ -936,6 +944,11 @@ func (a *attachment) subscribePage(sess *cdp.Session, t *tab) {
 		cdp.On(sess, cdp.EventAttachedToTarget, func(child cdp.AttachedToTargetEvent) {
 			a.onAttached(sess.ID(), child)
 		}),
+		// A target is told gone to the session that attached it: a frame's
+		// never reaches the browser's own.
+		cdp.On(sess, cdp.EventDetachedFromTarget, func(child cdp.DetachedFromTargetEvent) {
+			a.onDetached(child.SessionID)
+		}),
 	)
 }
 
@@ -970,7 +983,19 @@ func (a *attachment) onDetached(sessionID string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, t := range a.tabs {
-		delete(t.frames, sessionID)
+		t.dropFrame(sessionID)
+	}
+}
+
+// dropFrame forgets a frame and the ones inside it, which the browser does not
+// tell one by one. The caller holds the attachment's mu.
+func (t *tab) dropFrame(sessionID string) {
+	delete(t.frames, sessionID)
+	delete(t.within, sessionID)
+	for child, parent := range t.within {
+		if parent == sessionID {
+			t.dropFrame(child)
+		}
 	}
 }
 
