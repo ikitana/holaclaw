@@ -376,6 +376,27 @@ func TestUnnamedControlNames(t *testing.T) {
 	}
 }
 
+// A page may keep a stylesheet or a script inside the very element it writes
+// in. Neither is something the page says.
+func TestCodeInsideAnElementIsNotItsText(t *testing.T) {
+	b := newDOM()
+	body := b.el(-1, "body")
+	says := b.el(body, "div", "aria-live", "polite")
+	b.text(b.el(says, "span"), "NEW")
+	b.text(b.el(says, "style"), ".badge{display: none;}")
+	b.text(b.el(says, "script"), "track('badge')")
+	b.text(b.el(says, "noscript"), "<img src=pixel>")
+	b.text(says, "Gravity Zero")
+	only := b.el(body, "div", "role", "alert")
+	b.text(b.el(only, "style"), ".alert{color: red;}")
+
+	snap, boxes := b.build()
+	got := scanDOM(snap, boxes, nil).alerts(boxes)
+	if len(got) != 1 || got[0].text != "NEW Gravity Zero" {
+		t.Errorf("alerts = %+v, want the words alone", got)
+	}
+}
+
 // What a page draws a hand over and says nothing else about: the day cells of a
 // calendar whose clicks its container handles have no role, no handler of their
 // own and no tabindex, and the cursor is all there is to go on. Only the

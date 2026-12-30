@@ -799,14 +799,19 @@ func (d *docReader) innerText(i int) string {
 // innerTextTo is the text under a node, stopping at limit bytes. The node
 // table is a pre-order traversal, so a node's descendants are the run that
 // follows it while the parents stay inside it; the walk is bounded in nodes
-// and in bytes, since nothing read here travels uncapped.
+// and in bytes, since nothing read here travels uncapped. A stylesheet or a
+// script inside the node is code, which no reader of the page ever sees.
 func (d *docReader) innerTextTo(i, limit int) string {
 	var b strings.Builder
 	for k, seen := i+1, 0; k < d.n && seen < maxInnerTextNodes; k, seen = k+1, seen+1 {
-		if p := d.parentRaw(k); p < i {
+		p := d.parentRaw(k)
+		if p < i {
 			break
 		}
 		if k >= len(d.doc.Nodes.NodeType) || d.doc.Nodes.NodeType[k] != nodeText {
+			continue
+		}
+		if t := d.tags[p]; t == "style" || t == "script" || t == "noscript" {
 			continue
 		}
 		s := strings.TrimSpace(d.str(d.nodeValue(k)))
