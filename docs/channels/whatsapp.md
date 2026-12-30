@@ -193,6 +193,7 @@ senders carry more than one alias, Google Chat's user id and email among them.
 | Order | The websocket delivers in order per chat. The session debounce absorbs bursts. |
 | Sender | §4. Aliases come from `Info.Sender`, plus `Info.SenderAlt` only when the sender is LID-addressed (otherwise whatsmeow filled it from its LID map). |
 | Mentioned | The bot's phone JID or LID is in `ContextInfo.MentionedJID`, or the message quotes one of the bot's messages. The bot's own `@<number>` token is stripped from the text. |
+| Quote in | A message that quotes another carries `<chat JID>/<quoted id>` as `Envelope.ReplyToMsgID`. Core makes it the message's `reply_to` when it is one the bot sent in that conversation. |
 | Join a group | `JoinedGroup` raises `OnJoined` with the group JID and the adder's aliases, when the event names one. The gate decides, the same as Telegram and Google Chat. |
 | Text in | `conversation`, `extendedTextMessage.text` and media captions. Ephemeral and view-once wrappers are unwrapped. |
 | Files in | Image, video, audio (voice notes included), document and sticker go through `Download`, capped like Telegram, into a blob. View-once media is not downloaded; a stub says it was not shown. Location and contact cards become a one-line text stub. |

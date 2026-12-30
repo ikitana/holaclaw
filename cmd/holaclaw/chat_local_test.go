@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"holaclaw/internal/app"
+	"holaclaw/internal/event"
 	"holaclaw/internal/provider"
+	"holaclaw/internal/store"
 	"holaclaw/internal/testmodel"
 )
 
@@ -188,6 +192,51 @@ func TestChatLocalResumeAndContinue(t *testing.T) {
 	// The first conversation was used last, so that is where --continue goes.
 	if got := reqs[3].Text(); !strings.Contains(got, "back to the first one") {
 		t.Errorf("--continue did not resume the most recent conversation:\n%s", got)
+	}
+}
+
+// A task's result is in the store's transcript, in the user role, but nobody
+// said it: a resumed conversation does not show it, and it is not the line a
+// conversation is listed by.
+func TestChatLocalLeavesOutTaskResults(t *testing.T) {
+	ctx := context.Background()
+	a, err := app.Open(ctx, localConfig(t, "", ""))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+	sess, _, err := a.Store.EnsureSession(ctx, store.Session{
+		Key: "main/holaclaw/c1", Agent: "main", Kind: store.SessionChat,
+		Origin: event.Origin{Channel: event.ChannelHolaclaw, Conversation: "c1", ConversationKind: event.ConversationDM},
+	})
+	if err != nil {
+		t.Fatalf("ensure session: %v", err)
+	}
+	for _, m := range []event.Message{
+		{Role: event.RoleUser, Text: "3 unread", Task: &event.TaskResult{ID: "t1", Name: "digest"}},
+		{Role: event.RoleAssistant, Text: "your digest ran"},
+		{Role: event.RoleUser, Text: "thanks"},
+		{Role: event.RoleAssistant, Text: "4 unread", Task: &event.TaskResult{ID: "t1", Name: "digest"}},
+	} {
+		m.Schema, m.ID, m.SessionID, m.TraceID, m.CreatedAt = event.SchemaVersion, event.NewID(), sess.ID, event.NewID(), time.Now().UTC()
+		if _, err := a.Store.AppendMessage(ctx, m, false); err != nil {
+			t.Fatalf("append: %v", err)
+		}
+	}
+
+	hist, err := (&localEngine{a: a, sess: sess}).history(ctx)
+	if err != nil {
+		t.Fatalf("history: %v", err)
+	}
+	if len(hist) != 3 || hist[0].text != "your digest ran" || hist[1].text != "thanks" || hist[2].text != "4 unread" {
+		t.Errorf("history = %+v, want the reply, what the user wrote and the task's reply as an assistant message", hist)
+	}
+	convs, err := localConversations(ctx, a.Store, "main")
+	if err != nil || len(convs) != 1 {
+		t.Fatalf("conversations = %+v, %v", convs, err)
+	}
+	if got := convs[0].first(); got != "thanks" {
+		t.Errorf("first message = %q, want what the user wrote", got)
 	}
 }
 

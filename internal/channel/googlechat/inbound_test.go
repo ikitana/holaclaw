@@ -298,3 +298,19 @@ func TestDuplicateAcked(t *testing.T) {
 		t.Fatalf("calls=%d acks=%d, want 1 and 1", calls, len(f.records("ack")))
 	}
 }
+
+// A message that quotes another names it: a message name is the id Send
+// returns. The router finds the message.
+func TestQuoteNamesItsTarget(t *testing.T) {
+	f := newFake(t)
+	a, _ := newAdapter(t, f, nil)
+	quote := one(t, deliver(t, a, msgEvent("spaces/D1", "DIRECT_MESSAGE", "m2", t0, "does this fix it?", func(m map[string]any) {
+		m["quotedMessageMetadata"] = map[string]any{"name": "spaces/D1/messages/m1", "lastUpdateTime": "2026-01-01T00:00:00Z"}
+	})))
+	if quote.ReplyToMsgID != "spaces/D1/messages/m1" {
+		t.Fatalf("reply target = %q", quote.ReplyToMsgID)
+	}
+	if plain := one(t, deliver(t, a, msgEvent("spaces/D1", "DIRECT_MESSAGE", "m3", t0, "hello", nil))); plain.ReplyToMsgID != "" {
+		t.Fatalf("reply target = %q without a quote", plain.ReplyToMsgID)
+	}
+}

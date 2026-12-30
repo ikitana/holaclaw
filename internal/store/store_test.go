@@ -667,6 +667,108 @@ func TestRequeueLastUser(t *testing.T) {
 	}
 }
 
+// A task's reply that waits in the mailbox is no answer to the message the
+// crashed turn was answering: that message is requeued all the same.
+func TestRequeueLastUserSkipsWhatWaits(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	sess, _, err := s.EnsureSession(ctx, Session{ID: event.NewID(), Key: "a/cli/dm/y", Agent: "a", Kind: SessionChat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(role event.Role, text string, pending bool) event.Message {
+		t.Helper()
+		m := event.Message{Schema: 1, ID: event.NewID(), SessionID: sess.ID, TraceID: event.NewID(), Role: role, Text: text, CreatedAt: time.Now()}
+		if _, err := s.AppendMessage(ctx, m, pending); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	asked := add(event.RoleUser, "what is new?", false)
+	reply := add(event.RoleAssistant, "the news", true)
+	if ok, err := s.RequeueLastUser(ctx, sess.ID); err != nil || !ok {
+		t.Fatalf("the unanswered message was not requeued behind a waiting reply: %v %v", ok, err)
+	}
+	// Both wait now. The reply is older than nothing here, and still comes
+	// first: the question has to end the transcript for a turn to answer it.
+	pending, err := s.TakePending(ctx, sess.ID, false)
+	if err != nil || len(pending) != 2 || pending[0].ID != reply.ID || pending[1].ID != asked.ID {
+		t.Fatalf("pending = %+v, %v; want the reply and then the question", pending, err)
+	}
+	hist, err := s.ListMessages(ctx, sess.ID, "", 0)
+	if err != nil || len(hist) != 2 || hist[0].ID != reply.ID || hist[1].ID != asked.ID {
+		t.Fatalf("transcript = %+v, %v; want the reply and then the question", hist, err)
+	}
+}
+
+// A task's reply in the mailbox takes its place before the messages that
+// wait with it, even the ones that arrived first: a turn answers those, and
+// its prompt must not end on an assistant message.
+func TestTakePendingPlacesRepliesFirst(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	sess, _, err := s.EnsureSession(ctx, Session{ID: event.NewID(), Key: "a/tg/room/r", Agent: "a", Kind: SessionChat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(role event.Role, text string, mentioned bool) event.Message {
+		t.Helper()
+		m := event.Message{Schema: 1, ID: event.NewID(), SessionID: sess.ID, TraceID: event.NewID(), Role: role, Text: text, Mentioned: mentioned, CreatedAt: time.Now()}
+		if _, err := s.AppendMessage(ctx, m, true); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	texts := func(msgs []event.Message) string {
+		var out []string
+		for _, m := range msgs {
+			out = append(out, m.Text)
+		}
+		return strings.Join(out, ", ")
+	}
+	add(event.RoleUser, "q1", true)
+	add(event.RoleAssistant, "news 1", false)
+	add(event.RoleUser, "q2", true)
+	add(event.RoleAssistant, "news 2", false)
+
+	// Per mention, as in a room: both replies and the first request.
+	got, err := s.TakePending(ctx, sess.ID, true)
+	if err != nil || texts(got) != "news 1, news 2, q1" {
+		t.Fatalf("first take = %q, %v", texts(got), err)
+	}
+	if got, err = s.TakePending(ctx, sess.ID, true); err != nil || texts(got) != "q2" {
+		t.Fatalf("second take = %q, %v", texts(got), err)
+	}
+	hist, err := s.ListMessages(ctx, sess.ID, "", 0)
+	if err != nil || texts(hist) != "news 1, news 2, q1, q2" {
+		t.Fatalf("transcript = %q, %v", texts(hist), err)
+	}
+}
+
+func TestTouchSession(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	sess, _, err := s.EnsureSession(ctx, Session{ID: event.NewID(), Key: "a/cli/dm/z", Agent: "a", Kind: SessionChat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour).UnixMilli()
+	if _, err := s.exec(ctx, `UPDATE sessions SET updated_at = ? WHERE id = ?`, old, string(sess.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TouchSession(ctx, sess.ID); err != nil {
+		t.Fatalf("touch: %v", err)
+	}
+	got, err := s.GetSession(ctx, sess.ID)
+	if err != nil || time.Since(got.UpdatedAt) > time.Minute {
+		t.Fatalf("updated_at = %v, %v; want now", got.UpdatedAt, err)
+	}
+	// A session that is not there is nothing to move.
+	if err := s.TouchSession(ctx, event.NewID()); err != nil {
+		t.Fatalf("touch of no session: %v", err)
+	}
+}
+
 func TestSetDerived(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)

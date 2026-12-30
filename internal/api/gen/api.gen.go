@@ -1713,7 +1713,7 @@ type Message struct {
 	TaintScore *float32 `json:"taint_score,omitempty"`
 	Tainted    *bool    `json:"tainted,omitempty"`
 
-	// Task Set on the user-role message that carries a task run's reply into the chat the task reports to. Nobody wrote that message.
+	// Task Set on the assistant message that is the reply of a task's run, in the chat the task reports to. It names the task.
 	Task       *TaskResult `json:"task,omitempty"`
 	Text       *string     `json:"text,omitempty"`
 	ToolCallId *string     `json:"tool_call_id,omitempty"`
@@ -2066,7 +2066,7 @@ type Task struct {
 // TaskStatus defines model for Task.Status.
 type TaskStatus string
 
-// TaskResult Set on the user-role message that carries a task run's reply into the chat the task reports to. Nobody wrote that message.
+// TaskResult Set on the assistant message that is the reply of a task's run, in the chat the task reports to. It names the task.
 type TaskResult struct {
 	Id   string  `json:"id"`
 	Name *string `json:"name,omitempty"`

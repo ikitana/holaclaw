@@ -68,6 +68,7 @@ type tgMessage struct {
 	Text            string     `json:"text,omitempty"`
 	Entities        []tgEntity `json:"entities,omitempty"`
 	Voice           *tgFileRef `json:"voice,omitempty"`
+	ReplyToMessage  *tgMessage `json:"reply_to_message,omitempty"`
 }
 
 type tgCallback struct {

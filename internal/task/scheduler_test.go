@@ -324,32 +324,33 @@ func TestOnRunFinishedDeliversToTheOriginSession(t *testing.T) {
 	run := f.runs.all()[0]
 
 	// The run read something from outside: its reply carries the taint.
-	reply := event.Message{Role: event.RoleAssistant, Text: "all clear", Tainted: true, TaintScore: 0.4}
+	file := event.Attachment{BlobID: "b1", Name: "digest.txt", MIME: "text/plain"}
+	reply := event.Message{
+		Role: event.RoleAssistant, Text: "all clear", Attachments: []event.Attachment{file},
+		Tainted: true, TaintScore: 0.4,
+	}
 	if err := f.svc.OnRunFinished(t.Context(), run.Session, run.Message.TraceID, reply, nil); err != nil {
 		t.Fatalf("OnRunFinished: %v", err)
 	}
 	subs := f.runs.all()
 	if len(subs) != 2 {
-		t.Fatalf("%d submissions, want the run and its result", len(subs))
+		t.Fatalf("%d submissions, want the run and its reply", len(subs))
 	}
-	// The result is data for the origin session's next turn, not a finished
-	// reply: no label in the text, and nothing written as the assistant.
+	// The reply is the chat's to say as it is: an assistant message of its
+	// own, with nothing for a turn to answer.
 	got := subs[1]
 	if got.Session.ID != chat.ID || got.Message.SessionID != chat.ID {
 		t.Fatalf("delivered to %s, want the origin session %s", got.Session.ID, chat.ID)
 	}
 	m := got.Message
-	if m.Role != event.RoleUser || m.Text != "all clear" {
-		t.Fatalf("result message = %s %q", m.Role, m.Text)
+	if m.Role != event.RoleAssistant || m.Text != "all clear" || m.Task == nil || m.Task.ID != task.ID || m.Task.Name != "digest" {
+		t.Fatalf("delivered message = %s %q task %+v", m.Role, m.Text, m.Task)
 	}
-	if m.Task == nil || m.Task.ID != task.ID || m.Task.Name != "digest" {
-		t.Fatalf("task = %+v, want %s (digest)", m.Task, task.ID)
-	}
-	if m.UserID != "" || !m.Mentioned {
-		t.Fatalf("user %q mentioned %v; want the session's own user and a turn of its own", m.UserID, m.Mentioned)
+	if m.ID == "" || m.ID == reply.ID || len(m.Attachments) != 1 || m.Attachments[0] != file {
+		t.Fatalf("message %q attachments %+v; want a message of the chat with the reply's file", m.ID, m.Attachments)
 	}
 	if !m.Tainted || m.TaintScore != 0.4 {
-		t.Fatalf("tainted %v score %v; the run's taint must follow its result", m.Tainted, m.TaintScore)
+		t.Fatalf("tainted %v score %v; the run's taint must follow its reply", m.Tainted, m.TaintScore)
 	}
 	if m.TraceID != run.Message.TraceID {
 		t.Fatalf("trace = %q, want the run's", m.TraceID)
@@ -423,6 +424,14 @@ func TestOnRunFinishedEmptyReplyAndSubmitFailure(t *testing.T) {
 	}
 	if n := f.runs.count(); n != 1 {
 		t.Fatalf("%d submissions, want the run alone", n)
+	}
+	// A reply that is only a file is still a reply.
+	if err := f.svc.OnRunFinished(t.Context(), run.Session, run.Message.TraceID,
+		event.Message{Attachments: []event.Attachment{{BlobID: "b1"}}}, nil); err != nil {
+		t.Fatalf("OnRunFinished: %v", err)
+	}
+	if n := f.runs.count(); n != 2 {
+		t.Fatalf("%d submissions, want the run and the file", n)
 	}
 
 	f.runs.mu.Lock()

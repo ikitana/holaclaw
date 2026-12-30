@@ -61,6 +61,8 @@ Who may talk to the agent, and with what role: [identity.md](../identity.md).
   runs, and backs off after a failure.
 - **Forum topics** are threads: each topic is its own session, and the reply
   goes to the same topic (`message_thread_id`).
+- **A reply to a message of the bot** tells the agent which message you are
+  answering: it sees a quote of it.
 - **Approvals** are inline keyboard buttons, with a short id in
   `callback_data`, which Telegram caps at 64 bytes. The presser comes from
   the callback query, never from the payload, and must be one of the

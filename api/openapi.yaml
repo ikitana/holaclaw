@@ -1656,7 +1656,7 @@ components:
         created_at: { type: string, format: date-time }
     TaskResult:
       type: object
-      description: Set on the user-role message that carries a task run's reply into the chat the task reports to. Nobody wrote that message.
+      description: Set on the assistant message that is the reply of a task's run, in the chat the task reports to. It names the task.
       required: [id]
       properties:
         id: { type: string }

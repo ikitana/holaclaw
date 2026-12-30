@@ -107,20 +107,21 @@ func buildRequest(req provider.Request) wireRequest {
 	// Chat completions takes images only in user messages, so the images of a
 	// tool result follow it in one. They wait for the last result of the
 	// assistant's calls: nothing may sit between a call and its results.
-	var shown []wireMessage
+	var msgs, shown []provider.Message
 	for _, m := range req.Messages {
 		if m.Role != provider.RoleTool {
-			w.Messages = append(w.Messages, shown...)
+			msgs = append(msgs, shown...)
 			shown = nil
 		}
-		w.Messages = append(w.Messages, buildMessage(m))
-		if m.Role == provider.RoleTool {
-			if _, parts, hasImage := splitParts(imageParts(m)); hasImage {
-				shown = append(shown, wireMessage{Role: string(provider.RoleUser), Content: parts})
-			}
+		msgs = append(msgs, m)
+		if m.Role == provider.RoleTool && hasImage(m.Parts) {
+			shown = append(shown, provider.Message{Role: provider.RoleUser, Parts: imageParts(m)})
 		}
 	}
-	w.Messages = append(w.Messages, shown...)
+	msgs = append(msgs, shown...)
+	for _, m := range alternate(msgs) {
+		w.Messages = append(w.Messages, buildMessage(m))
+	}
 	// Tools are only advertised to models that claim native tool calling.
 	if req.Model.Tools && len(req.Tools) > 0 {
 		for _, t := range req.Tools {
@@ -165,6 +166,67 @@ func buildMessage(m provider.Message) wireMessage {
 		w.Content = txt
 	}
 	return w
+}
+
+// alternate merges each run of user messages into one, and each run of
+// assistant messages too. A transcript has such runs: several people writing
+// in a room, or the reply of a task run arriving after the assistant's own.
+// The chat template of many local models refuses two messages of one role in
+// a row. Which model answers is not known here, so no request has them: a
+// server that accepts them loses nothing by getting one message.
+//
+// Why here, and not where the messages are stored or the prompt is built:
+//   - The transcript keeps every message as it was said. The API, the events
+//     and the channels show them one by one, and a merged row would show a
+//     task's reply as an edit of the assistant's last message.
+//   - The role of a message stays the true one. Storing a task's reply in
+//     the user role would alternate too, but the model would read it as
+//     something the person said, and a client would show it as sent by them.
+//   - The runs are only complete in buildRequest, which adds a user message
+//     for the images of a tool result.
+//   - The Responses API takes a list of items that no chat template reads,
+//     so its adapter needs none of this.
+//
+// The texts are joined by a blank line, so the model reads two paragraphs.
+// What shows where a message begins is the line the prompt builder opens it
+// with: its sender's name in a room, where people cannot forge one because
+// the builder rewrites any line of their text that looks like it
+// (agent.labelNeutralizer), and the task's name on a task's reply
+// (agent.taskResultHeader). The assistant's own messages have no such line,
+// and nothing says which message a person means by "this". Their reply does: a user message
+// that replies to one opens with a quote of it (agent.replyQuote), on a
+// channel too (session.Router).
+// An assistant message that calls tools ends its run: only its results may
+// follow it, and a text merged into it would hide a call left without them.
+// Nothing is cached past the end of the last message of a request, which is
+// where a run grows, so merging costs no prompt cache.
+func alternate(msgs []provider.Message) []provider.Message {
+	out := make([]provider.Message, 0, len(msgs))
+	for _, m := range msgs {
+		n := len(out)
+		if n == 0 || out[n-1].Role != m.Role || len(out[n-1].ToolCalls) > 0 ||
+			(m.Role != provider.RoleUser && m.Role != provider.RoleAssistant) {
+			out = append(out, m)
+			continue
+		}
+		// A copy: the parts of the request are not this function's to change.
+		parts := append([]provider.Part(nil), out[n-1].Parts...)
+		if k := len(parts); k > 0 && parts[k-1].Image == nil && len(m.Parts) > 0 && m.Parts[0].Image == nil {
+			parts[k-1].Text += "\n\n"
+		}
+		out[n-1].Parts = append(parts, m.Parts...)
+		out[n-1].ToolCalls = m.ToolCalls
+	}
+	return out
+}
+
+func hasImage(parts []provider.Part) bool {
+	for _, p := range parts {
+		if p.Image != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // imageParts is the content of the user message that carries the images of a

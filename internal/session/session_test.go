@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -516,6 +518,115 @@ func TestMessageMidRun(t *testing.T) {
 	}
 	if second.SessionID != sess.ID {
 		t.Fatal("session id not stamped on the turn input")
+	}
+}
+
+// An assistant message in the mailbox is the reply of a task run: it is
+// delivered as it is, with a reply event and no turn, and it waits for the
+// running turn to end so it never lands inside it.
+func TestMailboxReplyIsPostedWithoutATurn(t *testing.T) {
+	t.Parallel()
+	started, release := make(chan struct{}), make(chan struct{})
+	var h *harness
+	h = newHarness(t, func(ctx context.Context, in agent.TurnInput) (agent.TurnResult, error) {
+		last := in.History[len(in.History)-1].Text
+		if strings.HasPrefix(last, "hold") {
+			started <- struct{}{}
+			<-release
+		}
+		return h.reply(ctx, in, "answer to "+last), nil
+	})
+	sess := h.session("main/tg/dm/u1")
+	post := func(text string) event.Message {
+		t.Helper()
+		m := event.Message{ID: event.NewID(), TraceID: event.NewID(), Role: event.RoleAssistant, Text: text, CreatedAt: time.Now()}
+		if _, err := h.m.Submit(context.Background(), sess, m); err != nil {
+			t.Fatalf("submit: %v", err)
+		}
+		return m
+	}
+
+	h.submit(sess, "hold 1")
+	<-started
+	briefing := post("the news")
+	time.Sleep(20 * time.Millisecond)
+	if got := h.deliveries(); len(got) != 0 {
+		t.Fatalf("delivered %+v while a turn was running", got)
+	}
+	release <- struct{}{}
+	waitFor(t, "both deliveries", func() bool { return len(h.deliveries()) == 2 })
+	if got := h.deliveries(); got[0].Text != "answer to hold 1" || got[1].ID != briefing.ID || got[1].Text != "the news" {
+		t.Fatalf("deliveries = %+v, want the turn's answer and then the posted reply", got)
+	}
+	if n := h.turnCount(); n != 1 {
+		t.Fatalf("turns = %d, want none for the posted reply", n)
+	}
+	replies := h.ev.of(event.Reply)
+	if len(replies) != 1 || replies[0].MessageID != briefing.ID || replies[0].TraceID != briefing.TraceID || replies[0].SessionID != sess.ID {
+		t.Fatalf("reply events = %+v, want one for the posted reply in its own trace", replies)
+	}
+
+	// With a message waiting beside it, the reply goes out and a turn answers
+	// the message alone, with the reply before it in the history.
+	h.submit(sess, "hold 2")
+	<-started
+	second := post("more news")
+	h.submit(sess, "thanks")
+	release <- struct{}{}
+	waitFor(t, "the last turn", func() bool { return len(h.deliveries()) == 5 })
+	if got := h.deliveries(); got[3].ID != second.ID || got[4].Text != "answer to thanks" {
+		t.Fatalf("deliveries = %+v", got)
+	}
+	hist := h.turnAt(2).History
+	var texts []string
+	for _, m := range hist {
+		texts = append(texts, string(m.Role)+": "+m.Text)
+	}
+	want := []string{
+		"user: hold 1", "assistant: answer to hold 1", "assistant: the news",
+		"user: hold 2", "assistant: answer to hold 2", "assistant: more news", "user: thanks",
+	}
+	if !slices.Equal(texts, want) {
+		t.Fatalf("history = %q, want %q", texts, want)
+	}
+	if h.turnAt(2).TraceID != hist[len(hist)-1].TraceID {
+		t.Fatal("the turn's trace is not the trace of the message it answers")
+	}
+
+	// The same when the message came before the reply: the reply is placed
+	// first, so the message still ends the history and gets its answer.
+	h.submit(sess, "hold 3")
+	<-started
+	h.submit(sess, "and then?")
+	third := post("late news")
+	release <- struct{}{}
+	waitFor(t, "the turn after the late reply", func() bool { return len(h.deliveries()) == 8 })
+	if got := h.deliveries(); got[6].ID != third.ID || got[7].Text != "answer to and then?" {
+		t.Fatalf("deliveries = %+v, want the late reply and then the answer", got)
+	}
+	hist = h.turnAt(4).History
+	if n := len(hist); hist[n-2].ID != third.ID || hist[n-1].Text != "and then?" {
+		t.Fatalf("history ends with %q, %q; want the reply before the message", hist[n-2].Text, hist[n-1].Text)
+	}
+
+	// A reply posted on its own moves the session's updated_at though no
+	// turn runs: the chat a task wrote to is the latest one.
+	updated := func() time.Time {
+		t.Helper()
+		got, err := h.st.GetSession(context.Background(), sess.ID)
+		if err != nil {
+			t.Fatalf("get session: %v", err)
+		}
+		return got.UpdatedAt
+	}
+	waitFor(t, "the last turn to end", func() bool { return !h.m.Busy(sess.ID) })
+	before, turns := updated(), h.turnCount()
+	time.Sleep(10 * time.Millisecond)
+	post("good evening")
+	waitFor(t, "the reply posted on its own", func() bool { return len(h.deliveries()) == 9 })
+	waitFor(t, "updated_at to move", func() bool { return updated().After(before) })
+	if n := h.turnCount(); n != turns {
+		t.Fatalf("turns = %d, want %d: a posted reply starts none", n, turns)
 	}
 }
 

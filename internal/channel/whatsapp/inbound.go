@@ -196,7 +196,7 @@ func (a *Adapter) envelope(ctx context.Context, ev *events.Message, conv, key st
 	if ts.IsZero() {
 		ts = a.now()
 	}
-	return event.Envelope{
+	env := event.Envelope{
 		Schema: event.SchemaVersion,
 		Origin: event.Origin{
 			Channel: a.name, ChannelType: a.Type(),
@@ -210,6 +210,12 @@ func (a *Adapter) envelope(ctx context.Context, ev *events.Message, conv, key st
 		},
 		Received: a.now().UTC(),
 	}
+	// The quoted message, in the form of the ids Send returns: the router
+	// finds the message it is.
+	if id := contextOf(ev.Message).GetStanzaID(); id != "" {
+		env.ReplyToMsgID = conv + "/" + id
+	}
+	return env
 }
 
 // reactionEnvelope maps a ReactionMessage onto an Envelope with a reaction.

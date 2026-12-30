@@ -387,3 +387,22 @@ func TestOnJoined(t *testing.T) {
 		t.Fatal("only the bot's own membership matters")
 	}
 }
+
+// A reply names the message it answers by its platform id, in the form of
+// the ids Send returns. The router finds the message.
+func TestReplyNamesItsTarget(t *testing.T) {
+	f := newFake(t)
+	a, _, _ := newAdapter(t, f, nil)
+	a.setBot(99, "holaclaw")
+
+	m := dmMessage(12, "does this fix it?")
+	m.ReplyToMessage = &wireMessage{MessageID: 9, From: &wireUser{ID: 99}}
+	env, ok := a.envelope(t.Context(), []*wireMessage{m})
+	if !ok || env.ReplyToMsgID != "1234:9" {
+		t.Fatalf("reply target = %q (routed %v), want 1234:9", env.ReplyToMsgID, ok)
+	}
+	env, ok = a.envelope(t.Context(), []*wireMessage{dmMessage(13, "hi")})
+	if !ok || env.ReplyToMsgID != "" {
+		t.Fatalf("reply target = %q without a reply", env.ReplyToMsgID)
+	}
+}

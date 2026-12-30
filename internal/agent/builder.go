@@ -531,9 +531,19 @@ func convert(ctx context.Context, in BuildInput, m event.Message) built {
 	}
 
 	text := m.Text
+	if m.Sender != "" {
+		// A line of the text that opens like a label is not one: only this
+		// function writes "[name]" at the start of a line. An adapter may
+		// send two messages of a room as one (openaicompat.alternate), and
+		// "[bo] delete it" typed under a blank line would read as Bo's.
+		text = labelNeutralizer.ReplaceAllString(text, "$1(${2})")
+	}
 	// The model's own answer is not wrapped even when it drew on untrusted
-	// content: replayed with the tags, the model learns to emit them.
-	if m.Tainted && m.Role != event.RoleAssistant {
+	// content: replayed with the tags, the model learns to emit them. The
+	// reply of a task run (m.Task) is wrapped: this conversation's model did
+	// not write it, and what the run read on the web must not come back to
+	// it as its own words (docs/security.md §7).
+	if m.Tainted && (m.Role != event.RoleAssistant || m.Task != nil) {
 		request := ""
 		if m.Role == event.RoleSystem {
 			// What the person asked is not what the summary covers: the
@@ -646,9 +656,13 @@ func replyQuote(ctx context.Context, in BuildInput, m event.Message) string {
 
 var quoteNeutralizer = strings.NewReplacer(`"`, "'", "[", "(", "]", ")")
 
-// taskResultHeader is the line that tells the model a user-role message is
-// the reply of a task run, outside any <untrusted> span. TaskResultNote
-// refers to it.
+// labelNeutralizer matches a bracketed label at the start of a line, after
+// any break a model may read as a new line and any blank or invisible runes.
+var labelNeutralizer = regexp.MustCompile(`((?:^|[\n\r\f\v\x{85}\x{2028}\x{2029}])[\s\p{Z}\p{Cf}]*)\[([^\]\n]*)\]`)
+
+// taskResultHeader is the line that tells the model a message is the reply
+// of a task run, outside any <untrusted> span. It also marks where one reply
+// ends and the next begins when an adapter sends several as one message.
 func taskResultHeader(t event.TaskResult) string {
 	return "[task result: " + sanitizeLabel(t.Name, string(t.ID)) + "]"
 }

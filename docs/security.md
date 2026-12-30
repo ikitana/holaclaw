@@ -406,15 +406,17 @@ it. These are untrusted:
   owner sent;
 - what `files.read` reads from a file that `fetch` saved;
 - a recall summary of anything untrusted;
-- the result of a task whose run read anything untrusted, once it reaches
+- the reply of a task whose run read anything untrusted, once it reaches
   the chat ([tasks.md §5](tasks.md#5-delivery)).
 
 Untrusted text reaches the model inside `<untrusted>` … `</untrusted>`, with
 any such tag inside it defused, so content can't close its own delimiter.
 The mark follows it: a compaction summary or a recall row made from it stays
 wrapped ([context.md §4](context.md#4-compaction)). A reply derived from it is
-stored as tainted, but replayed unwrapped. When a user replies to it, its
-quote is wrapped ([context.md §2](context.md#2-building-a-prompt)). Other `files.read` results are
+stored as tainted, but replayed unwrapped: the model wrote it in that
+conversation. A task's reply is the exception. The chat's model did not write
+it, so it is replayed wrapped, under a line that names the task. When a user
+replies to a tainted reply, its quote is wrapped ([context.md §2](context.md#2-building-a-prompt)). Other `files.read` results are
 not marked: the workspace and the scratch folder are the agent's own. The
 output of `exec` is not marked either, even when the command reads an
 attachment.

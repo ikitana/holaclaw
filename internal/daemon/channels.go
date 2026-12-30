@@ -206,7 +206,7 @@ func (cs *channels) replyTo(ctx context.Context, o event.Origin, traceID event.I
 // inbound is the platform id of the message that started the turn, or "".
 // The session row keeps the origin of its first message, so the id comes
 // from the channel.received event of the turn's trace: always the triggering
-// envelope. A trace without one (a task result) has none.
+// envelope. A trace without one (a task's reply) has none.
 func (cs *channels) inbound(ctx context.Context, o event.Origin, traceID event.ID) string {
 	if traceID == "" {
 		return ""

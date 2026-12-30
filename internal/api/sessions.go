@@ -207,7 +207,10 @@ func (h *handlers) AbortSession(w http.ResponseWriter, r *http.Request, id gen.I
 	w.WriteHeader(http.StatusAccepted)
 }
 
-// ListMessages pages the transcript of a session.
+// ListMessages pages the transcript of a session: what was said in it. A
+// message that started a turn with nobody writing it is left out (unwritten),
+// and the store is read on until the page is full, so a short page still
+// means the transcript ended.
 func (h *handlers) ListMessages(w http.ResponseWriter, r *http.Request, id gen.Id, params gen.ListMessagesParams) {
 	sess, ok := h.load(w, r, id)
 	if !ok {
@@ -225,18 +228,40 @@ func (h *handlers) ListMessages(w http.ResponseWriter, r *http.Request, id gen.I
 	if params.After != nil {
 		after = event.ID(*params.After)
 	}
-	msgs, err := h.b.Store.ListMessages(r.Context(), sess.ID, after, limit)
-	if err != nil {
-		h.b.fail(w, "list messages", err)
-		return
-	}
-	out := make([]gen.Message, 0, len(msgs))
-	for _, m := range msgs {
-		out = append(out, toGenMessage(m))
+	out := make([]gen.Message, 0)
+	for len(out) < limit {
+		msgs, err := h.b.Store.ListMessages(r.Context(), sess.ID, after, limit)
+		if err != nil {
+			h.b.fail(w, "list messages", err)
+			return
+		}
+		for _, m := range msgs {
+			if len(out) == limit {
+				break
+			}
+			if !unwritten(sess, m) {
+				out = append(out, toGenMessage(m))
+			}
+		}
+		if len(msgs) < limit {
+			break
+		}
+		after = msgs[len(msgs)-1].ID
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Messages []gen.Message `json:"messages"`
 	}{out})
+}
+
+// unwritten reports a user-role message nobody wrote: the prompt that starts
+// a task's run, or a task's result handed to its chat for the chat's model
+// to retell (event.Message.Task in the user role, in transcripts from before
+// a result was delivered as it is). The model reads it and a trace shows it,
+// but it is no part of the conversation (docs/tasks.md). A task's reply in
+// the assistant role has Task too and is shown: it was said to the person.
+// store.LastMessages skips the same messages.
+func unwritten(sess store.Session, m event.Message) bool {
+	return m.Role == event.RoleUser && (m.Task != nil || sess.Kind == store.SessionTask)
 }
 
 // ListTraces summarises the traces of one session, newest first: how a client

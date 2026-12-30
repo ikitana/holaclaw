@@ -78,6 +78,8 @@ type wireMessage struct {
 	ThreadReply  bool             `json:"threadReply"`
 	SlashCommand *json.RawMessage `json:"slashCommand"`
 	Attachment   []wireAttachment `json:"attachment"`
+	// Quoted names the message this one quotes, as Send does for a reply.
+	Quoted *quotedMeta `json:"quotedMessageMetadata"`
 }
 
 type wireAnnotation struct {
@@ -238,7 +240,7 @@ func (a *Adapter) envelope(ctx context.Context, ev *wireEvent) (event.Envelope, 
 	if created.IsZero() {
 		created = time.Now().UTC()
 	}
-	return event.Envelope{
+	env := event.Envelope{
 		Schema: event.SchemaVersion,
 		Origin: event.Origin{
 			Channel:          a.opt.Name,
@@ -266,7 +268,12 @@ func (a *Adapter) envelope(ctx context.Context, ev *wireEvent) (event.Envelope, 
 			CreatedAt:   created,
 		},
 		Received: time.Now().UTC(),
-	}, true
+	}
+	// A message name is the id Send returns: the router finds the message.
+	if m.Quoted != nil {
+		env.ReplyToMsgID = m.Quoted.Name
+	}
+	return env, true
 }
 
 // aliases are the authenticated ids Chat gives for a user: users/<id> and,
