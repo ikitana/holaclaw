@@ -210,6 +210,16 @@ func (s *SQLite) BeginTurn(ctx context.Context, id event.ID) (string, int64, err
 	return token, generation, nil
 }
 
+// TouchSession moves a session's updated_at to now. A turn does that as it
+// begins and ends. This is for what is said in a session with no turn: the
+// reply of a task run, posted to its chat as it is (docs/tasks.md).
+func (s *SQLite) TouchSession(ctx context.Context, id event.ID) error {
+	if _, err := s.exec(ctx, `UPDATE sessions SET updated_at = ? WHERE id = ?`, time.Now().UnixMilli(), string(id)); err != nil {
+		return fmt.Errorf("store: touch session: %w", err)
+	}
+	return nil
+}
+
 // EndTurn clears the turn token only if it still matches.
 func (s *SQLite) EndTurn(ctx context.Context, id event.ID, token string) error {
 	var err error

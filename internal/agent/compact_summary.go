@@ -167,7 +167,11 @@ func renderTranscript(msgs []event.Message) string {
 			}
 			line(&b, tag, text)
 		case event.RoleAssistant:
-			line(&b, "assistant", text)
+			tag := "assistant"
+			if m.Task != nil {
+				tag = "result of task " + sanitizeLabel(m.Task.Name, string(m.Task.ID))
+			}
+			line(&b, tag, text)
 			for _, tc := range m.ToolCalls {
 				line(&b, "assistant calls "+tc.Name, tc.Arguments)
 			}

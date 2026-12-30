@@ -68,7 +68,8 @@ type Router struct {
 	// DedupeTTL overrides DefaultDedupeTTL.
 	DedupeTTL time.Duration
 	Now       func() time.Time
-	// Sent finds the bot message a reaction targets. Nil drops reactions.
+	// Sent finds the bot message a reaction targets or a reply answers. Nil
+	// drops reactions and leaves a reply without its target.
 	Sent store.SentStore
 	// OnApprovalReaction answers a reaction to an approval prompt. The router
 	// has only resolved the sender; the callee checks the role and the emoji.
@@ -218,6 +219,9 @@ func (r *Router) route(ctx context.Context, env event.Envelope, target *store.Se
 	acc.SessionID, acc.Key, acc.Agent, acc.User = sess.ID, key, agentName, identity
 
 	msg := r.message(env, sess, identity)
+	if msg.ReplyTo == "" {
+		msg.ReplyTo = r.replyTarget(ctx, env, sess)
+	}
 	acc.MessageID = msg.ID
 	r.emit(ctx, event.New(event.RouterResolved, env.TraceID, sess.ID, "", map[string]any{
 		"user":    string(identity.ID),
@@ -322,6 +326,41 @@ func (r *Router) message(env event.Envelope, sess store.Session, identity store.
 		m.CreatedAt = r.now()
 	}
 	return m
+}
+
+// replyTarget is the message a reply on a channel answers: the one sent under
+// env.ReplyToMsgID in the session the envelope lands in, or "".
+//
+// It is why a reply works when the bot sent several messages in a row. Two
+// task results one after the other reach the model as one assistant message
+// (openaicompat.alternate), with nothing that says which one "does this fix
+// it?" is about. With the target, the user message opens with a quote of the
+// one replied to and its date (agent.replyQuote), which merging cannot blur.
+//
+// Only a message the bot sent can be a target: those are the platform ids
+// core keeps (store.Sent), as it does for reactions. A reply to one's own
+// message, to an approval prompt or to a message of another conversation or
+// session names nothing, and neither does a lookup that fails: the target is
+// a hint, and a message is never dropped for it.
+func (r *Router) replyTarget(ctx context.Context, env event.Envelope, sess store.Session) event.ID {
+	if r.Sent == nil || env.ReplyToMsgID == "" {
+		return ""
+	}
+	sent, err := r.Sent.GetSent(ctx, env.Origin.Channel, env.ReplyToMsgID)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			log := r.Logger
+			if log == nil {
+				log = slog.Default()
+			}
+			log.Warn("reply target not looked up", "trace", env.TraceID, "channel", env.Origin.Channel, "err", err)
+		}
+		return ""
+	}
+	if sent.Conversation != env.Origin.Conversation || sent.SessionID != sess.ID {
+		return ""
+	}
+	return sent.MessageID
 }
 
 // reactionPreview is how much of the bot message a reaction line quotes.

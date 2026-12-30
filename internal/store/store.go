@@ -311,7 +311,8 @@ type Store interface {
 	// limit<=0 means no limit. Pending messages are excluded.
 	ListMessages(ctx context.Context, sessionID, after event.ID, limit int) ([]event.Message, error)
 	// TakePending atomically returns and un-marks the pending messages, each
-	// placed after everything already in the transcript. perMention stops at
+	// placed after everything already in the transcript, the assistant ones
+	// (replies of task runs) before the rest. perMention stops at
 	// the first message that mentions the bot; the rest stay pending.
 	TakePending(ctx context.Context, sessionID event.ID, perMention bool) ([]event.Message, error)
 	// SessionsWithPending lists sessions that have unconsumed mailbox entries

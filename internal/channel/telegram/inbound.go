@@ -87,7 +87,12 @@ func (a *Adapter) envelope(ctx context.Context, msgs []*wireMessage) (event.Enve
 		},
 		Received: time.Now().UTC(),
 	}
-	// reply_to stays empty: a Telegram message id is not a holaclaw message id.
+	// A Telegram message id is not a holaclaw message id: the router finds
+	// the message. In a forum topic every message replies to the one that
+	// opened the topic, which core never sent, so it names nothing.
+	if re := head.ReplyToMessage; re != nil {
+		env.ReplyToMsgID = chat + ":" + strconv.FormatInt(re.MessageID, 10)
+	}
 	return env, true
 }
 

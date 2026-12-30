@@ -92,7 +92,7 @@ records how holaclaw does channels and why, what every adapter must do, and note
   `Outbound.Target.PlatformMsgID` to the triggering message when the setting applies, and clears it
   otherwise. The id comes from the turn trace's `channel.received` event, so it is always the inbound
   envelope, never model input (the session row only keeps the origin of its first message). Notices and
-  task results are plain. The adapter marks only the first message it sends (or keeps the whole answer
+  the replies of task runs are plain. The adapter marks only the first message it sends (or keeps the whole answer
   in the reply's thread, where that is the platform's reply), and when the message is gone it still
   delivers, as a plain message.
 

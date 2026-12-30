@@ -24,9 +24,9 @@ the rest of HolaClaw: [ARCHITECTURE.md](../ARCHITECTURE.md#2-the-big-picture).
 |---|---|
 | **Task** | A row in `tasks`: agent, name, prompt, schedule, delivery target, status. Rows are never deleted: traces refer to them. |
 | **Schedule** | `now` (once, right away), `at` (once, at a time) or `cron` (recurring). |
-| **Run** | One occurrence. The prompt is submitted as a user message to the task's session, under a new trace. |
+| **Run** | One occurrence. The prompt is submitted as a user message to the task's session, under a new trace. Nobody wrote that message, so only the trace shows it (§7). |
 | **Task session** | One per task, keyed `<agent>/task/<task id>`, with the task id as its session id. Every run of the task reuses it. |
-| **Delivery** | Where a run's reply goes: the chat session the task came from, which passes it on. |
+| **Delivery** | Where a run's reply goes: the chat session the task came from, which sends it as it is. |
 | **Creator** | The identity that created the task. Runs act as the creator. |
 
 ## 2. Creating and cancelling a task
@@ -124,33 +124,42 @@ replayed at the next start, like any interrupted turn.
 
 ## 5. Delivery
 
-The reply is not sent as it is. It goes into the origin chat
-session's mailbox as a **task result**: a user-role message that carries the
-task's id and name in its `task` field, and that nobody wrote. It starts a
-turn of that chat like any message, and the chat's model tells the person
-what the task found, through the session's channel or, for a session opened
-over the API, as a `reply` event. A run with an empty reply delivers nothing.
+The reply is sent as the run wrote it. It becomes an assistant message of
+the origin chat session, and it goes out through that session's channel or,
+for a session opened over the API, as a `reply` event. No model retells it,
+so a daily briefing arrives word for word. A run with an empty reply
+delivers nothing.
 
-- **What the chat's model sees.** The result under a
-  `[task result: <name>]` line (the task id when it has no name), and a note
-  for that turn: the message is a task's output, the person has not seen it
-  and did not just ask, and it is to be reported, not acted on.
-- **Who the turn runs as.** The chat's own user, with the chat's history and
-  memory, not the task's creator. In a room the result gets a turn of its
-  own, and is not offered `NO_REPLY`.
+- **Part of the conversation.** The reply is in the chat's transcript like
+  anything the assistant said there, so the person can ask about it
+  afterwards and the chat's model knows what they mean.
+- **It names its task.** The message carries a `task` field with the task's
+  id and name. The chat's model sees the name above the text, so you can ask
+  "why did you send me this?" or "stop that one".
 - **Untrusted stays untrusted.** If the run read anything untrusted, the
-  result is marked the same way in the chat ([security.md §7](security.md#7-untrusted-content)).
-- **Trace.** The chat's turn continues the run's trace.
-- **A busy chat.** The result waits in the mailbox like any message and is
-  answered with whatever else arrived.
+  reply is marked the same way in the chat, and the chat's model gets it
+  wrapped ([security.md §7](security.md#7-untrusted-content)).
+- **The chat counts as active.** A reply moves the chat's last-updated time,
+  so `holaclaw chat --continue` opens the chat a task just wrote to.
+- **Trace.** The `reply` event and the channel's send are in the run's trace.
+- **A busy chat.** The reply waits in the mailbox like any message, and is
+  sent when the running turn ends. It never lands in the middle of a turn.
+  It goes before the messages that wait with it, which the next turn answers.
+- **Not a native reply.** On a channel, it is a plain message: it answers
+  no message of the conversation.
+- **Reply to it to say which one you mean.** Results can follow each other
+  with nothing between them, like "1.0.1 is available" one day and "1.0.2 is
+  available" the next. If you then ask "does this fix it?", reply to the
+  result you mean. The agent sees a quote of that result with its task and date
+  ([sessions.md §6](sessions.md#6-replies-and-reactions)). Without a reply, it goes by the latest.
 
 The target is fixed at creation and comes from a session row: a model can't
 redirect a task's output.
 
 A failed run is not told apart from a successful one yet: the turn's apology
-is delivered as the result ([#199](https://github.com/ikitana/holaclaw/issues/199)).
+is delivered as the result ([#17](https://github.com/ikitana/holaclaw/issues/17)).
 An aborted run delivers nothing and emits no `task.finished`
-([#200](https://github.com/ikitana/holaclaw/issues/200)).
+([#18](https://github.com/ikitana/holaclaw/issues/18)).
 
 ## 6. Status and lifecycle
 
@@ -182,6 +191,11 @@ The API is read-only, and both endpoints need the `admin` scope:
 | `GET /v1/tasks/{id}` | one task |
 
 A task carries its `next_run`, `last_run` and `last_trace_id`.
+
+Nobody wrote the prompt that starts a run. `GET /v1/sessions/{id}/messages`
+and a session's `last_message` leave it out, so the task session's transcript
+shows only the replies. To see what the model was sent, read the trace:
+`GET /v1/traces/{id}` or `holaclaw trace`.
 
 `holaclaw tasks list` prints what `GET /v1/tasks` returns, one task per line.
 

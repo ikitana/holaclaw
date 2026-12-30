@@ -98,9 +98,10 @@ Every model call builds its prompt in the same steps:
   `--- context ---` line, never into the system prompt.
 - **A compaction summary is replayed as a user message** starting with
   `[summary] `.
-- **A task's result reaches the model in the user role**, under a
-  `[task result: <name>]` line. The person never sees it: the model's answer
-  to it is what they get ([tasks.md §5](tasks.md#5-delivery)).
+- **A task's reply is an assistant message of its chat**
+  ([tasks.md §5](tasks.md#5-delivery)). It is replayed under a
+  `[task result: <name>]` line, so the model knows which task sent it and
+  can tell you why it arrived or which task to stop.
 - **A reply quotes the message it answers.** A message sent with `reply_to`
   starts with a line like
   `[In reply to assistant, 13 Dec 2026 06:35 UTC: "Cheapest is €84…"]`, so

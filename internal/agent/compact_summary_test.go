@@ -123,8 +123,10 @@ func TestRenderTranscriptNamesATaskResult(t *testing.T) {
 	got := renderTranscript([]event.Message{
 		{Role: event.RoleUser, Text: "all clear", Task: &event.TaskResult{ID: "T1", Name: "digest"}},
 		{Role: event.RoleUser, Text: "thanks"},
+		{Role: event.RoleAssistant, Text: "one alert", Task: &event.TaskResult{ID: "T1", Name: "digest"}},
+		{Role: event.RoleAssistant, Text: "you are welcome"},
 	})
-	if got != "result of task digest: all clear\nuser: thanks" {
+	if got != "result of task digest: all clear\nuser: thanks\nresult of task digest: one alert\nassistant: you are welcome" {
 		t.Fatalf("transcript = %q", got)
 	}
 }

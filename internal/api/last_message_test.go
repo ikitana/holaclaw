@@ -76,6 +76,104 @@ func TestSessionLastMessage(t *testing.T) {
 	}
 }
 
+// A message that started a turn with nobody writing it is in no transcript
+// and no preview: a task's result in its chat, and the prompt of a run in
+// the task's session. The trace still has it.
+func TestTranscriptLeavesOutWhatNobodyWrote(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	messages := func(path string) []gen.Message {
+		t.Helper()
+		return decode[struct {
+			Messages []gen.Message `json:"messages"`
+		}](t, h.do(http.MethodGet, path, h.ownerToken, nil), http.StatusOK).Messages
+	}
+	texts := func(msgs []gen.Message) []string {
+		out := make([]string, 0, len(msgs))
+		for _, m := range msgs {
+			out = append(out, *m.Text)
+		}
+		return out
+	}
+
+	chat := h.newSession(h.ownerToken, gen.SessionCreate{Conversation: ptr("reports")})
+	id, trace := event.ID(chat.Id), event.NewID()
+	h.appendInto(id, event.NewID(), event.RoleUser, "hi")
+	h.appendInto(id, event.NewID(), event.RoleAssistant, "hello")
+	// Results fill more than a page of the store on their own.
+	for range 3 {
+		if _, err := h.st.AppendMessage(ctx, event.Message{
+			ID: event.NewID(), SessionID: id, TraceID: trace, Role: event.RoleUser, Text: "3 unread",
+			Task: &event.TaskResult{ID: "t1", Name: "digest"},
+		}, false); err != nil {
+			t.Fatalf("append task result: %v", err)
+		}
+	}
+	h.appendInto(id, trace, event.RoleAssistant, "your digest ran")
+
+	path := "/sessions/" + chat.Id + "/messages"
+	if got := texts(messages(path)); !reflect.DeepEqual(got, []string{"hi", "hello", "your digest ran"}) {
+		t.Errorf("transcript = %q", got)
+	}
+	// A reply delivered as an assistant message names its task and is shown.
+	other := h.newSession(h.ownerToken, gen.SessionCreate{Conversation: ptr("delivered")})
+	if _, err := h.st.AppendMessage(ctx, event.Message{
+		ID: event.NewID(), SessionID: event.ID(other.Id), TraceID: event.NewID(), Role: event.RoleAssistant, Text: "3 unread",
+		Task: &event.TaskResult{ID: "t1", Name: "digest"},
+	}, false); err != nil {
+		t.Fatalf("append task reply: %v", err)
+	}
+	shown := messages("/sessions/" + other.Id + "/messages")
+	if len(shown) != 1 || shown[0].Task == nil || shown[0].Task.Id != "t1" || shown[0].Role != gen.MessageRoleAssistant {
+		t.Errorf("transcript = %+v, want the task's reply with its task", shown)
+	}
+	last := decode[gen.Session](t, h.do(http.MethodGet, "/sessions/"+other.Id, h.ownerToken, nil), http.StatusOK)
+	if last.LastMessage == nil || *last.LastMessage.Text != "3 unread" {
+		t.Errorf("last message = %+v, want the task's reply", last.LastMessage)
+	}
+	// A page is filled past what was left out, and the next one goes on.
+	page := messages(path + "?limit=2")
+	if got := texts(page); !reflect.DeepEqual(got, []string{"hi", "hello"}) {
+		t.Fatalf("first page = %q", got)
+	}
+	page = messages(path + "?limit=2&after=" + page[1].Id)
+	if got := texts(page); !reflect.DeepEqual(got, []string{"your digest ran"}) {
+		t.Errorf("second page = %q", got)
+	}
+	got := decode[gen.Session](t, h.do(http.MethodGet, "/sessions/"+chat.Id, h.ownerToken, nil), http.StatusOK)
+	if got.LastMessage == nil || *got.LastMessage.Text != "your digest ran" {
+		t.Errorf("last message = %+v", got.LastMessage)
+	}
+
+	tr := decode[gen.Trace](t, h.do(http.MethodGet, "/traces/"+string(trace), h.ownerToken, nil), http.StatusOK)
+	results := 0
+	for _, m := range tr.Messages {
+		if m.Task != nil && m.Task.Id == "t1" {
+			results++
+		}
+	}
+	if results != 3 {
+		t.Errorf("trace has %d task results, want 3: %+v", results, tr.Messages)
+	}
+
+	run, _, err := h.st.EnsureSession(ctx, store.Session{
+		Key: "main/task/t1", Agent: "main", Kind: store.SessionTask, UserID: h.owner.ID,
+	})
+	if err != nil {
+		t.Fatalf("ensure task session: %v", err)
+	}
+	h.appendInto(run.ID, trace, event.RoleUser, "Summarise my unread notifications.")
+	h.appendInto(run.ID, trace, event.RoleAssistant, "3 unread")
+	h.appendInto(run.ID, event.NewID(), event.RoleUser, "Summarise my unread notifications.")
+	if got := texts(messages("/sessions/" + string(run.ID) + "/messages")); !reflect.DeepEqual(got, []string{"3 unread"}) {
+		t.Errorf("task session transcript = %q", got)
+	}
+	got = decode[gen.Session](t, h.do(http.MethodGet, "/sessions/"+string(run.ID), h.ownerToken, nil), http.StatusOK)
+	if got.LastMessage == nil || *got.LastMessage.Text != "3 unread" {
+		t.Errorf("task session last message = %+v", got.LastMessage)
+	}
+}
+
 // countingLast counts the store's last-message reads and the ids asked for.
 type countingLast struct {
 	store.Store

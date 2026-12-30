@@ -625,6 +625,11 @@ func (e *localEngine) history(ctx context.Context) ([]histMsg, error) {
 	}
 	out := make([]histMsg, 0, len(msgs))
 	for _, m := range msgs {
+		// A task's result in the user role (event.Message.Task) is not
+		// something that was said: the API leaves it out of a transcript too.
+		if m.Task != nil && m.Role == event.RoleUser {
+			continue
+		}
 		out = append(out, histMsg{
 			role: string(m.Role), text: m.Text, toolName: m.ToolName,
 			traceID: string(m.TraceID), at: m.CreatedAt,
@@ -986,7 +991,7 @@ func localConversations(ctx context.Context, st store.Store, agent string) ([]co
 				return ""
 			}
 			for _, m := range msgs {
-				if m.Role == event.RoleUser {
+				if m.Role == event.RoleUser && m.Task == nil {
 					return m.Text
 				}
 			}

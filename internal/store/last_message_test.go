@@ -102,6 +102,63 @@ func TestLastMessagesFollowsTranscriptOrder(t *testing.T) {
 	}
 }
 
+// A user-role message nobody wrote is not what a session was last about: a
+// task's result in its chat, and the prompt of a run in the task's session.
+func TestLastMessagesSkipsWhatNobodyWrote(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	trace := event.NewID()
+	add := func(m event.Message) event.Message {
+		t.Helper()
+		if _, err := s.AppendMessage(ctx, m, false); err != nil {
+			t.Fatalf("append: %v", err)
+		}
+		return m
+	}
+
+	chat := mustSession(t, s, "main/tg-main/reports")
+	said := add(msg(chat.ID, trace, event.RoleAssistant, "hello"))
+	result := msg(chat.ID, trace, event.RoleUser, "3 unread")
+	result.Task = &event.TaskResult{ID: "t1", Name: "digest"}
+	add(result)
+
+	run, _, err := s.EnsureSession(ctx, Session{Key: "main/task/t1", Agent: "main", Kind: SessionTask})
+	if err != nil {
+		t.Fatalf("ensure task session: %v", err)
+	}
+	reply := add(msg(run.ID, trace, event.RoleAssistant, "3 unread"))
+	add(msg(run.ID, trace, event.RoleUser, "Summarise my unread notifications."))
+
+	// A task session that only holds its prompt has no last message.
+	started, _, err := s.EnsureSession(ctx, Session{Key: "main/task/t2", Agent: "main", Kind: SessionTask})
+	if err != nil {
+		t.Fatalf("ensure task session: %v", err)
+	}
+	add(msg(started.ID, trace, event.RoleUser, "Check the weather."))
+
+	got, err := s.LastMessages(ctx)
+	if err != nil {
+		t.Fatalf("last messages: %v", err)
+	}
+	if got[chat.ID].ID != said.ID {
+		t.Errorf("chat = %+v, want the message before the task result", got[chat.ID])
+	}
+	// A task's reply in the assistant role names its task too, and it was
+	// said to the person: it counts.
+	delivered := msg(chat.ID, trace, event.RoleAssistant, "3 unread")
+	delivered.Task = &event.TaskResult{ID: "t1", Name: "digest"}
+	add(delivered)
+	if again, err := s.LastMessages(ctx, chat.ID); err != nil || again[chat.ID].ID != delivered.ID {
+		t.Errorf("chat = %+v, %v; want the task's reply", again[chat.ID], err)
+	}
+	if got[run.ID].ID != reply.ID {
+		t.Errorf("task session = %+v, want the run's reply", got[run.ID])
+	}
+	if m, ok := got[started.ID]; ok {
+		t.Errorf("task session with only a prompt has last message %+v", m)
+	}
+}
+
 func TestLastMessagesClosedStore(t *testing.T) {
 	s := newStore(t)
 	_ = s.db.Close()

@@ -115,10 +115,13 @@ type Message struct {
 	// Mentioned copies Envelope.Mentioned onto a user message. In a room a
 	// turn ends at the first mention, so each request gets its own reply.
 	Mentioned bool `json:"mentioned,omitempty"`
-	// Task is set on the user-role message that carries the reply of a task
-	// run into the chat the task reports to: nobody wrote it, and the turn it
-	// starts tells the conversation what the run found (docs/tasks.md).
-	// Written by the task service, never by a sender or the model.
+	// Task is set on the assistant message that is the reply of a task run,
+	// in the chat the task reports to (docs/tasks.md): it names the task, so
+	// the chat's model knows where the message came from. Written by the
+	// task service, never by a sender or the model. Older transcripts have
+	// it on a user-role message instead, through which the reply used to
+	// reach the chat for its model to retell: nobody wrote that one, and a
+	// transcript leaves it out.
 	Task *TaskResult `json:"task,omitempty"`
 	// Tainted marks content that came from an untrusted source (fetch, MCP).
 	Tainted bool `json:"tainted,omitempty"`
@@ -190,7 +193,12 @@ type Envelope struct {
 	// Reaction is set when the envelope is a reaction rather than a message;
 	// Message then carries no content. Core routes it by target.
 	Reaction *Reaction `json:"reaction,omitempty"`
-	Received time.Time `json:"received"`
+	// ReplyToMsgID is the PlatformMsgID of the message this one replies to
+	// or quotes on its platform, set by the adapter. An adapter knows no
+	// holaclaw message id, so the router turns it into Message.ReplyTo when
+	// it names a message sent in the same session.
+	ReplyToMsgID string    `json:"reply_to_msg_id,omitempty"`
+	Received     time.Time `json:"received"`
 	// DedupeKeys identify this message across resends and addressings, set
 	// by the adapter. Empty means core uses Origin.PlatformMsgID; with
 	// neither there is no durable dedupe.

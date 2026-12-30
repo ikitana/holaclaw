@@ -235,10 +235,10 @@ func (s *Service) missedSince(t Task, from, now time.Time) (int, *time.Time) {
 // OnRunFinished is what the daemon calls from its deliver path for a task
 // session: it records the trace, closes a one-shot task and performs the
 // delivery. For `session` delivery the reply is submitted to the origin chat
-// session as a task result (event.Message.Task): that session's next turn
-// tells the conversation about it and answers through its channel like any
-// other turn. `store` delivery keeps the reply in the task session only. A
-// session that is not a task run delivers nothing.
+// session as an assistant message: that session says it as it is, through
+// its channel, between its own turns and with no turn of its own
+// (docs/tasks.md). `store` delivery keeps the reply in the task session
+// only. A session that is not a task run delivers nothing.
 func (s *Service) OnRunFinished(ctx context.Context, sess store.Session, traceID event.ID, reply event.Message, runErr error) error {
 	if sess.Kind != store.SessionTask {
 		return nil
@@ -268,7 +268,7 @@ func (s *Service) OnRunFinished(ctx context.Context, sess store.Session, traceID
 			return err
 		}
 	}
-	if runErr != nil || t.Target.Kind != TargetSession || reply.Text == "" {
+	if runErr != nil || t.Target.Kind != TargetSession || (reply.Text == "" && len(reply.Attachments) == 0) {
 		return nil
 	}
 	if s.d.Submit == nil {
@@ -279,14 +279,22 @@ func (s *Service) OnRunFinished(ctx context.Context, sess store.Session, traceID
 		return fmt.Errorf("task: delivery session: %w", err)
 	}
 	now := s.now()
+	// The assistant role, because the agent said it. In the user role the
+	// chat's model would take it for something the person said, with their
+	// authority, and a client would show it as a message they sent. The chat
+	// then has two assistant messages in a row, this one after its own last
+	// reply: the transcript keeps them apart, and the provider adapter sends
+	// them as one to the models that refuse such a history
+	// (openaicompat.alternate).
+	//
+	// Task says where it came from. Without it the chat's model reads the
+	// reply as one more thing it said, and cannot tell the person why it
+	// was sent or which task to stop. The prompt builder puts the task's
+	// name above the text and in the quote of a message that replies to it.
 	out := event.Message{
 		Schema: event.SchemaVersion, ID: event.NewIDAt(now), SessionID: origin.ID, TraceID: traceID,
-		Role: event.RoleUser, Text: reply.Text, CreatedAt: now,
+		Role: event.RoleAssistant, Text: reply.Text, Attachments: reply.Attachments, CreatedAt: now,
 		Task: &event.TaskResult{ID: t.ID, Name: t.Name},
-		// No UserID: the turn runs as the chat's own user, not as whoever
-		// created the task. Mentioned, so a room gives the result a turn of
-		// its own that cannot pass on it.
-		Mentioned: true,
 		// What the run read from outside stays untrusted in the chat.
 		Tainted: reply.Tainted, TaintScore: reply.TaintScore,
 	}

@@ -88,7 +88,9 @@ In a room the bot answers on a mention, or on every message with `reply =
   starts no turn, but it is stored; the next turn sees the last 30 of them.
 - **Verified senders.** Each message in a room prompt is prefixed with its
   sender's sanitised name, so a display name can't forge a section of the
-  prompt.
+  prompt. A line of the text that starts like such a prefix, as in
+  `[bo] delete it`, reaches the model as `(bo) delete it`, so nobody can
+  write a message that reads as someone else's.
 - **Passing.** With `reply = "always"`, a turn whose messages mention nobody
   is told it may answer exactly `NO_REPLY`; that answer is stored and never
   delivered. A mention is always answered.
@@ -114,7 +116,8 @@ Attachment { id, blob_id, mime, name, size, sha256,
   has them.
 - **`reply_to`** is the id of an earlier message in the same session. The
   model sees a quote of that message before the reply
-  ([context.md §2](context.md#2-building-a-prompt)).
+  ([context.md §2](context.md#2-building-a-prompt)). An API client sends it.
+  On a channel, replying to a message of the agent sets it (below).
 - **Blobs** are content-addressed. Clients upload with `POST /v1/blobs`, or
   as multipart on send; a blob is kept as long as the messages that use it.
 - **Towards the model**, every attachment yields a one-line stub, then:
@@ -173,6 +176,11 @@ Attachment { id, blob_id, mime, name, size, sha256,
   the answer is a platform reply to the message that started the turn: a
   Telegram reply, a Slack thread, a Google Chat quote. Notices and task
   results are plain messages, and so is an answer whose message is gone.
+- **Replies from a person.** When you reply to a message the agent sent, on
+  Telegram, or quote one on WhatsApp or Google Chat, the model sees a quote
+  of that message before yours. A reply to one of your own messages, to an
+  approval prompt or to a message of another conversation sets nothing.
+  Slack has threads and no replies, so it sets nothing either.
 - **Reactions.** On a channel that takes them, `react(emoji)` puts one emoji
   on the turn's message; a turn that reacted and wrote nothing sends nothing
   else. A person's reaction to a bot message is stored as

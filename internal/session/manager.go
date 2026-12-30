@@ -541,6 +541,9 @@ func (a *actor) turn() bool {
 	if len(msgs) == 0 {
 		return false
 	}
+	if msgs = a.post(ctx, sess, msgs); len(msgs) == 0 {
+		return true
+	}
 	a.mu.Lock()
 	a.owner, a.senders = sess.UserID, Senders(sess.UserID, msgs)
 	a.mu.Unlock()
@@ -657,6 +660,37 @@ func (a *actor) apologize(ctx context.Context, sess store.Session, traceID event
 	a.deliver(ctx, sess, traceID, msg)
 }
 
+// post delivers the mailbox entries that are answers already and returns the
+// rest, which a turn answers. An assistant message in the mailbox is the
+// reply of a task run, handed to the chat the task reports to (docs/tasks.md):
+// it came through the mailbox to take its place in the transcript between
+// two turns, and it is said as it is. reply is emitted as for any answer: it
+// is the delivery for an API client.
+func (a *actor) post(ctx context.Context, sess store.Session, msgs []event.Message) []event.Message {
+	var rest []event.Message
+	for _, msg := range msgs {
+		if msg.Role != event.RoleAssistant {
+			rest = append(rest, msg)
+			continue
+		}
+		// No turn runs, and a turn is what moves the session's updated_at:
+		// without this, the chat a task just wrote to would sort as old, and
+		// `holaclaw chat --continue` could open another one.
+		if t, ok := a.m.d.Store.(toucher); ok {
+			if err := t.TouchSession(context.WithoutCancel(ctx), sess.ID); err != nil {
+				a.m.log.Error("session: touch", "session", sess.ID, "trace", msg.TraceID, "error", err)
+			}
+		}
+		ev := event.New(event.Reply, msg.TraceID, sess.ID, "", map[string]any{
+			"text_bytes": len(msg.Text), "attachments": len(msg.Attachments),
+		})
+		ev.MessageID = msg.ID
+		a.m.emit(ctx, ev)
+		a.deliver(ctx, sess, msg.TraceID, msg)
+	}
+	return rest
+}
+
 // deliver hands the reply to the channel the conversation lives on. A
 // delivery failure is logged and evented, never fatal to the actor.
 func (a *actor) deliver(ctx context.Context, sess store.Session, traceID event.ID, reply event.Message) {
@@ -673,6 +707,12 @@ func (a *actor) deliver(ctx context.Context, sess store.Session, traceID event.I
 		ev.MessageID = reply.ID
 		m.emit(ctx, ev)
 	}
+}
+
+// toucher is implemented by stores that can move a session's updated_at
+// outside a turn (store.SQLite does).
+type toucher interface {
+	TouchSession(ctx context.Context, id event.ID) error
 }
 
 // repender is implemented by stores that can put consumed input back in the

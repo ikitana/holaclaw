@@ -579,3 +579,16 @@ func TestExpirationIsRememberedPerConversation(t *testing.T) {
 		t.Fatalf("expiration after the setting changed = %d", got)
 	}
 }
+
+// A message that quotes another names it by its platform id, in the form of
+// the ids Send returns. The router finds the message.
+func TestQuoteNamesItsTarget(t *testing.T) {
+	e, f := connected(t)
+	quote := one(t, e, f, dm("3A20", extText("does this fix it?", &waE2E.ContextInfo{StanzaID: ptr("3EB01")})))
+	if quote.ReplyToMsgID != "34611111111@s.whatsapp.net/3EB01" {
+		t.Fatalf("reply target = %q", quote.ReplyToMsgID)
+	}
+	if plain := one(t, e, f, dm("3A21", text("hola"))); plain.ReplyToMsgID != "" {
+		t.Fatalf("reply target = %q without a quote", plain.ReplyToMsgID)
+	}
+}

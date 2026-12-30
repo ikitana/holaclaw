@@ -142,7 +142,10 @@ func (s *SQLite) ListMessages(ctx context.Context, sessionID, after event.ID, li
 // TakePending atomically un-marks and returns the session's mailbox entries,
 // in id order. Each one takes a place after everything already in the
 // transcript: a message that arrived while a turn ran sorts after that turn's
-// answer, not before it. With perMention it stops at the first message that
+// answer, not before it. The assistant messages come first, whatever their
+// id: they are replies of task runs, which no turn answers, and a message a
+// turn has yet to answer must stay the last one of the transcript. With
+// perMention it stops at the first message that
 // mentions the bot, so a room answers each request on its own; what follows
 // stays pending for the next turn.
 func (s *SQLite) TakePending(ctx context.Context, sessionID event.ID, perMention bool) ([]event.Message, error) {
@@ -155,7 +158,7 @@ func (s *SQLite) TakePending(ctx context.Context, sessionID event.ID, perMention
 			return err
 		}
 		rows, err := tx.QueryContext(ctx,
-			`SELECT body FROM messages WHERE session_id = ? AND pending = 1 ORDER BY id`, string(sessionID))
+			`SELECT body FROM messages WHERE session_id = ? AND pending = 1 ORDER BY role = 'assistant' DESC, id`, string(sessionID))
 		if err != nil {
 			return err
 		}
@@ -270,9 +273,12 @@ func (s *SQLite) queryMessages(ctx context.Context, q string, args ...any) ([]ev
 // it is a user message with no answer after it. The daemon calls it for
 // sessions healed after a crash inside a turn, so the input is replayed
 // instead of staying unanswered. It reports whether a message was requeued.
+// What waits in the mailbox is not looked at: a task's reply that arrived
+// during the turn is no answer to the message the turn was answering.
+// TakePending then places that reply before the requeued message.
 func (s *SQLite) RequeueLastUser(ctx context.Context, sessionID event.ID) (bool, error) {
 	res, err := s.exec(ctx, `UPDATE messages SET pending = 1
-		WHERE id = (SELECT id FROM messages WHERE session_id = ? ORDER BY pos DESC, id DESC LIMIT 1)
+		WHERE id = (SELECT id FROM messages WHERE session_id = ? AND pending = 0 ORDER BY pos DESC, id DESC LIMIT 1)
 		  AND role = 'user' AND pending = 0`, string(sessionID))
 	if err != nil {
 		return false, err
@@ -336,7 +342,10 @@ func (s *SQLite) Repend(ctx context.Context, ids []event.ID) error {
 type LastMessageLister interface {
 	// LastMessages returns the newest user or assistant message of the given
 	// sessions — of every session when none is given — in one pass, skipping
-	// mailbox entries. A session with no such message is absent from the map.
+	// mailbox entries and the user-role messages nobody wrote: the prompt of
+	// a task's run and a task's result in the user role (Message.Task, in
+	// older transcripts). A session with no such message is absent from the
+	// map.
 	LastMessages(ctx context.Context, ids ...event.ID) (map[event.ID]event.Message, error)
 }
 
@@ -346,6 +355,7 @@ func (s *SQLite) LastMessages(ctx context.Context, ids ...event.ID) (map[event.I
 	q := `SELECT m.body, m.pos FROM sessions AS s JOIN messages AS m ON m.id = (
 		SELECT id FROM messages
 		 WHERE session_id = s.id AND pending = 0 AND role IN ('user', 'assistant')
+		   AND NOT (role = 'user' AND (s.kind = 'task' OR json_extract(body, '$.task') IS NOT NULL))
 		 ORDER BY pos DESC, id DESC LIMIT 1)`
 	args := make([]any, 0, len(ids))
 	if len(ids) > 0 {

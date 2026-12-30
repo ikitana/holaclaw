@@ -622,9 +622,6 @@ func (d *Daemon) prepare(ctx context.Context, sess store.Session, pending []even
 		}
 		in.Injections = append(in.Injections, agent.Injection{Text: agent.TaskRunNote})
 	}
-	if slices.ContainsFunc(pending, func(m event.Message) bool { return m.Task != nil }) {
-		in.Injections = append(in.Injections, agent.Injection{Text: agent.TaskResultNote})
-	}
 	var traceID event.ID
 	var query []string
 	mentioned := false
