@@ -598,7 +598,7 @@ func sessionFilterText(s gen.Session) string {
 }
 
 func traceFilterText(t gen.TraceSummary) string {
-	return t.TraceId + " " + deref(t.Preview) + " " + deref(t.LastType)
+	return t.TraceId + " " + deref(t.Preview) + " " + deref(t.LastType) + " " + string(t.Status)
 }
 
 // --- keys ---------------------------------------------------------------------------

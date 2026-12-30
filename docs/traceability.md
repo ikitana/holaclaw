@@ -92,6 +92,20 @@ in USD (`"0.000123"`), absent when no call was priced.
 
 `holaclaw chat -v` and `-vv` show a turn's events live as it runs.
 
+`holaclaw trace` shows a status next to each trace. It tells you how far
+HolaClaw got with that message:
+
+| Status | |
+|---|---|
+| `new` | the message is waiting to be answered |
+| `skipped` | the message got no answer of its own. For example, you sent two messages in a row and HolaClaw answered both in one reply: the first one is `skipped` |
+| `running` | HolaClaw is working on the answer |
+| `finished` | HolaClaw is done with the message |
+| `error` | something failed while answering |
+| `aborted` | the answer was stopped before it was complete |
+
+The API reports the same value as `status` in `GET /v1/sessions/{id}/traces`.
+
 ## 4. Retention
 
 `retention.events_days` (30 by default) is how long events are kept; `0` keeps

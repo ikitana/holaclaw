@@ -52,6 +52,7 @@ func TestListTracesSummarisesTheSession(t *testing.T) {
 	h.emitInto(id, older, event.RunStarted, t0)
 	h.emitInto(id, older, event.ToolCallEvent, t0.Add(time.Second))
 	h.emitInto(id, older, event.RunFinished, t0.Add(2*time.Second))
+	h.emitInto(id, older, event.ChannelSent, t0.Add(3*time.Second))
 	h.emitInto(id, newer, event.RunStarted, t0.Add(time.Minute))
 	h.appendInto(id, older, event.RoleUser, "how is the build going?")
 	h.appendInto(id, older, event.RoleTool, "a whole page the browser fetched")
@@ -63,15 +64,23 @@ func TestListTracesSummarisesTheSession(t *testing.T) {
 	if got.Traces[0].TraceId != string(newer) {
 		t.Fatalf("first row = %s, want the newest trace %s", got.Traces[0].TraceId, newer)
 	}
+	if got.Traces[0].Status != gen.TraceSummaryStatusRunning {
+		t.Errorf("status = %q, want running for a run that has not ended", got.Traces[0].Status)
+	}
 	row := got.Traces[1]
-	if row.Events != 3 || row.ToolCalls != 1 {
-		t.Errorf("row = %d events / %d tool calls, want 3 / 1", row.Events, row.ToolCalls)
+	if row.Events != 4 || row.ToolCalls != 1 {
+		t.Errorf("row = %d events / %d tool calls, want 4 / 1", row.Events, row.ToolCalls)
+	}
+	// The delivery written after the run is the last event, and the run is
+	// finished all the same.
+	if row.Status != gen.TraceSummaryStatusFinished {
+		t.Errorf("status = %q, want finished", row.Status)
 	}
 	if row.SessionId != sess.Id {
 		t.Errorf("session = %q, want %q", row.SessionId, sess.Id)
 	}
-	if row.LastType == nil || *row.LastType != string(event.RunFinished) {
-		t.Errorf("last type = %v, want run.finished", row.LastType)
+	if row.LastType == nil || *row.LastType != string(event.ChannelSent) {
+		t.Errorf("last type = %v, want channel.sent", row.LastType)
 	}
 	if row.Preview == nil || *row.Preview != "how is the build going?" {
 		t.Errorf("preview = %v, want the user's own message", row.Preview)

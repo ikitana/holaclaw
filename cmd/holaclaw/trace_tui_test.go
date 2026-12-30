@@ -77,14 +77,14 @@ func twoSessions() *fakeTraces {
 		byTrace: map[string][]gen.TraceSummary{
 			"S1": {
 				{TraceId: "T2", SessionId: "S1", StartedAt: t0.Add(time.Hour), EndedAt: t0.Add(time.Hour + time.Second),
-					Events: 2, ToolCalls: 0, LastType: ptrOf(string(event.ModelRequest)), Preview: ptrOf("and now the second question")},
+					Events: 2, ToolCalls: 0, Status: gen.TraceSummaryStatusRunning, LastType: ptrOf(string(event.ModelRequest)), Preview: ptrOf("and now the second question")},
 				{TraceId: "T1", SessionId: "S1", StartedAt: t0, EndedAt: t0.Add(3 * time.Second),
-					Events: 7, ToolCalls: 2, LastType: ptrOf(string(event.Reply)), Preview: ptrOf("how is the build"),
+					Events: 7, ToolCalls: 2, Status: gen.TraceSummaryStatusFinished, LastType: ptrOf(string(event.ChannelSent)), Preview: ptrOf("how is the build"),
 					PromptTokens: 1000, CompletionTokens: 200, Cost: usd("0.0031"), UnpricedCalls: 1},
 			},
 			"S2": {
 				{TraceId: "T9", SessionId: "S2", StartedAt: t0, EndedAt: t0, Events: 1,
-					LastType: ptrOf(string(event.RunAborted)), Preview: ptrOf("standup please")},
+					Status: gen.TraceSummaryStatusAborted, LastType: ptrOf(string(event.RunAborted)), Preview: ptrOf("standup please")},
 			},
 		},
 		traces: map[string]gen.Trace{
@@ -586,17 +586,24 @@ func TestTheFilterNarrowsTheFocusedColumn(t *testing.T) {
 func TestATraceRowSaysHowTheRunEnded(t *testing.T) {
 	m := openTraces(t, twoSessions())
 	view := traceScreen(m)
-	// T1 replied, T2 is still being written.
-	for _, s := range []string{"reply", "running"} {
+	// T1 finished, with a delivery written after its run, and T2 is still
+	// running.
+	for _, s := range []string{"finished", "running"} {
 		if !strings.Contains(view, s) {
 			t.Errorf("the traces column does not say %q:\n%s", s, view)
 		}
 	}
-	if word, _ := traceOutcome(string(event.RunAborted), newTUIStyles()); word != "abort" {
-		t.Errorf("an aborted run reads %q", word)
+	for _, status := range []gen.TraceSummaryStatus{
+		gen.TraceSummaryStatusNew, gen.TraceSummaryStatusSkipped, gen.TraceSummaryStatusRunning,
+		gen.TraceSummaryStatusFinished, gen.TraceSummaryStatusError, gen.TraceSummaryStatusAborted,
+	} {
+		if word, _ := traceOutcome(status, newTUIStyles()); word != string(status) {
+			t.Errorf("a %s trace reads %q", status, word)
+		}
 	}
+	// A daemon older than the status sends none.
 	if word, _ := traceOutcome("", newTUIStyles()); word != "" {
-		t.Errorf("a trace with no last event reads %q", word)
+		t.Errorf("a trace with no status reads %q", word)
 	}
 }
 

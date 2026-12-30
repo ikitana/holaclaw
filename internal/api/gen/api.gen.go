@@ -826,6 +826,36 @@ func (e TokenUpdateScope) Valid() bool {
 	}
 }
 
+// Defines values for TraceSummaryStatus.
+const (
+	TraceSummaryStatusAborted  TraceSummaryStatus = "aborted"
+	TraceSummaryStatusError    TraceSummaryStatus = "error"
+	TraceSummaryStatusFinished TraceSummaryStatus = "finished"
+	TraceSummaryStatusNew      TraceSummaryStatus = "new"
+	TraceSummaryStatusRunning  TraceSummaryStatus = "running"
+	TraceSummaryStatusSkipped  TraceSummaryStatus = "skipped"
+)
+
+// Valid indicates whether the value is a known member of the TraceSummaryStatus enum.
+func (e TraceSummaryStatus) Valid() bool {
+	switch e {
+	case TraceSummaryStatusAborted:
+		return true
+	case TraceSummaryStatusError:
+		return true
+	case TraceSummaryStatusFinished:
+		return true
+	case TraceSummaryStatusNew:
+		return true
+	case TraceSummaryStatusRunning:
+		return true
+	case TraceSummaryStatusSkipped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UserKind.
 const (
 	UserKindRoom UserKind = "room"
@@ -2166,7 +2196,7 @@ type TraceSummary struct {
 	EndedAt time.Time `json:"ended_at"`
 	Events  int       `json:"events"`
 
-	// LastType The type of the last event
+	// LastType The type of the last event.
 	LastType *string `json:"last_type,omitempty"`
 
 	// Preview The first user message of the trace
@@ -2182,6 +2212,18 @@ type TraceSummary struct {
 	// StartedAt The first event of the trace.
 	StartedAt time.Time `json:"started_at"`
 
+	// Status The status of the run of the trace. A run is the work that the agent does to answer a message.
+	//
+	// - `new`: The run did not start. The message of the trace waits for its run.
+	// - `skipped`: The trace has no run and will not get one. The agent answered the message in the run of a later trace. Or the daemon stored the message and started no run for it.
+	// - `running`: The run is in progress.
+	// - `finished`: The run ended.
+	// - `error`: The run ended because of an error.
+	// - `aborted`: The run stopped before its end.
+	//
+	// An event that the daemon writes to the trace after the end of the run does not change the status.
+	Status TraceSummaryStatus `json:"status"`
+
 	// ToolCalls How many tool.call events the trace holds.
 	ToolCalls int    `json:"tool_calls"`
 	TraceId   string `json:"trace_id"`
@@ -2189,6 +2231,18 @@ type TraceSummary struct {
 	// UnpricedCalls How many of the calls reported no price: their cost is unknown, not zero.
 	UnpricedCalls int `json:"unpriced_calls"`
 }
+
+// TraceSummaryStatus The status of the run of the trace. A run is the work that the agent does to answer a message.
+//
+// - `new`: The run did not start. The message of the trace waits for its run.
+// - `skipped`: The trace has no run and will not get one. The agent answered the message in the run of a later trace. Or the daemon stored the message and started no run for it.
+// - `running`: The run is in progress.
+// - `finished`: The run ended.
+// - `error`: The run ended because of an error.
+// - `aborted`: The run stopped before its end.
+//
+// An event that the daemon writes to the trace after the end of the run does not change the status.
+type TraceSummaryStatus string
 
 // User defines model for User.
 type User struct {

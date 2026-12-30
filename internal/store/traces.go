@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -23,6 +24,26 @@ import (
 // row is one line wide; the rest of it is one keystroke away in the trace.
 const tracePreviewRunes = 120
 
+// TraceStatus is where the run of a trace stands. Once a run has started it
+// is read off the run's own events (run.started, run.finished, run.aborted)
+// and nothing else: plenty is written to a trace after its run ended (a
+// delivery, a compaction, a task's outcome), and none of it may reopen it.
+type TraceStatus string
+
+const (
+	// TraceNew has no run yet: its message is still waiting for its turn.
+	TraceNew TraceStatus = "new"
+	// TraceSkipped has no run and none will come: its message was stored
+	// without a turn, or was answered in the turn of a later trace.
+	TraceSkipped TraceStatus = "skipped"
+	// TraceRunning has a run that started and has not ended.
+	TraceRunning TraceStatus = "running"
+	// TraceFinished, TraceError and TraceAborted are how the run ended.
+	TraceFinished TraceStatus = "finished"
+	TraceError    TraceStatus = "error"
+	TraceAborted  TraceStatus = "aborted"
+)
+
 // TraceSummary is one trace of a session as a list row.
 type TraceSummary struct {
 	TraceID   event.ID
@@ -31,7 +52,8 @@ type TraceSummary struct {
 	EndedAt   time.Time // last event
 	Events    int
 	ToolCalls int
-	LastType  event.Type // type of the last event, which is how a running trace shows
+	Status    TraceStatus
+	LastType  event.Type // type of the last event
 	Preview   string     // first user message of the trace, clipped; may be empty
 	// Usage is what the trace's model calls cost, summed under the one
 	// accounting rule (event.UsageTypes).
@@ -46,9 +68,10 @@ type TraceLister interface {
 
 // ListTraces summarises every trace of one session, newest first. It is one
 // grouped pass over the session's events (the events_session index covers the
-// lookup) plus one pass over its user messages for the previews, rather than
-// a query per trace: a busy session holds thousands of events and a browser
-// asks for this on every keystroke that moves the cursor.
+// lookup), one pass over its run events for the statuses and one over its
+// user messages for the previews, rather than a query per trace: a busy
+// session holds thousands of events and a browser asks for this on every
+// keystroke that moves the cursor.
 func (s *SQLite) ListTraces(ctx context.Context, sessionID event.ID) ([]TraceSummary, error) {
 	if sessionID == "" {
 		return nil, nil
@@ -102,8 +125,111 @@ func (s *SQLite) ListTraces(ctx context.Context, sessionID event.ID) ([]TraceSum
 	if err != nil {
 		return nil, err
 	}
+	runs, lastRun, err := s.traceRuns(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	waiting, err := s.tracesWaiting(ctx, sessionID, lastRun)
+	if err != nil {
+		return nil, err
+	}
 	for i := range out {
-		out[i].Preview = previews[out[i].TraceID]
+		id := out[i].TraceID
+		out[i].Preview = previews[id]
+		switch status, ran := runs[id]; {
+		case ran:
+			out[i].Status = status
+		case waiting[id]:
+			out[i].Status = TraceNew
+		default:
+			out[i].Status = TraceSkipped
+		}
+	}
+	return out, nil
+}
+
+// traceRuns reads where the run of every trace of the session stands, off
+// the last run event of each: a turn replayed after a shutdown runs twice in
+// one trace, and the later run is the one that counts. A trace with no run
+// event is absent from the map. lastRun is the id of the session's last run
+// event, empty when it has none.
+func (s *SQLite) traceRuns(ctx context.Context, sessionID event.ID) (runs map[event.ID]TraceStatus, lastRun event.ID, err error) {
+	// stop is read the way usageSums reads an attribute: an attrs object that
+	// is not JSON counts as not reported rather than failing the query.
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, trace_id, type,
+		       CASE WHEN json_valid(attrs) THEN
+		         CASE WHEN json_type(attrs, '$.stop') = 'text' THEN json_extract(attrs, '$.stop') END END
+		  FROM events
+		 WHERE session_id = ? AND type IN (?, ?, ?)
+		 ORDER BY id`,
+		string(sessionID), string(event.RunStarted), string(event.RunFinished), string(event.RunAborted))
+	if err != nil {
+		return nil, "", fmt.Errorf("store: trace runs: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	runs = map[event.ID]TraceStatus{}
+	for rows.Next() {
+		var (
+			id, traceID, typ string
+			stop             sql.NullString
+		)
+		if err := rows.Scan(&id, &traceID, &typ, &stop); err != nil {
+			return nil, "", fmt.Errorf("store: trace runs: %w", err)
+		}
+		lastRun = event.ID(id)
+		status := TraceFinished
+		switch {
+		case event.Type(typ) == event.RunStarted:
+			status = TraceRunning
+		// An aborted run writes both events, run.finished last, and its stop
+		// says the same thing.
+		case event.Type(typ) == event.RunAborted, stop.String == "aborted":
+			status = TraceAborted
+		case stop.String == "error":
+			status = TraceError
+		}
+		runs[event.ID(traceID)] = status
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", fmt.Errorf("store: trace runs: %w", err)
+	}
+	return runs, lastRun, nil
+}
+
+// tracesWaiting reads the traces of the session whose message is still to
+// get its turn: the ones with a message in the mailbox, and the one of the
+// turn in flight until its run starts. That turn has taken its messages out
+// of the mailbox and is still preparing them (a voice note is transcribed
+// here), so nothing but the session's turn token says a run is coming. The
+// token is an id like any event's, so a run event after it (lastRun) means
+// the run has started; the turn's trace is the one of the last message it
+// took (docs/traceability.md), which TakePending placed just before the token.
+func (s *SQLite) tracesWaiting(ctx context.Context, sessionID, lastRun event.ID) (map[event.ID]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT trace_id FROM messages
+		 WHERE session_id = ?1 AND role = 'user' AND pending = 1
+		UNION
+		SELECT trace_id FROM (
+		  SELECT m.trace_id FROM messages AS m JOIN sessions AS s ON s.id = m.session_id
+		   WHERE m.session_id = ?1 AND m.role = 'user' AND m.pending = 0
+		     AND s.turn_token > ?2 AND m.pos < s.turn_token
+		   ORDER BY m.pos DESC, m.id DESC LIMIT 1)`,
+		string(sessionID), string(lastRun))
+	if err != nil {
+		return nil, fmt.Errorf("store: traces waiting: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[event.ID]bool{}
+	for rows.Next() {
+		var traceID string
+		if err := rows.Scan(&traceID); err != nil {
+			return nil, fmt.Errorf("store: traces waiting: %w", err)
+		}
+		out[event.ID(traceID)] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: traces waiting: %w", err)
 	}
 	return out, nil
 }

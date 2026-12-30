@@ -294,6 +294,7 @@ func (h *handlers) ListTraces(w http.ResponseWriter, r *http.Request, id gen.Id)
 			EndedAt:   t.EndedAt,
 			Events:    t.Events,
 			ToolCalls: t.ToolCalls,
+			Status:    gen.TraceSummaryStatus(t.Status),
 			LastType:  optString(string(t.LastType)),
 			Preview:   optString(t.Preview),
 
