@@ -98,6 +98,11 @@ eval-browser *args:
 browserstream addr="127.0.0.1:8090":
     go run ./tools/browserstream --addr {{addr}}
 
+# The workbench of the browser loop (tools/browserlab/README.md), e.g.
+# `just browserlab --config ~/.config/holaclaw --agent main`.
+browserlab *args:
+    go run ./tools/browserlab {{args}}
+
 # End-to-end tests of deploy/install.sh in throwaway Debian machines with
 # Docker, Podman or neither (deploy/test/install-e2e.sh). Needs a rootful
 # Docker. `just install-e2e podman-rootless` runs one scenario.

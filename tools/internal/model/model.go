@@ -1,5 +1,6 @@
-// Package model loads the eval model list: OpenAI-compatible endpoints the
-// harness may drive (tools/eval/README.md). API keys are read from the
+// Package model loads the development model list, testdata/eval/models.toml:
+// OpenAI-compatible endpoints the eval harness and the browser lab may drive
+// (tools/eval/README.md, tools/browserlab/README.md). API keys are read from the
 // environment, never from the file, and never printed or recorded.
 package model
 

@@ -1,0 +1,144 @@
+/* HolaClaw design tokens — one language for the website, the Desktop app and the iOS app.
+   Dark is the default. Light applies with [data-theme="light"] on any ancestor, or from the
+   OS setting unless the page pins [data-theme="dark"].
+
+   Groups:  neutrals · accents (each with -soft and -line) · brand · type · shape · space · depth · motion
+   Rule:    components read tokens only. A colour that is not here does not exist; add it to BOTH themes first.
+   Platform notes (allowed overrides, nothing else):
+     · iOS   --hc-ground goes to near-black (oklch 0.11) for OLED; system font (SF Pro) replaces Inter.
+     · Web   headings use --hc-font-display; apps never do.                                          */
+
+:root {
+  color-scheme: dark;
+
+  /* ── Neutrals · hue 255, elevation goes lighter in dark ── */
+  --hc-ground:    oklch(0.145 0.006 255);  /* rail, footer, code wells, deepest layer */
+  --hc-bg:        oklch(0.165 0.006 255);  /* page / window background */
+  --hc-surface:   oklch(0.190 0.007 255);  /* cards, panels, list groups */
+  --hc-raised:    oklch(0.215 0.007 255);  /* raised cards, agent bubbles, inputs */
+  --hc-overlay:   oklch(0.245 0.008 255);  /* menus, dialogs, popovers, tooltips */
+  --hc-hover:     oklch(0.280 0.008 255);  /* hover on any of the above */
+  --hc-line:      oklch(0.280 0.008 255);  /* hairlines, dividers */
+  --hc-line-2:    oklch(0.340 0.010 255);  /* strong borders, dashed placeholders */
+  --hc-wash:      oklch(1 0 0 / 0.05);     /* neutral fill over any surface (chips, tracks) */
+  --hc-text:      oklch(0.970 0.004 255);
+  --hc-text-2:    oklch(0.840 0.006 255);
+  --hc-muted:     oklch(0.700 0.010 255);  /* secondary text: 4.5:1 on --hc-bg */
+  --hc-muted-2:   oklch(0.560 0.010 255);  /* tertiary text, ≥ 3:1 — large or non-essential only */
+
+  /* ── Accents · fixed hues, meaning never changes ── */
+  --hc-primary:        oklch(0.62 0.20 258);   /* act: primary buttons, selection, user bubble */
+  --hc-primary-hover:  oklch(0.66 0.20 258);
+  --hc-primary-soft:   oklch(0.62 0.20 258 / 0.16);
+  --hc-primary-line:   oklch(0.62 0.20 258 / 0.45);
+  --hc-on-primary:     oklch(0.99 0 0);
+  --hc-link:           oklch(0.78 0.12 250);   /* links and info */
+  --hc-teal:           oklch(0.78 0.13 175);   /* alive: running, success, brand mark */
+  --hc-teal-soft:      oklch(0.78 0.13 175 / 0.14);
+  --hc-teal-line:      oklch(0.78 0.13 175 / 0.45);
+  --hc-amber:          oklch(0.82 0.15 75);    /* attention: warnings, needs-attention, waiting */
+  --hc-amber-soft:     oklch(0.82 0.15 75 / 0.14);
+  --hc-amber-line:     oklch(0.82 0.15 75 / 0.45);
+  --hc-red:            oklch(0.68 0.20 25);    /* destructive, errors */
+  --hc-red-soft:       oklch(0.68 0.20 25 / 0.15);
+  --hc-red-line:       oklch(0.68 0.20 25 / 0.45);
+
+  /* ── Brand ── */
+  --hc-hola: linear-gradient(110deg, oklch(0.70 0.17 240), oklch(0.82 0.14 200), oklch(0.82 0.15 175), oklch(0.70 0.17 240));
+  --hc-mascot-shadow: drop-shadow(0 14px 18px oklch(0 0 0 / 0.4));
+
+  /* ── Type ── */
+  --hc-font-sans:    'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --hc-font-mono:    'JetBrains Mono', ui-monospace, 'SF Mono', monospace;
+  --hc-font-display: 'Newsreader', Georgia, serif;     /* website only */
+  --hc-font-brand:   'Outfit', var(--hc-font-sans);    /* the HolaClaw wordmark only */
+  --hc-features: "cv11", "ss01";
+
+  /* ── Shape ── */
+  --hc-r-xs: 6px;    /* chips, tags, kbd */
+  --hc-r-sm: 8px;    /* small buttons, inputs in apps */
+  --hc-r-md: 12px;   /* cards, panels, menus */
+  --hc-r-lg: 16px;   /* large cards, dialogs, code blocks */
+  --hc-r-xl: 24px;   /* hero cards, iOS grouped lists, sheets */
+  --hc-r-pill: 999px;
+  --hc-r-avatar: 24%;  /* avatars and app tiles: a share of the size */
+
+  /* ── Space · 4px grid ── */
+  --hc-s-1: 4px;  --hc-s-2: 8px;  --hc-s-3: 12px; --hc-s-4: 16px;
+  --hc-s-5: 20px; --hc-s-6: 24px; --hc-s-8: 32px; --hc-s-12: 48px; --hc-s-16: 64px;
+
+  /* ── Depth ── */
+  --hc-sh-1: 0 12px 34px oklch(0 0 0 / 0.45);         /* menus, popovers */
+  --hc-sh-2: 0 20px 60px oklch(0 0 0 / 0.50);         /* dialogs, sheets */
+  --hc-sh-3: 0 6px 18px oklch(0 0 0 / 0.35);          /* pills, floating buttons */
+  --hc-sh-primary: 0 10px 30px oklch(0.62 0.20 258 / 0.28);
+  --hc-edge: inset 0 0 0 1px oklch(1 0 0 / 0.05);     /* 1px inner outline on floating surfaces */
+
+  /* ── Motion ── */
+  --hc-ease-out:    cubic-bezier(.22,.8,.25,1);   /* entrances, hovers */
+  --hc-ease-in-out: cubic-bezier(.7,.02,.25,1);   /* panels, layout moves */
+  --hc-spring:      cubic-bezier(.34,1.56,.64,1); /* small pops: badges, checkmarks */
+  --hc-t-fast: .13s; --hc-t-mid: .26s; --hc-t-slow: .42s;
+}
+
+/* Light — same names, nothing else. Elevation goes whiter and leans on shadow. */
+:root[data-theme="light"], [data-theme="light"] {
+  color-scheme: light;
+  --hc-ground:    oklch(0.955 0.005 255);
+  --hc-bg:        oklch(0.972 0.005 255);
+  --hc-surface:   oklch(0.992 0.003 255);
+  --hc-raised:    oklch(1 0 0);
+  --hc-overlay:   oklch(1 0 0);
+  --hc-hover:     oklch(0.945 0.006 255);
+  --hc-line:      oklch(0.870 0.008 255);
+  --hc-line-2:    oklch(0.800 0.010 255);
+  --hc-wash:      oklch(0 0 0 / 0.045);
+  --hc-text:      oklch(0.220 0.014 255);
+  --hc-text-2:    oklch(0.370 0.014 255);
+  --hc-muted:     oklch(0.500 0.012 255);
+  --hc-muted-2:   oklch(0.600 0.012 255);
+
+  --hc-primary:        oklch(0.55 0.20 258);
+  --hc-primary-hover:  oklch(0.50 0.20 258);
+  --hc-primary-soft:   oklch(0.55 0.20 258 / 0.10);
+  --hc-primary-line:   oklch(0.55 0.20 258 / 0.40);
+  --hc-on-primary:     oklch(0.99 0 0);
+  --hc-link:           oklch(0.50 0.16 258);
+  --hc-teal:           oklch(0.52 0.11 178);
+  --hc-teal-soft:      oklch(0.52 0.11 178 / 0.11);
+  --hc-teal-line:      oklch(0.52 0.11 178 / 0.45);
+  --hc-amber:          oklch(0.60 0.14 68);
+  --hc-amber-soft:     oklch(0.72 0.15 75 / 0.16);
+  --hc-amber-line:     oklch(0.60 0.14 68 / 0.45);
+  --hc-red:            oklch(0.55 0.20 25);
+  --hc-red-soft:       oklch(0.55 0.20 25 / 0.10);
+  --hc-red-line:       oklch(0.55 0.20 25 / 0.40);
+
+  --hc-hola: linear-gradient(110deg, oklch(0.52 0.19 252), oklch(0.56 0.13 210), oklch(0.56 0.12 180), oklch(0.52 0.19 252));
+  --hc-mascot-shadow: drop-shadow(0 0 .6px oklch(0.30 0.04 255 / 0.55)) drop-shadow(0 8px 12px oklch(0.30 0.04 255 / 0.22));
+
+  --hc-sh-1: 0 10px 26px oklch(0.25 0.02 255 / 0.12);
+  --hc-sh-2: 0 20px 50px oklch(0.25 0.02 255 / 0.18);
+  --hc-sh-3: 0 6px 16px oklch(0.25 0.02 255 / 0.14);
+  --hc-sh-primary: 0 10px 26px oklch(0.55 0.20 258 / 0.22);
+  --hc-edge: inset 0 0 0 1px oklch(0 0 0 / 0.07);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --hc-ground: oklch(0.955 0.005 255); --hc-bg: oklch(0.972 0.005 255); --hc-surface: oklch(0.992 0.003 255);
+    --hc-raised: oklch(1 0 0); --hc-overlay: oklch(1 0 0); --hc-hover: oklch(0.945 0.006 255);
+    --hc-line: oklch(0.870 0.008 255); --hc-line-2: oklch(0.800 0.010 255); --hc-wash: oklch(0 0 0 / 0.045);
+    --hc-text: oklch(0.220 0.014 255); --hc-text-2: oklch(0.370 0.014 255); --hc-muted: oklch(0.500 0.012 255); --hc-muted-2: oklch(0.600 0.012 255);
+    --hc-primary: oklch(0.55 0.20 258); --hc-primary-hover: oklch(0.50 0.20 258); --hc-primary-soft: oklch(0.55 0.20 258 / 0.10); --hc-primary-line: oklch(0.55 0.20 258 / 0.40);
+    --hc-link: oklch(0.50 0.16 258);
+    --hc-teal: oklch(0.52 0.11 178); --hc-teal-soft: oklch(0.52 0.11 178 / 0.11); --hc-teal-line: oklch(0.52 0.11 178 / 0.45);
+    --hc-amber: oklch(0.60 0.14 68); --hc-amber-soft: oklch(0.72 0.15 75 / 0.16); --hc-amber-line: oklch(0.60 0.14 68 / 0.45);
+    --hc-red: oklch(0.55 0.20 25); --hc-red-soft: oklch(0.55 0.20 25 / 0.10); --hc-red-line: oklch(0.55 0.20 25 / 0.40);
+    --hc-hola: linear-gradient(110deg, oklch(0.52 0.19 252), oklch(0.56 0.13 210), oklch(0.56 0.12 180), oklch(0.52 0.19 252));
+    --hc-mascot-shadow: drop-shadow(0 0 .6px oklch(0.30 0.04 255 / 0.55)) drop-shadow(0 8px 12px oklch(0.30 0.04 255 / 0.22));
+    --hc-sh-1: 0 10px 26px oklch(0.25 0.02 255 / 0.12); --hc-sh-2: 0 20px 50px oklch(0.25 0.02 255 / 0.18); --hc-sh-3: 0 6px 16px oklch(0.25 0.02 255 / 0.14);
+    --hc-sh-primary: 0 10px 26px oklch(0.55 0.20 258 / 0.22); --hc-edge: inset 0 0 0 1px oklch(0 0 0 / 0.07);
+  }
+}

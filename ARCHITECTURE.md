@@ -245,6 +245,6 @@ error.
 | `internal/browser` | the executor; `proto`, `client`, `live` on the daemon side; `sidecar`, `page`, `cdp`, `chromium` in the sidecar |
 | `internal/channel` | the channel contract; `telegram`, `slack`, `googlechat`, `whatsapp` implement it |
 | `internal/backup` | backup archives, verification and restore |
-| `tools/` | development tools, not shipped: `eval` (the eval harness), `docgen` (the reference docs), `browserstream`, `pagedump`, `recall` |
+| `tools/` | development tools, not shipped: `eval` (the eval harness), `docgen` (the reference docs), `browserlab` (the workbench of the browser loop), `browserstream`, `pagedump`, `recall` |
 | `deploy/` | the install script, systemd units, the container image and the e2e test of the guides |
 | `flake.nix`, `nix/` | the dev shell, the package, the NixOS module, the container build and the NixOS tests |

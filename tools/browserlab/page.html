@@ -1,0 +1,820 @@
+<!doctype html>
+<!--
+  The lab's page (tools/browserlab). It polls /api/state and reads a run again
+  when something changed. Everything a run holds came from a web page or a
+  model: it goes in as text, never as HTML.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser lab</title>
+<link rel="icon" href="/assets/icon-dark.png">
+<link rel="stylesheet" href="/assets/tokens.css">
+<link rel="stylesheet" href="/assets/browser-lab.css">
+<style>
+  /* The look is the design's: tokens.css and browser-lab.css are unchanged
+     copies of the design project's files. Here is only what it does not draw. */
+  @font-face { font-family: Inter; src: url(/assets/inter.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
+  @font-face { font-family: "JetBrains Mono"; src: url(/assets/jetbrains-mono.woff2) format("woff2"); font-weight: 400 600; font-display: swap; }
+  body { margin: 0; }
+  [hidden] { display: none !important; }
+  .hc-btn:disabled { opacity: .4; cursor: default; }
+  .bad { color: var(--hc-red) !important; } .good { color: var(--hc-teal) !important; } .warned { color: var(--hc-amber) !important; }
+  .words { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .callout { margin: 16px 28px 0; padding: 12px 14px; border-radius: var(--hc-r-md); border: 1px solid var(--hc-red-line); background: var(--hc-red-soft); color: var(--hc-red); }
+  .brand picture { display: contents; } .brand source { display: none; }
+  .rail .grp > .more { justify-self: start; height: 30px; padding: 0 8px; font-size: 12.5px !important; }
+  .rail .grp > .row { padding: 0 8px; font-size: 12.5px; color: var(--hc-text-2); }
+  .rail input { width: 48px; padding: 5px 8px; border-radius: var(--hc-r-sm); border: 1px solid var(--hc-line-2); background: var(--hc-raised); }
+  .mark.going { background: var(--hc-teal-soft); }
+  .mark.going::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--hc-teal); }
+  #run { flex: 1; display: flex; flex-direction: column; }
+  .step .t > div + div { margin-top: 4px; }
+  .els { max-height: 560px; overflow: auto; } .well > pre { max-height: 560px; overflow: auto; }
+  .els li { grid-template-columns: 60px 76px minmax(0, 1fr) auto; } .els li > span:last-child { max-width: 160px; text-align: right; }
+  .els li.hit { background: var(--hc-primary-soft); }
+  .now-b > div { flex: 1 1 300px; display: grid; gap: 6px; }
+  .now .hc-field { margin: 12px 0; } .now textarea { font: 400 12px/1.6 var(--hc-font-mono); }
+  .now + .top { margin-top: 8px; }
+  .call + .call { margin-top: -16px; } .call:last-child { margin-bottom: 0; }
+  .did .dis { grid-column: 2/-1; } .did .dis summary { padding: 4px 0; font-size: 12.5px; color: var(--hc-muted); } .did .dis pre { margin-top: 4px; }
+  .note > h3 { margin-bottom: 6px !important; }
+  .toolrow { padding: 0 14px 12px; } .toolrow p { margin-top: 2px; color: var(--hc-text-2); } .toolrow small { color: var(--hc-muted); font-size: 12px; }
+  .well .dis .dis { margin-left: 14px; } .well .dis .dis:last-child { border-bottom: 0; }
+  .ans ul { display: grid; margin-bottom: 16px; } .ans li ul, .ans li ol { grid-column: 2/-1; margin: 6px 0 0; } .ans li li { padding: 4px 0; border-bottom: 0; font-size: 14px; }
+  .ans h3 { margin-bottom: 8px; } .ans code { font: 400 13px var(--hc-font-mono); }
+  .ans p, .ans li { overflow-wrap: anywhere; } .ans li > div { min-width: 0; grid-column: 2/-1; }
+  .args .ans { font-weight: 400; } .args .ans div { display: block; } .args .ans code { margin: 0; color: inherit; } .args .ans > :last-child { margin-bottom: 0; }
+  .scroll { overflow-x: auto; border: 1px solid var(--hc-line); border-radius: var(--hc-r-md); margin-bottom: 16px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 10px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--hc-line); } tr:last-child > * { border-bottom: 0; } th { font-weight: 600; }
+  .form { display: grid; gap: 16px; max-width: 680px; } .form > .hc-btn { justify-self: start; }
+  dialog { width: min(560px, 92vw); padding: 22px; border: 0; border-radius: var(--hc-r-lg); background: var(--hc-overlay); color: var(--hc-text); box-shadow: var(--hc-edge), var(--hc-sh-2); }
+  dialog::backdrop { background: oklch(0 0 0 / .5); } dialog h3 { font-size: 15px; font-weight: 600; }
+  .check { display: flex; align-items: center; gap: 8px; } .check input { width: 16px; height: 16px; accent-color: var(--hc-teal); }
+  @media (min-width: 901px) {
+    .rail { position: sticky; top: 0; align-self: start; height: 100vh; overflow: auto; }
+    #steps { position: sticky; top: 0; max-height: 100vh; overflow: auto; }
+  }
+</style>
+</head>
+<body>
+<div class="bl">
+<aside class="rail" aria-label="Runs and cases">
+  <div class="brand"><picture><source srcset="/assets/icon-light.png" media="(prefers-color-scheme: light)"><img src="/assets/icon-dark.png" alt=""></picture>Browser lab</div>
+  <button type="button" id="newrun" class="hc-btn primary"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"></path></svg>New run</button>
+  <div class="grp"><div class="eb">Runs</div><p id="queued" hidden></p><ul id="runs" class="runs"></ul><button type="button" id="allruns" class="hc-btn ghost more" hidden></button></div>
+  <div class="grp"><div class="eb">Cases</div><ul id="cases" class="runs"></ul><p id="nocases">No cases yet. Save a run with its right answer to test it again later.</p>
+    <div id="batch" class="row" hidden><input id="times" type="number" min="1" max="20" value="3" aria-label="How many times"> times <button type="button" id="runall" class="hc-btn secondary more">Run every case</button></div></div>
+  <dl id="setup"></dl>
+</aside>
+
+<main class="main">
+  <div id="error" class="callout" role="alert" hidden></div>
+  <div id="new" class="new" hidden></div>
+  <div id="run" hidden>
+    <header class="rh" id="head"></header>
+    <div class="cols"><div class="steps"><nav id="steps" aria-label="Steps of the run"></nav></div><section class="pane" id="pane" aria-label="Details"></section></div>
+  </div>
+</main>
+
+<dialog id="caseform"><form method="dialog" class="form">
+  <h3>Case</h3>
+  <div class="hc-field"><label for="cname">Name: lower-case letters, digits and hyphens</label><input id="cname" required pattern="[a-z0-9][a-z0-9\-]*"></div>
+  <div class="hc-field"><label for="crequest">Request</label><textarea id="crequest" rows="3" required></textarea></div>
+  <div class="hc-field"><label for="cchat">Chat message it was written from (optional)</label><textarea id="cchat" rows="2"></textarea></div>
+  <div class="hc-field"><label for="curl">Starting address (optional)</label><input id="curl" type="url"></div>
+  <div class="hc-field"><label for="cwant">Right answer</label><textarea id="cwant" rows="3" required></textarea></div>
+  <div class="hc-field"><label for="cmatch">Patterns the answer must match, one per line (optional)</label><textarea id="cmatch" rows="2" spellcheck="false" placeholder="(?i)in stock"></textarea></div>
+  <label class="check"><input type="checkbox" id="cchanges"> The right answer changes over time</label>
+  <label class="check"><input type="checkbox" id="cours"> We wrote the request, not the main agent</label>
+  <div class="hc-field"><label for="clive">In the live agent it</label><select id="clive"><option value="">is not known</option><option>failed</option><option>was slow</option><option>worked</option></select></div>
+  <div class="hc-field"><label for="cnote">Note</label><input id="cnote"></div>
+  <div class="row"><button class="hc-btn primary" value="save">Save case</button><button type="button" class="hc-btn ghost" id="ccancel">Cancel</button></div>
+</form></dialog>
+</div>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var state = null, cases = [], runs = [], shown = null;
+  var screen = "";     // run | new | case; "" is not known yet
+  var chosen = "";     // the run on show; "" follows the one in flight
+  var view = "";       // of a run: result | opening | a turn's number; "" is live, or the result once it ends
+  var tab = "";        // of a turn: pic | els | text | sent; "" is the picture, if there is one
+  var pausing = 0;     // the run asked to pause, until it stops
+  var drafts = {}, opened = {}, everyRun = false;
+
+  // el builds an element. Text always goes in as text.
+  function el(tag, props, kids) {
+    var e = document.createElement(tag);
+    Object.keys(props || {}).forEach(function (k) {
+      if (k === "class") { e.className = props[k]; } else if (k === "text") { e.textContent = props[k]; } else if (k === "key") { e.dataset.key = props[k]; }
+      else if (k.indexOf("aria-") === 0 || k === "for" || k === "role") { e.setAttribute(k, props[k]); } else { e[k] = props[k]; }
+    });
+    (kids || []).forEach(function (c) { if (c) { e.appendChild(typeof c === "string" ? txt(c) : c); } });
+    return e;
+  }
+  function txt(s) { return document.createTextNode(s); }
+  // fill replaces what a box holds, and gives the focus back to the same button.
+  function fill(box, kids) {
+    var a = document.activeElement, key = a && box.contains(a) && a.dataset.key;
+    box.replaceChildren.apply(box, kids.filter(Boolean));
+    if (key) { var b = box.querySelector('[data-key="' + CSS.escape(key) + '"]'); if (b) { b.focus({ preventScroll: true }); } }
+  }
+  var paths = {
+    plus: "M8 3v10M3 8h10", right: "M3 8.5l3.5 3.5L13 4.5", wrong: "M4 4l8 8M12 4l-8 8", warn: "M8 2.5l6 11H2zM8 7v3M8 12v.1", lines: "M3 4.5h10M3 8h10M3 11.5h6",
+    prev: "M10 3L5 8l5 5", next: "M6 3l5 5-5 5", spark: "M8 2l1.5 4.5L14 8l-4.5 1.5L8 14l-1.5-4.5L2 8l4.500-1.500z",
+    globe: "M2.500 8a5.500 5.500 0 1 0 11 0a5.500 5.500 0 1 0 -11 0M2.500 8h11M8 2.500c2 2 2 9 0 11M8 2.500c-2 2-2 9 0 11", check: "M8 2l5 2v4c0 3-2 5-5 6c-3-1-5-3-5-6V4zM6 8l1.500 1.500L10.500 6.500"
+  };
+  function icon(name, says) {
+    var ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), p = document.createElementNS(ns, "path");
+    s.setAttribute("viewBox", name === "fold" ? "0 0 12 12" : "0 0 16 16"); p.setAttribute("d", name === "fold" ? "M4 2l4 4-4 4" : paths[name]); s.appendChild(p);
+    if (says) { s.setAttribute("role", "img"); s.setAttribute("aria-label", says); } else { s.setAttribute("aria-hidden", "true"); }
+    return s;
+  }
+  function btn(style, text, onclick, more) { return el("button", Object.assign({ type: "button", class: "hc-btn " + style, text: text, onclick: onclick, key: "b-" + text }, more)); }
+  function field(id, label, input) { input.id = id; return el("div", { class: "hc-field" }, [el("label", { for: id, text: label }), input]); }
+  function mascot(src, title, text) { return el("div", { class: "wait" }, [el("img", { src: src, alt: "" }), el("b", { text: title }), el("span", { class: "mut", text: text })]); }
+
+  function say(err) { $("error").hidden = !err; $("error").textContent = err ? String(err.message || err) : ""; }
+  function read(r) { return r.json().then(function (v) { if (!r.ok) { throw new Error(v.error || r.statusText); } return v; }); }
+  function get(path) { return fetch(path).then(read); }
+  function post(path, body) {
+    return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })
+      .then(read).then(function (v) { say(); poll(); return v; }).catch(function (e) { say(e); throw e; });
+  }
+  function quiet() {}
+  function secs(ms) { return ((ms || 0) / 1000).toFixed(1) + " s"; }
+  function usd(n) { return n ? "$" + (n / 1e9).toFixed(4) : ""; }
+  function verdict(r) { return r.mark || r.auto || ""; }
+  function count(n, what) { return n + " " + what + (n === 1 ? "" : "s"); }
+  function size(n) { return n < 1000 ? n + " bytes" : (n / 1000).toFixed(1) + " KB"; }
+  function pad(n) { return String(n).padStart(2, "0"); }
+  function parse(s) { try { return JSON.parse(s); } catch (e) { return s; } }
+  function clip(s, n) { return s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s; }
+  function capital(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+  function sum(list, f) { return list.reduce(function (n, x) { return n + (f(x) || 0); }, 0); }
+
+  // ── polling ───────────────────────────────────────────────────────────────
+
+  var rev = -1, busy = false, missed = 0;
+  function poll() {
+    if (busy) { return; }
+    busy = true;
+    get("/api/state").then(function (s) {
+      if (missed) { missed = 0; say(); }
+      var moved = s.rev !== rev || !state || state.run !== s.run;
+      state = s;
+      if (!moved) { return; }
+      return refresh().then(function () { rev = s.rev; });
+    }).catch(function (e) { missed++; say(missed > 2 ? "The lab does not answer. Is it still open? (" + e.message + ")" : ""); })
+      .then(function () { busy = false; });
+  }
+  function current() { return chosen || (state && state.run) || (shown && shown.run.id) || (runs[0] && runs[0].id) || ""; }
+  function refresh(asked) {
+    return Promise.all([get("/api/cases"), get("/api/runs")]).then(function (v) {
+      cases = v[0]; runs = v[1];
+      var id = current();
+      return id ? get("/api/runs/" + id) : null;
+    }).then(function (v) {
+      if (v && shown && v.run.id !== shown.run.id && !chosen) { view = ""; }
+      shown = v;
+      if (state.stop || !state.run) { pausing = ""; }
+      if (!screen) { screen = shown ? "run" : "new"; form.by = state.chat ? "agent" : "hand"; draw(true); } else { draw(asked); }
+    });
+  }
+
+  // draw shows what there is. asked says a person did something: only then is a
+  // form they may be writing in drawn again.
+  function draw(asked) {
+    rail();
+    var on = function (id, yes) { $(id).hidden = !yes; };
+    on("new", screen !== "run"); on("run", screen === "run");
+    if (screen === "run") { run(asked); } else if (asked) { newRun(); }
+    watch();
+  }
+
+  // ── left: runs and cases ──────────────────────────────────────────────────
+
+  function rail() {
+    var some = everyRun ? runs : runs.slice(0, 8), inRun = screen === "run";
+    $("queued").hidden = !state.queued.length; $("queued").textContent = count(state.queued.length, "more run") + " waiting";
+    $("allruns").hidden = some.length === runs.length; $("allruns").textContent = "Show all " + runs.length;
+    fill($("runs"), some.map(function (r) {
+      var v = verdict(r), going = r.id === state.run;
+      return el("li", {}, [el("button", { type: "button", class: "run", key: r.id, title: r.request, "aria-current": String(inRun && Boolean(shown) && shown.run.id === r.id), onclick: function () { show(r.id); } }, [
+        el("span", { class: "mark " + (going ? "going" : v) }, [v && !going ? icon(v, capital(v)) : null]),
+        el("span", {}, [el("b", { text: r.case || r.request }), el("small", { class: "num", text: count(r.turns, "turn") + " · " + (going ? "running" : r.status === "finished" ? secs(r.took_ms) : r.status) })])
+      ])]);
+    }));
+    $("nocases").hidden = cases.length > 0; $("batch").hidden = !cases.length;
+    fill($("cases"), cases.map(function (c) {
+      return el("li", {}, [el("button", { type: "button", class: "run", key: "case-" + c.name, title: c.request, "aria-current": String(screen === "case" && form.of.name === c.name), onclick: function () { form.of = c; screen = "case"; draw(true); } }, [
+        el("span", { class: "mark" }), el("span", {}, [el("b", { text: c.name }), el("small", { text: clip(c.request, 60) })])
+      ])]);
+    }));
+    fill($("setup"), [["Plan", state.plan], ["Decide", state.decide || "none"], ["Code", state.version]].concat(state.notes.map(function (n) { return ["Note", n]; })).map(function (f) {
+      return el("div", {}, [el("dt", { text: f[0] }), el("dd", { text: f[1] })]);
+    }));
+  }
+  $("allruns").onclick = function () { everyRun = true; rail(); };
+  $("runall").onclick = function () { start({ all: true, times: Number($("times").value) }); };
+  $("newrun").onclick = function () { screen = "new"; draw(true); };
+
+  function show(id) { screen = "run"; chosen = id === state.run ? "" : id; view = ""; tab = ""; refresh(true).then(top).catch(say); }
+  function top() { window.scrollTo(0, 0); }
+  function start(body) {
+    post("/api/runs", body).then(function () { chosen = ""; view = ""; tab = ""; screen = "run"; top(); return refresh(true); }).catch(quiet);
+  }
+  // see opens a part of the run on show. It stays there when the run goes on.
+  function see(v) {
+    view = v; chosen = v === "" ? "" : shown.run.id; draw(true);
+    if ($("pane").getBoundingClientRect().top < 0) { $("pane").scrollIntoView(); }
+  }
+
+  // ── a new run ─────────────────────────────────────────────────────────────
+
+  var form = { by: "agent", chat: "", request: "", url: "", got: null, asking: false, of: {} };
+  function box(name, rows, holder) { var t = el("textarea", { rows: rows, value: form[name], placeholder: holder, oninput: function () { form[name] = t.value; } }); return t; }
+  function newRun() {
+    if (screen === "case") { return oneCase(form.of); }
+    var agent = form.by === "agent", got = agent ? form.got : null, out = [
+      el("h1", { text: "What should the browser do?" }),
+      el("div", { class: "hc-seg", role: "group", "aria-label": "Who writes the request" }, [["agent", "Let the agent write it"], ["hand", "Write it myself"]].map(function (b) {
+        return el("button", { type: "button", text: b[1], key: b[0], "aria-pressed": String(form.by === b[0]), onclick: function () { form.by = b[0]; newRun(); } });
+      }))
+    ];
+    if (agent) {
+      out.push(field("chat", "Chat message", box("chat", 3, "Ask as you would in a chat")),
+        el("div", { class: "row" }, [btn("secondary", form.asking ? "Asking…" : "Ask the agent", askAgent, { id: "askagent", disabled: form.asking || !state.chat, key: "ask" }), el("span", { class: "mut", text: state.chat ? "with " + state.chat : state.no_ask })]));
+      if (got && !got.found) {
+        out.push(el("div", { class: "wrote" }, [el("h3", { text: got.calls.length ? "It did not start with browser.do" : "It called no tool" }), el("pre", { class: "mono words", text: exactAnswer(got) })]));
+      }
+    }
+    if (!agent || got && got.found) {
+      var url = el("input", { type: "url", value: form.url, placeholder: "https://", oninput: function () { form.url = url.value; } });
+      out.push(el("div", { class: "wrote" }, [
+        agent ? el("div", {}, [el("h3", { text: "What the agent asked for" }), el("p", { class: "mut", text: "Written in " + secs(got.took_ms) + ", " + got.notes.join("; ") + ". Change it before you run it if you like." })]) : null,
+        field("request", "Request", box("request", 3, "What to do, and what to bring back")), field("url", "Starting address (optional)", url),
+        agent ? fold("asked", "Its exact reply", exactAnswer(got)) : null
+      ]), el("div", { class: "row" }, [
+        btn("primary", "Step by step", function () { go(true); }), btn("secondary", "Run", function () { go(false); }),
+        btn("ghost", "Save as case…", function () { var r = typed(); edit({ request: r.request, url: r.url, chat: r.chat, ours: ours(r) }); }),
+        shown ? btn("ghost", "Cancel", function () { screen = "run"; draw(true); }) : null
+      ]));
+    }
+    fill($("new"), out);
+  }
+  // typed is the request in the form, with what the agent called to write it.
+  function typed() {
+    var r = { request: form.request.trim(), url: form.url.trim() };
+    if (form.by === "agent" && form.got) { r.chat = form.got.message; r.asked = form.got.calls; }
+    return r;
+  }
+  // ours says a request is not, word for word, one the agent wrote.
+  function ours(r) { return !(r.asked || []).some(function (c) { var a = parse(c.args); return c.name === "browser.do" && a.intent === r.request && (a.url || "") === (r.url || ""); }); }
+  function go(step) { var r = typed(); if (!r.request) { say("Write a request first."); return; } r.step = step; start(r); }
+  // The agent writes the request; whether it is run is still for a person to say.
+  function askAgent() {
+    var message = form.chat;
+    form.asking = true; form.got = null; newRun();
+    post("/api/ask", { message: message }).then(function (a) {
+      a.message = message; form.got = a;
+      if (a.found) { form.request = a.request; form.url = a.url; }
+    }).catch(quiet).then(function () { form.asking = false; if (screen === "new") { newRun(); } });
+  }
+  function oneCase(c) {
+    fill($("new"), [
+      el("h1", { text: c.name }),
+      el("div", { class: "wrote" }, [["Request", c.request], ["Starting address", c.url], ["Right answer", c.want], ["Chat message", c.chat], ["Note", c.note]].filter(function (f) { return f[1]; }).map(function (f) {
+        return el("div", {}, [el("div", { class: "lab", text: f[0] }), el("p", { class: "words", text: f[1] })]);
+      })),
+      el("div", { class: "row" }, [
+        btn("primary", "Step by step", function () { start({ cases: [c.name], step: true }); }), btn("secondary", "Run", function () { start({ cases: [c.name] }); }),
+        btn("ghost", "Edit case…", function () { edit(c); }), shown ? btn("ghost", "Cancel", function () { screen = "run"; draw(true); }) : null
+      ])
+    ]);
+  }
+
+  var editing = {};
+  function edit(c) {
+    editing = c;
+    $("cname").value = c.name || ""; $("crequest").value = c.request || ""; $("curl").value = c.url || "";
+    $("cchat").value = c.chat || ""; $("cwant").value = c.want || ""; $("cmatch").value = (c.match || []).join("\n"); $("cnote").value = c.note || "";
+    $("cchanges").checked = Boolean(c.changes); $("cours").checked = Boolean(c.ours); $("clive").value = c.live || "";
+    $("caseform").returnValue = ""; $("caseform").showModal();
+  }
+  $("ccancel").onclick = function () { $("caseform").close(); };
+  $("caseform").onclose = function () {
+    if ($("caseform").returnValue !== "save") { return; }
+    var c = { name: $("cname").value, request: $("crequest").value, url: $("curl").value, want: $("cwant").value,
+      match: $("cmatch").value.split("\n").filter(Boolean), changes: $("cchanges").checked, ours: $("cours").checked,
+      chat: $("cchat").value, live: $("clive").value, note: $("cnote").value, allow: editing.allow || [] };
+    if (!editing.name && cases.some(function (o) { return o.name === c.name; })) {
+      say("There is already a case named " + c.name + "."); $("caseform").showModal(); return;
+    }
+    post("/api/cases", c).then(function () { if (screen === "case") { form.of = c; draw(true); } }).catch(function () { $("caseform").showModal(); });
+  };
+
+  // ── a call, in words ──────────────────────────────────────────────────────
+
+  // The model names an element by its ref alone: the name is the page's.
+  function named(ref) { var e = shown.refs[ref]; return e ? e.name || e.role + " without a name" : ref; }
+  function whole(ref) { var e = shown.refs[ref]; return e ? e.role + " " + (e.name || "without a name") : ref; }
+  function chip(name) { return el("code", { class: "tool" + (name === "done" ? " end" : ""), text: name }); }
+  function argsOf(c) { var a = parse(c.args); return a && typeof a === "object" ? a : {}; }
+  // short is a call for the list of turns: a title, and the rest under it.
+  function short(name, a) {
+    switch (name) {
+    case "click": return [named(a.ref), (shown.refs[a.ref] || {}).role];
+    case "type": return ["“" + a.text + "”", "into " + named(a.ref) + (a.submit ? ", then Enter" : "")];
+    case "select": return ["“" + (a.option || a.text) + "”", "in " + named(a.ref)];
+    case "key": return [a.key, a.ref ? "on " + named(a.ref) : ""];
+    case "scroll": return [a.direction || (a.delta_y < 0 ? "up" : "down"), a.ref ? "in " + named(a.ref) : ""];
+    case "back": return ["one page"];
+    case "wait": return ["for the page to settle"];
+    case "navigate": try { var u = new URL(a.url); return u.pathname === "/" ? [u.host, u.search] : [u.pathname, u.search || u.host]; } catch (e) { return [String(a.url)]; }
+    case "find": return ["“" + a.query + "”", "on the page"];
+    case "read": return ["the page's text", a.from ? "from byte " + a.from : "from the top"];
+    case "look": return ["“" + a.question + "”", "at the screen"];
+    case "done": return ["Finish with an answer", "The run ends here"];
+    case "blocked": return ["Ask for a person", a.kind];
+    case "give_up": return ["Stop without an answer", String(a.why).replace(/_/g, " ")];
+    }
+    return [JSON.stringify(a)];
+  }
+  // full is a call as a sentence.
+  function full(name, a) {
+    switch (name) {
+    case "click": return "Click " + named(a.ref);
+    case "type": return "Type “" + a.text + "” into " + named(a.ref) + (a.submit ? ", then press Enter" : "");
+    case "select": return "Choose “" + (a.option || a.text) + "” in " + named(a.ref);
+    case "key": return "Press " + a.key + (a.ref ? " on " + named(a.ref) : "");
+    case "scroll": return "Scroll " + short(name, a)[0] + (a.ref ? " in " + named(a.ref) : "");
+    case "back": return "Go back one page";
+    case "wait": return "Wait for the page to settle";
+    case "navigate": return "Go to " + a.url;
+    case "find": return "Look for “" + a.query + "” on the page";
+    case "read": return "Read the page's text " + short(name, a)[1];
+    case "look": return "Look at the screen: “" + a.question + "”";
+    case "done": return "Finish with an answer";
+    case "blocked": return "Ask for a person: " + a.kind;
+    case "give_up": return "Give up: " + String(a.why).replace(/_/g, " ");
+    }
+    return name + " " + JSON.stringify(a);
+  }
+  var labels = { text: "Text", url: "Address", query: "Look for", option: "Option", key: "Key", direction: "Direction", from: "From byte", question: "Question", answer: "Answer", kind: "Needs", why: "Why", screenshot: "Picture" };
+  function rows(name, a) {
+    return Object.keys(a).filter(function (k) { return k !== "ref" && k !== "submit"; }).map(function (k) { return [labels[k] || k, typeof a[k] === "string" ? a[k] : JSON.stringify(a[k])]; })
+      .concat(a.ref ? [[name === "type" ? "Into" : name === "select" ? "In" : "Element", whole(a.ref), a.ref]] : [], a.submit ? [["Then", "press Enter"]] : []);
+  }
+
+  // ── a run ─────────────────────────────────────────────────────────────────
+
+  function inFlight() { return Boolean(shown && state.run && shown.run.id === state.run); }
+  function used(t) { return t.by_person || t.answers[t.used]; }
+  function lastTurn() { return shown.turns[shown.turns.length - 1]; }
+  function modelTime(t) { return sum(t.answers, function (a) { return a.took_ms; }) + sum(t.side, function (s) { return s.took_ms; }); }
+  function browserTime(ops) { return sum(ops, function (o) { return o.took_ms; }); }
+  function writing() {
+    var a = document.activeElement;
+    return a && $("pane").contains(a) && (a.tagName === "SELECT" || a.tagName === "TEXTAREA" && a.value !== "");
+  }
+
+  function run(asked) {
+    if (!shown) { fill($("head"), []); fill($("steps"), []); fill($("pane"), [mascot("/assets/mascot-laptop.png", "The run is about to start", "It appears here in a moment.")]); return; }
+    var live = inFlight(), n = typeof view === "number" ? shown.turns[view - 1] : null;
+    if (typeof view === "number" && !n || view === "result" && live) { view = ""; }
+    head(live); steps(live);
+    if (!asked && writing()) { return; }
+    fill($("pane"), n ? turn(n) : view === "opening" ? opening() : live ? liveView() : [result()]);
+  }
+
+  function head(live) {
+    var r = shown.run, s = state.stop, v = verdict(r);
+    var pill = live ? (s ? ["amber", "Waiting for you"] : pausing === r.id ? ["amber", "Pausing"] : ["teal", "Running"])
+      : r.status === "stopped" ? ["", "Stopped"] : r.status !== "finished" ? ["red", r.status === "error" ? "Failed" : "Cut off"]
+      : v === "right" ? ["teal", "Right answer"] : v === "wrong" ? ["red", "Wrong answer"] : ["", "Not checked yet"];
+    var facts = live ? [count(r.turns, "turn") + " so far"] : [count(r.turns, "turn"), secs(r.took_ms), usd(r.usage.Cost)];
+    var known = r.case && cases.find(function (c) { return c.name === r.case; });
+    fill($("head"), [
+      el("div", {}, [el("h1", { text: r.request }), el("div", { class: "meta num" }, [el("span", { class: "hc-pill " + pill[0] }, [el("i"), pill[1]])].concat(
+        facts.concat(r.case ? "case " + r.case : "", r.assisted ? "answered in part by a person" : "").filter(Boolean).map(function (f) { return el("span", { text: f }); })))]),
+      el("div", { class: "acts" }, live ? [
+        s ? btn("secondary", "Run to the end", function () { command({ do: "run" }); }, { key: "pause" }) : btn("secondary", "Pause", function () { pausing = r.id; post("/api/pause").catch(quiet); draw(true); }, { key: "pause", disabled: pausing === r.id }),
+        btn("danger", "Stop run", function () { post("/api/stop", {}).catch(quiet); }), btn("ghost", "Stop everything", function () { post("/api/stop", { all: true }).catch(quiet); })
+      ] : [
+        btn("secondary", "Run again", function () { start(known ? { cases: [r.case] } : { request: r.request, url: r.url || "", chat: r.chat || "", asked: r.asked || [] }); }),
+        known ? btn("ghost", "Open case", function () { form.of = known; screen = "case"; draw(true); top(); })
+          : btn("ghost", "Save as case…", function () { edit({ request: r.request, url: r.url, chat: r.chat, ours: ours(r) }); })
+      ])
+    ]);
+  }
+
+  // steps is the run from top to bottom, each with its share of the time.
+  function steps(live) {
+    var r = shown.run, ops = r.opening || [], at = browserTime(ops);
+    var total = at + sum(shown.turns, function (t) { return modelTime(t) + browserTime(t.browser); }) || 1;
+    var pct = function (ms) { return (100 * ms / total) + "%"; };
+    var track = function (from, m, b) { return el("span", { class: "track", "aria-hidden": "true" }, [m ? el("i", { style: "left:" + pct(from) + ";width:" + pct(m) }) : null, el("i", { class: "b", style: "left:" + pct(from + m) + ";width:" + pct(b) })]); };
+    var step = function (on, v, kids) { return el("button", { type: "button", class: "step", key: "step-" + v, "aria-current": String(on), onclick: function () { see(v); } }, kids); };
+    var out = [live
+      ? step(view === "", "", [el("span", { class: "n" }, [el("i", { class: "dot" + (state.stop ? " off" : "") })]), el("span", { class: "t", text: "Live view" }), el("span", { class: "d" }), el("span", { class: "s", text: now().line })])
+      : step(view === "" || view === "result", "result", [el("span", { class: "n" }, [icon("lines")]), el("span", { class: "t", text: "Result" }), el("span", { class: "d" }), el("span", { class: "s", text: resultLine(r) })]),
+      el("div", { class: "cap" }, [el("span", { class: "eb", text: "Turns" }), el("span", { class: "key" }, [el("span", {}, [el("i"), "Model"]), el("span", {}, [el("i", { class: "b" }), "Browser"])])])];
+    if (ops.length) { out.push(step(view === "opening", "opening", [el("span", { class: "n" }, [icon("globe")]), el("span", { class: "t", text: "Open the first page" }), el("span", { class: "d num", text: secs(at) }), track(0, 0, at)])); }
+    shown.turns.forEach(function (t) {
+      var a = used(t), going = live && t === lastTurn(), m = modelTime(t), b = browserTime(t.browser), from = at, lines = (a ? a.calls : []).map(function (c) { return [c.name].concat(short(c.name, argsOf(c))); });
+      at += m + b;
+      out.push(step(view === t.n, t.n, [
+        el("span", { class: "n", text: String(t.n) }),
+        el("span", { class: "t" }, lines.length ? lines.map(function (l) { return el("div", {}, [chip(l[0]), clip(l[1] || "", 90)]); }) : [a ? "Called no tool" : t.error ? "The model gave no answer" : going ? "Choosing what to do…" : "Not answered"]),
+        el("span", { class: "d num", text: going ? "now" : secs(m + b) }),
+        lines.length === 1 && lines[0][2] ? el("span", { class: "s", text: lines[0][2] }) : null
+      ].concat(flags(t).map(function (f) { return el("span", { class: "f" }, [icon("warn"), f]); }), going ? [] : [track(from, m, b)])));
+    });
+    fill($("steps"), out);
+  }
+  function resultLine(r) {
+    if (r.answer) { return clip(r.answer.split("\n")[0].replace(/[*#`]/g, ""), 80); }
+    return { stopped: "Stopped before it answered", interrupted: "The lab was closed", error: "Something broke" }[r.status] || "No answer: " + clip((r.notes || r.outcome || "").split(":")[0], 60);
+  }
+  // flags is what is worth a look in a turn: its replies, then its page.
+  function flags(t) {
+    var got = replies(t).map(function (m) { return textIn(m); }).join("\n"), p = pageOf(t), out = [];
+    if (/nothing on the page matches/.test(got)) { out.push("Nothing found"); }
+    if (/: failed|^failed|not carried out/m.test(got)) { out.push("A call failed"); }
+    if (/nothing on the page changed/.test(got)) { out.push("Nothing changed"); }
+    if (/the browser says:/.test(got)) { out.push("The model was warned"); }
+    if (p && (p.notes || []).length) { out.push("Dialog open"); }
+    return out;
+  }
+
+  // ── what a message holds ──
+
+  // pageOf is the page as it was when a turn was decided: the last message
+  // that brought one has it.
+  function pageOf(t) {
+    var p = null;
+    t.messages.forEach(function (m) { (m.parts || []).forEach(function (x) { if (x.kind === "page") { p = x; } }); });
+    return p;
+  }
+  // replies is what follows a turn's calls in the next request: their results,
+  // and anything the loop adds.
+  function replies(t) {
+    var next = shown.turns[t.n], from = -1;
+    if (!next) { return []; }
+    next.messages.forEach(function (m, n) { if (m.role === "assistant") { from = n; } });
+    return from < 0 ? [] : next.messages.slice(from + 1);
+  }
+  // What came before a fence only names it, and the drawing does that already.
+  var names = /\s*(what changed:|the page now:|the page:|a page you have left, its first lines kept:|the first page, its first lines kept:)$/;
+  function textIn(m) { return (m.parts || []).filter(function (p) { return p.kind === "text"; }).map(function (p) { return p.text.replace(names, "").trim(); }).filter(Boolean).join("\n"); }
+  function partsIn(ms, kind) { return ms.reduce(function (l, m) { return l.concat((m.parts || []).filter(function (p) { return p.kind === kind; })); }, []); }
+  function exactAnswer(a) { return (a.text ? a.text + "\n\n" : "") + ((a.calls || []).map(function (c) { return c.name + " " + c.args; }).join("\n") || "(no tool called)"); }
+
+  // details stays as it was left when the page is drawn again.
+  function details(key, title, kids, end) {
+    key = (shown ? shown.run.id : "") + "/" + view + "/" + key;
+    var d = el("details", { class: "dis", open: Boolean(opened[key]) }, [el("summary", { key: key }, [icon("fold")].concat(title, end ? el("span", { text: end }) : null))].concat(kids));
+    d.ontoggle = function () { opened[key] = d.open; };
+    return d;
+  }
+  function fold(key, title, text, end) { return details(key, [title], [el("pre", { text: text })], end); }
+
+  // ── the run now ──
+
+  function now() {
+    var t = lastTurn(), a = t && used(t), s = state.stop;
+    if (!t) { return { label: "Now", line: "Opening the first page", text: "Opening the first page" }; }
+    if (s && s.kind === "ask") { return { label: "Before the model is asked", turn: t.n, line: "Turn " + t.n + ", before the model", text: "Is what it needs in what it is about to see?" }; }
+    if (!a) { return { label: "Now", turn: t.n, line: "Turn " + t.n + ", choosing what to do", text: t.error || "The model is choosing what to do…" }; }
+    return { label: s ? "Next tool call" : "Tool call now", turn: t.n, line: "Turn " + t.n + ", " + (a.calls.map(function (c) { return c.name; }).join(", ") || "no tool"), text: a.calls.length ? "" : "It called no tool.", calls: a.calls, why: a.text };
+  }
+  var own = { stop: 0, text: "" };
+  function nowCard(inTurn) {
+    var n = now(), s = state.stop, kids = [
+      el("div", { class: "call-h" }, [el("span", { class: "lab", text: n.label }), el("span", { class: "mut num", text: n.turn ? "Turn " + n.turn : "" })]),
+      el("div", { class: "now-b" }, [
+        el("div", {}, (n.calls || []).map(function (c) { var w = short(c.name, argsOf(c)); return el("p", {}, [chip(c.name), [w[0], w[1]].filter(Boolean).join(" ")]); }).concat(n.text ? [el("p", { text: n.text })] : [])),
+        s ? btn("primary", s.kind === "ask" ? "Ask the model" : "Do this step", function () { command({ do: "step" }); }, { key: "go" }) : null
+      ]),
+      n.why && !inTurn ? el("p", { class: "now-w words", text: n.why }) : null
+    ];
+    if (s) {
+      kids.push(el("div", { class: "row", style: "margin-top:10px" }, [
+        inTurn ? null : btn("secondary", s.kind === "ask" ? "See what it gets" : "See the whole turn", function () { see(s.turn); }),
+        s.kind === "act" ? btn("ghost", "Ask the model again", function () { command({ do: "again" }); }) : null,
+        btn("ghost", "Answer in its place…", function () { if (own.stop === s.id) { own.stop = 0; } else { own = { stop: s.id, text: ownStart() }; } draw(true); }, { "aria-expanded": String(own.stop === s.id) })
+      ]));
+      if (own.stop === s.id) {
+        var calls = el("textarea", { rows: 6, spellcheck: false, value: own.text, oninput: function () { own.text = calls.value; } });
+        kids.push(field("calls", "Calls, as JSON. Refs are the ones the model was shown. This marks the run as assisted.", calls), btn("secondary", "Carry these out", function () {
+          var v;
+          try { v = JSON.parse(own.text); } catch (e) { say("The calls are not valid JSON: " + e.message); return; }
+          command({ do: "calls", calls: v });
+        }));
+      }
+    }
+    return el("div", { class: "call now", "aria-live": "polite" }, kids);
+  }
+  function ownStart() {
+    var a = lastTurn() && used(lastTurn());
+    return JSON.stringify(a ? a.calls.map(function (c) { return { name: c.name, args: parse(c.args) }; }) : [{ name: "find", args: { query: "" } }], null, 1);
+  }
+  function command(c) {
+    c.stop = state.stop ? state.stop.id : 0;
+    if (document.activeElement) { document.activeElement.blur(); }
+    return post("/api/command", c).catch(quiet);
+  }
+
+  // The live picture is one image that outlives every drawing of the page.
+  var pic = el("img", { alt: "The page in the browser of the run, now" }), frameOf = "", frame = 0, watching = false;
+  function liveView() {
+    var t = lastTurn(), s = state.stop, ops = (shown.run.opening || []).concat(t ? shown.turns.reduce(function (l, x) { return l.concat(x.browser); }, []) : []).filter(function (o) { return o.url; });
+    return [el("div", { class: "live" }, [nowCard(false), el("figure", { class: "win" }, [
+      el("figcaption", {}, [el("span", { class: "hc-pill " + (s ? "amber" : "teal") }, [el("i"), s ? "Waiting" : "Live"]), el("span", { class: "url", text: ops.length ? ops[ops.length - 1].url : shown.run.url || "" })]),
+      el("div", { class: "view", id: "live" }, [frameOf === shown.run.id ? pic : mascot("/assets/mascot-laptop.png", "Opening the first page", "The picture appears when the page loads.")])
+    ])])];
+  }
+  function wanted() { return screen === "run" && view === "" && inFlight(); }
+  // watch asks for one live picture after another, for as long as they are wanted.
+  function watch() {
+    if (watching || !wanted()) { return; }
+    watching = true;
+    var next = function () {
+      if (!wanted()) { watching = false; return; }
+      var of = shown.run.id;
+      fetch("/live?after=" + frame).then(function (r) {
+        if (r.status !== 200) { return; }
+        frame = Number(r.headers.get("X-Frame"));
+        return r.blob().then(function (b) {
+          var old = pic.src;
+          pic.src = URL.createObjectURL(b);
+          if (old.indexOf("blob:") === 0) { URL.revokeObjectURL(old); }
+          if (wanted() && shown.run.id === of && frameOf !== of) { frameOf = of; if ($("live")) { fill($("live"), [pic]); } }
+        });
+      }).then(next, function () { setTimeout(next, 1000); });
+    };
+    next();
+  }
+
+  // ── how it ended ──
+
+  function result() {
+    var r = shown.run, calls = r.asked && r.asked.length ? r.asked : [{ name: "browser.do", args: JSON.stringify({ intent: r.request, url: r.url }) }];
+    return el("div", { class: "two" }, [
+      el("div", {}, [
+        el("div", { class: "bh" }, [el("h3", { text: "Answer" })]),
+        r.answer ? el("div", { class: "ans" }, prose(r.answer)) : el("p", { class: "mut", text: resultLine(r) }),
+        r.error ? el("p", { class: "bad words", text: r.error }) : null,
+        r.notes ? el("div", { class: "note" }, [el("h3", { text: "Where it stopped" }), el("p", { class: "words", text: capital(r.notes) })]) : null,
+        r.want ? el("div", { class: "note" }, [el("h3", { text: "Right answer" }), el("p", { class: "words", text: r.want })]) : null,
+        el("div", { class: "note" }, [
+          el("h3", { text: "How it was asked" }),
+          r.chat ? fold("chat", "Chat message", r.chat) : null
+        ].concat(calls.map(function (c, i) {
+          var a = argsOf(c);
+          return details("ask" + i, [chip(c.name)], [el("pre", { text: Object.keys(a).map(function (k) { return k + "\n" + (typeof a[k] === "string" ? a[k] : JSON.stringify(a[k])); }).join("\n\n") })]);
+        }), fold("disk", "Saved on disk", state.dir + "/runs/" + r.id)))
+      ]),
+      el("div", {}, [
+        judge(r),
+        el("dl", { class: "kv num" }, [["Outcome", r.outcome || r.status], ["Started from", r.url], ["Ended at", r.end_url], ["Time in the model", secs(r.model_ms)], ["Time in the browser", secs(r.browser_ms)],
+          ["Tokens", (r.usage.PromptTokens || 0) + " in, " + (r.usage.CompletionTokens || 0) + " out"], ["Cost", usd(r.usage.Cost) || "not reported"], ["Code", r.version]
+        ].filter(function (k) { return k[1]; }).map(function (k) { return el("div", {}, [el("dt", { text: k[0] }), el("dd", { text: k[1] })]); })),
+        shown.pictures.indexOf(0) >= 0 ? el("figure", { class: "pic" }, [el("img", { src: file("final.jpg"), alt: "The page the run ended on" })])
+          : noPicture("No picture of the last page")
+      ])
+    ]);
+  }
+  function file(name) { return "/api/runs/" + shown.run.id + "/" + name; }
+  function noPicture(title) { return el("div", { class: "nopic" }, [el("img", { src: "/assets/mascot-search.png", alt: "" }), el("div", {}, [el("b", { text: title }), el("span", { text: "The browser gave none. The terminal of the lab says why." })])]); }
+
+  function judge(r) {
+    var set = function (v, bad, cause) { return function () { post("/api/runs/" + r.id + "/mark", { mark: v, bad_turn: bad, cause: cause }).then(function () { return refresh(true); }).catch(quiet); }; };
+    var v = verdict(r), bad = r.bad_turn || 0, cause = r.cause || "", why = el("select", { onchange: function () { set(r.mark, bad, why.value)(); } }, [el("option", { value: "", text: "No cause chosen" })].concat(state.causes.map(function (c) { return el("option", { value: c, text: c }); })));
+    why.value = cause;
+    return el("div", { class: "judge" }, [
+      el("h3", { id: "isright", text: "Is this answer right?" }),
+      el("div", { class: "yn", role: "group", "aria-labelledby": "isright" }, [["y", "right", "Right"], ["x", "wrong", "Wrong"]].map(function (b) {
+        return el("button", { type: "button", class: b[0], key: b[1], "aria-pressed": String(v === b[1]), onclick: set(b[1], b[1] === "wrong" ? bad : 0, b[1] === "wrong" ? cause : "") }, [icon(b[1]), b[2]]);
+      })),
+      r.auto && !r.mark ? el("p", { class: "mut", text: "Judged by the case's patterns." }) : null,
+      v === "wrong" ? el("div", { style: "display:grid;gap:6px" }, [el("span", { class: "lab", id: "firstbad", text: "First turn that went wrong" }), el("div", { class: "pick num", role: "group", "aria-labelledby": "firstbad" }, shown.turns.map(function (t) {
+        return el("button", { type: "button", text: String(t.n), key: "bad" + t.n, "aria-pressed": String(bad === t.n), onclick: set("wrong", bad === t.n ? 0 : t.n, cause) });
+      }))]) : null,
+      v === "wrong" ? field("cause", "Why", why) : null
+    ].concat(comments(0, "Comment on the run")));
+  }
+  function comments(n, label) {
+    var id = shown.run.id, key = id + "/" + n, said = shown.comments.filter(function (c) { return (c.turn || 0) === n; });
+    var text = el("textarea", { rows: 2, value: drafts[key] || "", placeholder: "What did you notice?", oninput: function () { drafts[key] = text.value; } });
+    return [
+      said.length ? el("ul", { class: "said-list" }, said.map(function (c) { return el("li", { class: "words" }, [c.author === "you" ? null : el("small", { class: "mut", text: c.author + ": " }), c.text]); })) : null,
+      field("comment", label, text),
+      btn("secondary", "Add comment", function () { post("/api/runs/" + id + "/comments", { turn: n, text: text.value }).then(function () { delete drafts[key]; return refresh(true); }).catch(quiet); }, { style: "justify-self:start" })
+    ];
+  }
+
+  // prose draws the light Markdown models answer in: paragraphs, headings,
+  // lists and tables. The words are never changed.
+  function prose(s) {
+    var out = [], lists = [], para = null, table = null;
+    s.split("\n").forEach(function (l) {
+      var item = /^(\s*)([-*•]|\d+[.)])\s+(.*)$/.exec(l), head = /^#+\s+(.*)$/.exec(l), cells = /^\s*\|(.*)\|\s*$/.exec(l);
+      if (!item && l.trim() && !(lists.length && /^\s/.test(l))) { lists = []; }
+      if (!cells) { table = null; }
+      if (item) {
+        para = null;
+        while (lists.length && lists[lists.length - 1].at > item[1].length) { lists.pop(); }
+        var top = lists[lists.length - 1], numbered = /\d/.test(item[2]);
+        if (!top || top.at < item[1].length) {
+          var box = el(numbered ? "ol" : "ul");
+          if (top && top.box.lastChild) { top.box.lastChild.appendChild(box); } else { out.push(box); }
+          top = { at: item[1].length, box: box }; lists.push(top);
+        }
+        top.box.appendChild(entry(numbered ? parseInt(item[2], 10) : "–", item[3]));
+      } else if (cells) {
+        para = null;
+        if (/^[\s|:-]+$/.test(l)) { return; }
+        if (!table) { table = el("table"); out.push(el("div", { class: "scroll" }, [table])); }
+        table.appendChild(el("tr", {}, cells[1].split("|").map(function (c) { return el(table.childNodes.length ? "td" : "th", {}, inline(c.trim())); })));
+      } else if (head) { para = null; out.push(el("h3", {}, inline(head[1]))); }
+      else if (!l.trim()) { para = null; }
+      else if (lists.length) { lists[lists.length - 1].box.lastChild.appendChild(el("div", {}, inline(l.trim()))); }
+      else if (para) { para.appendChild(el("br")); inline(l).forEach(function (x) { para.appendChild(x); }); }
+      else { para = el("p", {}, inline(l)); out.push(para); }
+    });
+    return out;
+  }
+  function inline(s) {
+    return s.split(/(\*\*[^*]+\*\*|`[^`]+`)/).filter(Boolean).map(function (x) {
+      return /^\*\*.+\*\*$/.test(x) ? el("b", { text: x.slice(2, -2) }) : /^`.+`$/.test(x) ? el("code", { text: x.slice(1, -1) }) : txt(x);
+    });
+  }
+  // entry is one item of a list. "name — detail — price" gets the price a
+  // column of its own.
+  function entry(n, s) {
+    var parts = s.split(" — "), price = "", rest = [], li = [el("i", { class: "num", text: String(n) })];
+    if (parts.length < 2 || parts[0].length > 90) { return el("li", {}, li.concat(el("div", {}, inline(s)))); }
+    parts.slice(1).forEach(function (p) {
+      var m = !price && /^((?:[€$£]\s?)?\d[\d.,]*\s?(?:€|\$|£|EUR|USD)?[^\s(]*)\s*(\(.*)?$/.exec(p);
+      if (m && /[€$£]|EUR|USD/.test(m[1])) { price = m[1]; if (m[2]) { rest.push(m[2]); } } else { rest.push(p); }
+    });
+    return el("li", {}, li.concat(el("b", {}, inline(parts[0].replace(/^\*\*(.*)\*\*$/, "$1"))), el("span", { class: "num", text: price }), rest.length ? el("small", {}, inline(rest.join(" "))) : null));
+  }
+
+  // ── a turn ──
+
+  function turn(t) {
+    var a = used(t), live = inFlight(), going = live && t === lastTurn(), stopped = going && state.stop, back = replies(t), next = shown.turns[t.n];
+    var calls = a ? a.calls : [], key = "t" + t.n + "/", answers = t.answers.length > 1 || t.by_person ? t.answers : [];
+    var arrow = function (name, says, to) { return el("button", { type: "button", class: "ic", key: name, "aria-label": says, disabled: !to, onclick: function () { see(to.n); } }, [icon(name)]); };
+    var title = calls.map(function (c) { return full(c.name, argsOf(c)); }).map(function (s, i) { return i ? s.charAt(0).toLowerCase() + s.slice(1) : s; }).join(", then ");
+    return [
+      stopped ? nowCard(true) : null,
+      el("div", { class: "top" }, [el("span", { class: "eb num", text: "Turn " + t.n + " of " + shown.turns.length }), el("div", {}, [arrow("prev", "Previous turn", shown.turns[t.n - 2]), arrow("next", "Next turn", next)])]),
+      el("h2", { text: title || (a ? "It called no tool" : going ? "The model has not answered yet" : "The model gave no answer") }),
+      t.error ? el("p", { class: "said bad", text: t.error }) : null,
+      a && a.text ? el("p", { class: "said words" }, [el("b", { text: t.by_person ? "Answered by a person" : "Why, in the model's words" }), a.text]) : el("p", { class: "said", text: t.by_person ? "Answered by a person." : a ? "The model did not say why." : "" })
+    ].concat(calls.map(function (c, i) {
+      return callCard(c, back.filter(function (m) { return m.call_id === c.id; })[0], key + i, calls.length === 1 ? browserTime(t.browser) : 0);
+    }), answers.length ? el("div", { class: "call" }, [el("div", { class: "call-h" }, [el("span", { class: "lab", text: "What the model answered, each time" })])].concat(answers.map(function (x, n) {
+      return el("div", { class: "row", style: "padding:6px 0" }, [
+        el("span", { text: (n + 1) + ". " + (x.calls.map(function (c) { return full(c.name, argsOf(c)); }).join(", then ") || "No tool") }),
+        !t.by_person && n === t.used ? el("span", { class: "hc-pill teal", text: "used" }) : stopped && stopped.kind === "act" ? btn("secondary", "Use this one", function () { command({ do: "use", use: n }); }, { key: "use" + n }) : null
+      ]);
+    }))) : null, el("div", { class: "two" }, [saw(t, key, calls), happened(t, a, back, key, next)]));
+  }
+
+  function callCard(c, reply, key, took) {
+    var a = argsOf(c), said = reply ? textIn(reply) : "", list = rows(c.name, a);
+    // What a reply says after naming the call again.
+    said = said.replace(/^(?:\w+ g\d+r\d+(?:, then Enter)?|\w+ \S+): /, "").replace(/^done$/, "Done").replace(/: done$/, "");
+    var found = reply ? partsIn([reply], "found") : [], text = reply ? partsIn([reply], "read").concat(partsIn([reply], "other")) : [];
+    return el("div", { class: "call" }, [
+      el("div", { class: "call-h" }, [el("span", { class: "lab", text: "Tool call" }), chip(c.name), took ? el("span", { class: "mut num", style: "margin-left:auto", text: secs(took) + " in the browser" }) : null]),
+      el("dl", { class: "args" }, list.map(function (r) { return el("div", {}, [el("dt", { text: r[0] }), r[0] === "Answer" ? el("dd", { class: "ans" }, prose(r[1])) : el("dd", { class: "words" }, [r[1], r[2] ? el("code", { text: r[2] }) : null])]); })
+        .concat(said ? el("div", {}, [el("dt", { text: "Reply" }), el("dd", { class: "words" + (/fail|nothing on the page|not (run|carried)|the browser says/.test(said) ? " warned" : ""), text: capital(said) })]) : null)),
+      found.length ? details(key + "found", ["What it found"], [el("div", { class: "well" }, [elements([].concat.apply([], found.map(function (f) { return (f.elements || []).concat((f.lines || []).map(function (l) { return { ref: "at " + l.from, role: "text", name: l.text }; })); })), [])])]) : null,
+      text.length ? fold(key + "read", "What it read", text.map(function (p) { return p.text; }).join("\n\n")) : null,
+      fold(key + "exact", "Exact call and reply", c.name + " " + c.args + (reply ? "\n\n" + reply.text : ""))
+    ]);
+  }
+
+  function elements(list, hits) {
+    return el("ul", { class: "els", tabIndex: 0 }, list.map(function (e) {
+      return el("li", { class: hits.indexOf(e.ref) >= 0 ? "hit" : "" }, [el("code", { text: e.ref }), el("span", { text: e.role }), el("b", {}, [e.name || "without a name", e.value ? el("span", { class: "good", text: " = " + e.value }) : null, e.about ? el("span", { text: " — " + e.about }) : null]), el("span", { text: (e.flags || []).join(", ") })]);
+    }));
+  }
+
+  function saw(t, key, calls) {
+    var p = pageOf(t) || {}, prev = shown.turns[t.n - 2], has = shown.pictures.indexOf(t.n) >= 0, list = p.elements || [], at = tab || (has ? "pic" : "els"), name = "turn-" + pad(t.n);
+    var seen = (prev ? prev.browser : shown.run.opening || []).filter(function (o) { return o.op === "observe" && o.total; }).pop();
+    var warns = (p.notes || []).map(function (n) { return n === 'dialogs: "dialog"' ? "A dialog is open" : capital(n); }).concat((p.alerts || []).map(function (s) { return "The page says: " + clip(s, 160); }));
+    if (t.shortened) { warns.push("Older turns were shortened to one line per call before this request"); }
+    var link = function (ext, text) { return el("a", { href: file(name + ext), target: "_blank", text: text }); };
+    return el("div", {}, [
+      el("div", { class: "bh" }, [el("h3", { text: "What it saw" }), el("span", { text: p.title || "" })]),
+      el("span", { class: "addr", text: p.url || "" }),
+      warns.length ? el("ul", { class: "warns" }, warns.map(function (w) { return el("li", {}, [icon("warn"), el("span", { class: "words", text: w })]); })) : null,
+      el("div", { class: "hc-seg", role: "group", "aria-label": "What to show" }, [["pic", "Picture", ""], ["els", "Elements", list.length || ""], ["text", "Text", ""], ["sent", "Sent to the model", ""]].map(function (b) {
+        return el("button", { type: "button", key: b[0], "aria-pressed": String(at === b[0]), onclick: function () { tab = b[0]; draw(true); } }, [b[1], b[2] ? el("small", { class: "num", text: String(b[2]) }) : null]);
+      })),
+      at === "pic" ? (has ? el("figure", { class: "pic" }, [el("img", { src: file(name + ".jpg"), alt: "The page turn " + t.n + " was decided on" })]) : noPicture("No picture of this page")) : null,
+      at === "els" ? el("div", { class: "well" }, [el("p", { text: seen && seen.total > list.length ? list.length + " of the " + seen.total + " elements on the page were shown to the model." : count(list.length, "element") + ", all there is on the page." }),
+        elements(list, calls.map(function (c) { return argsOf(c).ref; }).filter(Boolean))]) : null,
+      at === "text" ? el("div", { class: "well" }, [el("pre", { tabIndex: 0, text: (p.text || "No text.") + (p.other ? "\n\n" + p.other.join("\n") : "") }), p.more ? el("p", { text: "The page has more text than this. The model has to read or find the rest." }) : null]) : null,
+      at === "sent" ? el("div", { class: "well" }, [
+        details(key + "all", ["Everything it was sent"], t.messages.map(function (m, i) { return fold(key + "m" + i, (i + 1) + ". " + (m.role === "tool" ? "Reply to " + m.tool : m.role === "assistant" ? "The model" : i ? "The loop" : "The request"), (m.text + (m.calls || []).map(function (c) { return "\n→ " + c.name + " " + c.args; }).join("")).trim(), count(m.text.length, "character")); }), count(t.messages.length, "message")),
+        fold(key + "sys", "Its instructions", t.system, count(t.system.length, "character")),
+        details(key + "tools", ["The tools it can call"], t.tools.map(function (x) {
+          var props = x.parameters.properties || {}, must = x.parameters.required || [];
+          return el("div", { class: "toolrow" }, [chip(x.name), el("p", { text: x.description }), el("small", { text: Object.keys(props).map(function (k) { return k + (must.indexOf(k) < 0 ? " (optional)" : "") + ": " + (props[k].enum ? props[k].enum.join(", ") : props[k].type); }).join(" · ") })]);
+        }), String(t.tools.length))
+      ]) : null,
+      el("p", { class: "links" }, ["Not shown to the model: ", link(".page.md", "all the text of the page"), has ? ", " : null, has ? link(".jpg", "screenshot") : null, ", ", link(".json", "this turn as a file")])
+    ]);
+  }
+
+  function event(name, what, took, more, kids, bad) {
+    return el("li", {}, [icon(name), el("b", { class: bad ? "bad" : "", text: what }), el("span", { text: took ? secs(took) : "" }), more ? el("small", { class: "words", text: more }) : null].concat(kids || []));
+  }
+  // The browser's own actions, in the past.
+  function done(o, at) {
+    var a = o.action, what = o.op, more = "", on = a && a.ref ? whole(a.ref) + (shown.refs[a.ref] ? ", " + a.ref : "") : "";
+    if (a) {
+      switch (a.kind) {
+      case "click": what = "Clicked " + named(a.ref); more = on; break;
+      case "type": what = "Typed “" + a.text + "”" + (a.submit ? ", pressed Enter" : ""); more = on; break;
+      case "select": what = "Chose “" + (a.option || a.text) + "”"; more = on; break;
+      case "key": what = "Pressed " + a.key; more = on; break;
+      case "scroll": what = "Scrolled " + short("scroll", a)[0]; more = on; break;
+      case "back": what = "Went back one page"; break;
+      case "wait": what = a.until === "change" ? "Waited for the page to change" : "Waited for the page to settle"; break;
+      case "navigate": what = "Opened the address"; more = a.url; break;
+      default: what = Object.keys(a).map(function (k) { return k === "kind" ? a[k] : k + "=" + a[k]; }).join(" ");
+      }
+    } else { what = { open: "Started the browser", observe: "Read the page", content: "Took all the text of the page", screenshot: "Took a screenshot" }[o.op] || o.op; }
+    if (o.op === "observe" && o.ok) { more = count(o.total || 0, "element") + ", " + size(o.text_bytes || 0) + " of text" + (o.cut ? ", cut" : ""); }
+    if (!o.ok) { what += ": failed"; more = [more, o.error].filter(Boolean).join("\n"); }
+    if (at && o.url && o.url !== at.url) { if (at.url && more.indexOf(o.url) < 0) { more = [more, "Now at " + o.url].filter(Boolean).join("\n"); } at.url = o.url; }
+    return event("globe", what, o.took_ms, more, [], !o.ok);
+  }
+
+  // A side question: whether a move commits something is a safety check, and
+  // the others are asked when a run gets nowhere. None of them picks a move.
+  function aside(s, key) {
+    var got = parse(s.answer), i = s.asked.lastIndexOf("\n\n{"), asked = i < 0 ? {} : parse(s.asked.slice(i + 2)), what = "Asked on the side", more = [];
+    if (got && typeof got === "object") {
+      Object.keys(got).forEach(function (k) {
+        var g = got[k], q = asked && asked[k] || {}, choice = g && g.Choice || (typeof g === "string" ? g : "");
+        if (!choice) { return; }
+        if (k === "risk") { what = "Safety check before the move"; more.push(choice === "none" ? "It commits nothing, so it may go ahead" : "It would commit: " + choice + ". " + (q.Criteria && q.Criteria[choice] || "")); return; }
+        if (k === "obstacle") { what = "Asked what is in the way"; }
+        more.push((k === "obstacle" ? "" : (q.Instructions || k) + " ") + capital(choice) + (g.Confidence ? ", " + Math.round(100 * g.Confidence) + "% sure" : "") + (q.Criteria && q.Criteria[choice] ? ". " + q.Criteria[choice] : ""));
+      });
+    }
+    return event("check", what, s.took_ms, s.error || more.join("\n") || clip(s.answer, 200), [fold(key, "Exact question and answer", s.asked + "\n\n→ " + (s.error || s.answer))], Boolean(s.error));
+  }
+
+  // A change, with a sign for what it is and the elements it names set apart.
+  var signs = { add: "+", del: "−", to: "→", mod: "~", "": "·" };
+  function change(s, key) {
+    var m = /^(\d+) elements? (appeared|went away|hold something else now): (.*?)(?:, and (\d+) more)?$/.exec(s);
+    var kind = m ? { appeared: "add", "went away": "del" }[m[2]] || "mod" : /opened|now says|appeared/.test(s) ? "add" : /closed|no longer says/.test(s) ? "del" : /address changed|now called/.test(s) ? "to" : "";
+    if (!m) { return el("div", { class: "line" }, [el("span", { class: "sg " + kind, text: signs[kind] }), el("span", { style: "min-width:0;overflow-wrap:anywhere", text: capital(s) })]); }
+    var d = details(key, [el("b", { class: "sg " + kind, text: signs[kind] + m[1] }), (m[1] === "1" ? "element " : "elements ") + (m[1] === "1" ? m[2].replace("hold ", "holds ") : m[2])], [
+      el("ul", { class: "chips" }, m[3].split(/,\s(?=[a-z]+ ")/).map(function (x) { return el("li", { title: x, text: x.replace(/^[a-z]+ "(.+)"$/, "$1") }); }).concat(m[4] ? el("li", { text: "and " + m[4] + " more" }) : []))]);
+    d.firstChild.appendChild(d.firstChild.firstChild); // the arrow goes last
+    return d;
+  }
+
+  function happened(t, a, back, key, next) {
+    var isRisk = function (s) { return /"risk"/.test(s.answer); }, at = { url: "" }, tokens = a && a.prompt_tokens ? a.prompt_tokens + " tokens in, " + a.output_tokens + " out" : "";
+    var changes = partsIn(back, "changes").reduce(function (l, p) { return l.concat(p.changes); }, []), extra = back.filter(function (m) { return m.role !== "tool" && textIn(m); });
+    var sides = t.side.map(function (s, i) { return { risk: isRisk(s), li: aside(s, key + "s" + i) }; });
+    return el("div", {}, [
+      el("div", { class: "bh" }, [el("h3", { text: "What happened" }), el("span", { class: "num", text: secs(modelTime(t) + browserTime(t.browser)) })]),
+      el("ol", { class: "did num" }, [t.answers.length ? event("spark", t.answers.length > 1 ? "The model decided, asked " + t.answers.length + " times" : "The model decided", sum(t.answers, function (x) { return x.took_ms; }), tokens) : null]
+        .concat(sides.filter(function (s) { return s.risk; }).map(function (s) { return s.li; }), t.browser.map(function (o) { return done(o, at); }), sides.filter(function (s) { return !s.risk; }).map(function (s) { return s.li; }),
+          extra.map(function (m) { return event("lines", "The loop told the model", 0, textIn(m)); }))),
+      changes.length || next ? el("div", { class: "chg" }, [changes.length ? el("h3", { style: "margin-bottom:6px", text: "What changed on the page" }) : null].concat(changes.map(function (c, i) { return change(c, key + "c" + i); }),
+        next ? btn("secondary", "See the page in turn " + next.n, function () { see(next.n); }, { style: changes.length ? "margin-top:14px" : "", key: "seenext" }) : null)) : null,
+      el("div", { class: "note" }, comments(t.n, "Comment on this turn"))
+    ]);
+  }
+  function opening() {
+    var ops = shown.run.opening || [], at = { url: "" };
+    return [el("div", { class: "top" }, [el("span", { class: "eb", text: "Before the first turn" })]), el("h2", { text: "Open the first page" }), el("p", { class: "said", text: "The browser does this before the model is asked anything." }),
+      el("div", { class: "two" }, [el("div", {}, [el("div", { class: "bh" }, [el("h3", { text: "What happened" }), el("span", { class: "num", text: secs(browserTime(ops)) })]), el("ol", { class: "did num" }, ops.map(function (o) { return done(o, at); }))])])];
+  }
+
+  poll(); setInterval(poll, 600);
+})();
+</script>
+</body>
+</html>
