@@ -109,7 +109,10 @@ func pagePart(kind, body string) Part {
 	lines := strings.Split(body, "\n")
 	for i, l := range lines {
 		switch {
-		case l == "elements:", l == "the page says:":
+		case l == "elements:", l == "elements of the open dialog:", l == "elements of the rest of the page:":
+			section = "elements:"
+			continue
+		case l == "the page says:":
 			section = l
 			continue
 		case strings.HasPrefix(l, "text, each line with the place"):
@@ -125,7 +128,7 @@ func pagePart(kind, body string) Part {
 		case l == moreText:
 			p.More = true
 			continue
-		case strings.TrimSpace(l) == "", l == "elements: none":
+		case strings.TrimSpace(l) == "", l == "elements: none", strings.HasSuffix(l, " more elements than these)"):
 			continue
 		}
 		if strings.HasPrefix(l, "  ") {

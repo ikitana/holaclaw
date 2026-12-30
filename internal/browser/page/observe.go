@@ -407,6 +407,8 @@ func assemble(obs *proto.Observation, all []candidate, structs []*pageStruct, re
 	pool := all
 	if obs.Modal != "" {
 		pool = inModal(all, byID[at.session], at.backend)
+	} else {
+		markDialogs(all, byID)
 	}
 	obs.Candidates = shortlist(pool, req.Hints, req.MaxCandidates)
 	setIn(obs.Candidates, all, byID)
@@ -972,9 +974,9 @@ func viewport(ctx context.Context, conn *cdp.Conn, sessionID string) rect {
 }
 
 // shortlist scores, orders and caps the candidates: hint matches first, then
-// what the last move put on the screen, then what can be seen, then the kind of
-// control, and last document order. The element the last move acted on is
-// never cut.
+// what the last move put on the screen, then what can be seen, an open dialog
+// before the page behind it, then the kind of control, and last document
+// order. The element the last move acted on is never cut.
 func shortlist(all []candidate, hints []string, max int) []proto.Candidate {
 	if max <= 0 {
 		max = proto.DefaultMaxCandidates
@@ -1001,6 +1003,11 @@ func shortlist(all []candidate, hints []string, max int) []proto.Candidate {
 		}
 		if a.c.Offscreen != b.c.Offscreen {
 			return !a.c.Offscreen
+		}
+		// A dialog that opens with a new address has nothing new in it, and
+		// lies over a page whose own controls come before it in the document.
+		if a.c.InDialog != b.c.InDialog {
+			return a.c.InDialog
 		}
 		// A page is reached through its form controls far more often than
 		// through its links, and a page of links would otherwise push the one

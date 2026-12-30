@@ -474,10 +474,19 @@ func TestTheHistoryBudgetFitsTheModel(t *testing.T) {
 	}
 }
 
-// TestACutPageSaysSo: a page longer than its text budget is not shown as if
-// it were all of it.
+// TestACutPageSaysSo: a page with more text or elements than it is shown with
+// is not shown as if they were all of it.
 func TestACutPageSaysSo(t *testing.T) {
 	if got := renderObservation(proto.Observation{Text: "a", Truncated: true}); !strings.Contains(got, "(the page has more text than this)") {
+		t.Errorf("rendering %q", got)
+	}
+	o := proto.Observation{Total: 44, Candidates: []proto.Candidate{{Ref: "r1", Role: "button", Name: "a"}}}
+	if got := renderObservation(o); !strings.Contains(got, "(the page has 43 more elements than these)") {
+		t.Errorf("rendering %q", got)
+	}
+	// What a modal covers is out of reach.
+	o.Modal = "Cookies"
+	if got := renderObservation(o); strings.Contains(got, "more elements") {
 		t.Errorf("rendering %q", got)
 	}
 }
@@ -731,5 +740,29 @@ func TestToggleFlags(t *testing.T) {
 		if got := renderCandidate(tc.c); got != tc.want {
 			t.Errorf("renderCandidate = %q, want %q", got, tc.want)
 		}
+	}
+}
+
+// TestTheOpenDialogIsShownApart: its elements and the page's own are under
+// headings of their own.
+func TestTheOpenDialogIsShownApart(t *testing.T) {
+	box := candidate("r1", "textbox", "Postcode")
+	box.InDialog = true
+	got := renderObservation(proto.Observation{Candidates: []proto.Candidate{box, candidate("r2", "searchbox", "Search")}, Total: 2})
+	want := "elements of the open dialog:\n  r1: textbox \"Postcode\"\nelements of the rest of the page:\n  r2: searchbox \"Search\"\n"
+	if !strings.Contains(got, want) {
+		t.Errorf("got %q, want it to hold %q", got, want)
+	}
+}
+
+// Every action says what the browser did, and none that it worked.
+func TestCarriedOut(t *testing.T) {
+	for _, a := range []MoveAction{MoveClick, MoveType, MoveKey, MoveScroll, MoveBack, MoveWait, MoveNavigate, MoveSelect} {
+		if got := carriedOut(Move{Action: a}, false); got == "done" || got == "" {
+			t.Errorf("%s: %q", a, got)
+		}
+	}
+	if got, want := carriedOut(Move{Action: MoveType, Submit: true}, true), "the text was typed and Enter was pressed"; got != want {
+		t.Errorf("a type with Enter: %q, want %q", got, want)
 	}
 }

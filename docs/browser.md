@@ -301,13 +301,16 @@ is shown it.
   candidate on the page. A stale ref can never resolve to whatever is seventh
   now.
 - **The shortlist** is 25 candidates: what the last action put on the screen
-  first, then what is visible, then form controls before buttons before
-  links, then document order. The element the last action touched always
-  stays on it. The shortlist widens to 64 on the read after an action on
-  an element that isn't editable or has a popup, unless the page navigated,
-  since such an action tends to open something. While a modal is up only its
-  controls are listed, so a cookie banner is dismissed before anything behind
-  it is tried.
+  first, then what is visible, an open dialog's own controls before the page
+  behind it, then form controls before buttons before links, then document
+  order. When elements are left out, the model is told how many. The element
+  the last action touched always stays on it. The shortlist widens to 64 on
+  the read after an action on an element that isn't editable or has a popup,
+  unless the page navigated, since such an action tends to open something.
+  While a modal is up only its controls are listed, so a cookie banner is
+  dismissed before anything behind it is tried. The elements of an open
+  dialog are shown to the model under a heading of their own, apart from the
+  rest of the page.
 - **Each candidate** carries what the page itself says about it: role, name,
   value, `expanded`, `checked`, `pressed`, `selected`, `haspopup`, `invalid`,
   `required`, `editable` (false for a read-only field), `disabled`,
@@ -409,8 +412,9 @@ gets one reminder to call a tool. A turn cut off at the reply limit runs none
 of its calls, and the model is asked for a shorter one. A second such turn in
 a row ends the run `failed`.
 
-**What a call reports.** Each result says in fixed words what the action did,
-with the page's own words inside the fence:
+**What a call reports.** Each result says in fixed words what the browser did,
+such as "the key was pressed", and what came of it. The page's own words are
+inside the fence:
 
 - what changed: a new address or title, a dialog that opened or closed, what
   the page now says or no longer says, a field marked invalid or no longer
@@ -420,6 +424,8 @@ with the page's own words inside the fence:
 - the suggestion the browser picked for a box, or the suggestions to click;
 - that Enter was held back in a box that offers a list;
 - the files it saved, by name;
+- that a dialog is still open, after every step somewhere else on the page and
+  every Escape that didn't close it;
 - that nothing on the page changed at all. A `wait`, a `scroll` or a `key`
   that changes nothing is not a failure, since it may only move the view or
   the focus. Neither is a `select` of the option already chosen.

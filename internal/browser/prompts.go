@@ -52,7 +52,7 @@ var moveSystem = fmt.Sprintf(strings.Join([]string{
 	"A sign-in, a captcha, a \"not a robot\" check or a verification code is never yours to solve or to get around: call the `ask_person` tool at once.",
 	"A box marked `opens a list` takes its value from a suggestion: `type` into it, then `click` the suggestion the request means, unless the browser picked one for you. A box marked `click to open` is opened with `click`. To choose an option in a list box, call the `select` tool: a box that is not a native list is clicked open instead.",
 	"An element's own description, after the dash, is the page's instructions for it.",
-	"When a modal dialog is listed, only its controls can be used until it is dismissed.",
+	"Dialogs can block your actions. If a dialog that has nothing to do with the request appears, try to close it first. Some dialogs have no close button and ignore the Escape key. In that case, read what the dialog asks for. If it is safe, complete it to close the dialog.",
 	"Call the `finish` tool to end the run, with the answer written out in full and an `outcome`. It is `done` when the request is carried out, or when what the pages show is enough to reach a conclusion. It is `not_found` when you looked and what the request asks for is not on the site: say where you looked. It is `stuck` when you cannot go on: say what stopped you. If the answer is partial or a conclusion of yours, say what you saw and what you could not find or do. Set `screenshot` when the request asks for one, or when the answer is a chart, a map or a layout.",
 }, "\n"), pageRule, maxCallsPerTurn)
 
@@ -166,8 +166,11 @@ func renderObservation(o proto.Observation) string {
 	if len(o.Candidates) == 0 {
 		b.WriteString("elements: none\n")
 	} else {
-		b.WriteString("elements:\n")
-		b.WriteString(renderTree(o.Candidates))
+		b.WriteString(renderElements(o.Candidates))
+		// Behind a modal the rest cannot be used, and is not worth a look.
+		if n := o.Total - len(o.Candidates); n > 0 && o.Modal == "" {
+			fmt.Fprintf(&b, "(the page has %d more elements than these)\n", n)
+		}
 	}
 	b.WriteString(renderAlerts(o, ""))
 	if o.Text != "" {
@@ -183,6 +186,27 @@ func renderObservation(o proto.Observation) string {
 		b.WriteString("(the page has more text than this)\n")
 	}
 	return b.String()
+}
+
+// renderElements is the shortlist, the elements of an open dialog apart from
+// those of the page around it: they look alike, and it matters which is which.
+func renderElements(cands []proto.Candidate) string {
+	var in, rest []proto.Candidate
+	for _, c := range cands {
+		if c.InDialog {
+			in = append(in, c)
+		} else {
+			rest = append(rest, c)
+		}
+	}
+	if len(in) == 0 {
+		return "elements:\n" + renderTree(rest)
+	}
+	out := "elements of the open dialog:\n" + renderTree(in)
+	if len(rest) > 0 {
+		out += "elements of the rest of the page:\n" + renderTree(rest)
+	}
+	return out
 }
 
 // renderTree is the shortlist with its own shape kept: an element the page says

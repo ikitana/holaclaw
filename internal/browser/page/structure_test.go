@@ -1,6 +1,7 @@
 package page
 
 import (
+	"strconv"
 	"testing"
 
 	"holaclaw/internal/browser/proto"
@@ -236,6 +237,38 @@ func TestModalRestrictsTheShortlistButNotTotal(t *testing.T) {
 	}
 	if _, ok := got["Reject"]; !ok {
 		t.Errorf("shortlist = %+v, want Reject", obs.Candidates)
+	}
+}
+
+// A product page that opens as a dialog over a long list, with an address of
+// its own: nothing in it is new, and the list behind it comes first in the
+// document. Its controls still make the shortlist. One that is off the screen,
+// a closed cart, takes no place from the page.
+func TestAnOpenDialogComesBeforeThePageBehindIt(t *testing.T) {
+	b := newDOM()
+	root := b.el(-1, "html")
+	body := b.el(root, "body")
+	for i := range proto.DefaultMaxCandidates + 5 {
+		b.y = 0 // all of it in view
+		b.el(body, "button", "aria-label", "Result "+strconv.Itoa(i))
+	}
+	b.y = 0
+	product := b.el(body, "div", "role", "dialog")
+	b.el(product, "button", "aria-label", "Second image")
+	b.y = 5000
+	cart := b.el(body, "div", "role", "dialog", "aria-label", "Cart")
+	b.el(cart, "button", "aria-label", "Check out")
+	snap, _ := b.build()
+
+	obs := observeOf(t, nil, snap, proto.ObserveRequest{})
+	if obs.Modal != "" || len(obs.Candidates) != proto.DefaultMaxCandidates {
+		t.Fatalf("modal %q, %d candidates", obs.Modal, len(obs.Candidates))
+	}
+	if obs.Candidates[0].Name != "Second image" || obs.Candidates[1].Name != "Result 0" {
+		t.Errorf("the list begins %q, %q", obs.Candidates[0].Name, obs.Candidates[1].Name)
+	}
+	if _, ok := listByName(obs.Candidates)["Check out"]; ok {
+		t.Error("a dialog off the screen pushed the page off the list")
 	}
 }
 

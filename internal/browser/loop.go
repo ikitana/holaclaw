@@ -630,6 +630,43 @@ func (e *Executor) challengeCleared(ctx context.Context, r *run, cur *proto.Obse
 	return false, nil
 }
 
+// carriedOut says what the browser did for a move, and not what came of it: that
+// is what changed on the page. enter is whether Enter followed what was typed.
+func carriedOut(m Move, enter bool) string {
+	switch m.Action {
+	case MoveClick:
+		return "the element was clicked"
+	case MoveType:
+		if enter {
+			return "the text was typed and Enter was pressed"
+		}
+		return "the text was typed"
+	case MoveSelect:
+		return "the option was chosen"
+	case MoveKey:
+		return "the key was pressed"
+	case MoveScroll:
+		return "the page was scrolled"
+	case MoveNavigate:
+		return "the address was opened"
+	case MoveBack:
+		return "the browser went back"
+	case MoveWait:
+		return "the wait is over"
+	}
+	return "done"
+}
+
+// stillOpen reports whether a step left a dialog of the page open.
+func stillOpen(was, after proto.Observation) bool {
+	return dialogInView(after) && len(newIn(after.Dialogs, was.Dialogs)) == 0
+}
+
+// dialogInView reports whether a dialog of the page shows any of its controls.
+func dialogInView(o proto.Observation) bool {
+	return slices.ContainsFunc(o.Candidates, func(c proto.Candidate) bool { return c.InDialog && !c.Offscreen })
+}
+
 // handedBack is the page after a person got the browser past something and
 // handed it back.
 func (e *Executor) handedBack(ctx context.Context, r *run, cur *proto.Observation, out callOut) (callOut, error) {
@@ -857,6 +894,7 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	}
 
 	d := diffOf(was, after)
+	target, _ := candidateByRef(before.Candidates, ref)
 	// A step that changed nothing failed, except a wait, a scroll or a key,
 	// which may only move the view or the focus, a click that saved a file,
 	// and characters typed into a secret field, whose value is never read
@@ -888,7 +926,6 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	stalled := m.Action == MoveWait && d.Nothing && (waitedAgain || r.track.circling())
 	var check checked
 	if r.progresses == progresses && !progressed() && !fx.busy() && (nothing() || stalled) {
-		target, _ := candidateByRef(before.Candidates, ref)
 		var next proto.Observation
 		next, check, err = e.obstacle(ctx, r, m, target, wide, after)
 		if ended(err) {
@@ -943,8 +980,19 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 		effect = "the page opened a dialog: what it asks for has to be chosen or confirmed in it before anything else"
 	case fx.panel:
 		effect = "the page put new controls on the screen: what it asks for has to be chosen among them before anything else"
+	case clickedOpen:
+		effect = carriedOut(Move{Action: MoveClick}, false)
 	default:
-		effect = "done"
+		effect = carriedOut(m, m.Submit && !held)
+	}
+	if held && !pk.worked && pk.ref == "" && !fx.picking {
+		effect += ". Enter was not pressed, since the box offers a list: press it now if the request needs it"
+	}
+	if !failed && !target.InDialog && m.Action != MoveScroll && m.Action != MoveWait && stillOpen(was, after) {
+		effect += ". The dialog is still open"
+	}
+	if !failed {
+		effect += "."
 	}
 	switch {
 	case out.stop != "":
@@ -969,9 +1017,6 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	}
 	if clickedOpen {
 		effect = "it is not a list to choose from, so the browser clicked it: " + effect
-	}
-	if held && !pk.worked && pk.ref == "" && !fx.picking {
-		effect += "; Enter was not pressed, since the box offers a list: press it now if the request needs it"
 	}
 	out.text = describeMove(m) + ": " + effect + again + extra
 	out.checked, out.traced.Obstacle = check.asked, check.choice

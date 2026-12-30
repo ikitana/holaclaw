@@ -182,6 +182,8 @@ type Candidate struct {
 	// reader — a person or a model — tell which box a list of options came
 	// out of.
 	In string `json:"in,omitempty"`
+	// InDialog says the element is part of a dialog the page has open.
+	InDialog bool `json:"in_dialog,omitempty"`
 	// Description is the element's accessible description (aria-describedby,
 	// title): the page's own sentence about how the element works, when it
 	// wrote one — "use the arrow keys to change the date". Capped at
