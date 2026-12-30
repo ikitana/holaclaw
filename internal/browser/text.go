@@ -63,7 +63,10 @@ func (e *Executor) find(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	out.pageBound = true
 
 	// A match's score is how many of the query's words it holds: the ones that
-	// hold the most come first, and the page's own order breaks ties.
+	// hold the most come first, and the page's own order breaks ties. What the
+	// section of an element says counts too, after what it says itself. An
+	// element that only its section matches has to match every word: the rest
+	// of a card is not what a search for one of its words is after.
 	score := func(s ...string) int {
 		all := strings.ToLower(strings.Join(s, "\n"))
 		n := 0
@@ -86,8 +89,9 @@ func (e *Executor) find(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	}
 	var elHits, lineHits []hit
 	for _, cand := range obs.Candidates {
-		if s := score(cand.Name, cand.Value, cand.Description); s > 0 {
-			elHits = append(elHits, hit{cand: cand, score: s})
+		own := score(cand.Name, cand.Value, cand.Description)
+		if all := score(cand.Name, cand.Value, cand.Description, cand.Section); own > 0 || all == len(words) {
+			elHits = append(elHits, hit{cand: cand, score: all*(len(words)+1) + own})
 		}
 	}
 	for at := 0; at < len(c.md); {
@@ -104,10 +108,12 @@ func (e *Executor) find(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	// The elements listed are the ones the model may name: the rest of the
 	// find's read it was never shown.
 	listed := proto.Observation{}
-	var els, lines strings.Builder
+	var lines strings.Builder
 	for _, h := range elHits {
+		if h.cand.Section == "" {
+			h.cand.SectionID = "" // a list with no title says nothing here
+		}
 		listed.Candidates = append(listed.Candidates, h.cand)
-		els.WriteString("  " + renderCandidate(h.cand) + "\n")
 	}
 	c.learn(listed)
 	for _, h := range lineHits {
@@ -125,7 +131,7 @@ func (e *Executor) find(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	}
 	body := ""
 	if n > 0 {
-		body += "elements:\n" + els.String()
+		body += "elements:\n" + renderTree(listed.Candidates)
 	}
 	if l > 0 {
 		body += "text matches, each with its position:\n" + lines.String()

@@ -33,6 +33,7 @@
   .step .t > div + div { margin-top: 4px; }
   .els { max-height: 560px; overflow: auto; } .well > pre { max-height: 560px; overflow: auto; }
   .els li { grid-template-columns: 60px 76px minmax(0, 1fr) auto; } .els li > span:last-child { max-width: 160px; text-align: right; }
+  .els li.sect b { font-weight: 600; }
   .els li.hit { background: var(--hc-primary-soft); }
   .now-b > div { flex: 1 1 300px; display: grid; gap: 6px; }
   .now .hc-field { margin: 12px 0; } .now textarea { font: 400 12px/1.6 var(--hc-font-mono); }
@@ -716,12 +717,14 @@
 
   function elements(list, hits) {
     return el("ul", { class: "els", tabIndex: 0 }, list.map(function (e) {
-      return el("li", { class: hits.indexOf(e.ref) >= 0 ? "hit" : "" }, [el("code", { text: e.ref }), el("span", { text: e.role }), el("b", {}, [e.name || "without a name", e.value ? el("span", { class: "good", text: " = " + e.value }) : null, e.about ? el("span", { text: " — " + e.about }) : null]), el("span", { text: (e.flags || []).join(", ") })]);
+      var pad = "padding-left:" + (e.depth || 0) * 20 + "px";
+      if (!e.ref) { return el("li", { class: "sect" }, [el("code"), el("span", { text: "section" }), el("b", { style: pad, text: e.name || "no title" })]); }
+      return el("li", { class: hits.indexOf(e.ref) >= 0 ? "hit" : "" }, [el("code", { text: e.ref }), el("span", { text: e.role }), el("b", { style: pad }, [e.name || "without a name", e.value ? el("span", { class: "good", text: " = " + e.value }) : null, e.about ? el("span", { text: " — " + e.about }) : null]), el("span", { text: (e.flags || []).join(", ") })]);
     }));
   }
 
   function saw(t, key, calls) {
-    var p = pageOf(t) || {}, prev = shown.turns[t.n - 2], has = shown.pictures.indexOf(t.n) >= 0, list = p.elements || [], at = tab || (has ? "pic" : "els"), name = "turn-" + pad(t.n);
+    var p = pageOf(t) || {}, prev = shown.turns[t.n - 2], has = shown.pictures.indexOf(t.n) >= 0, list = p.elements || [], many = list.filter(function (e) { return e.ref; }).length, at = tab || (has ? "pic" : "els"), name = "turn-" + pad(t.n);
     var seen = (prev ? prev.browser : shown.run.opening || []).filter(function (o) { return o.op === "observe" && o.total; }).pop();
     var warns = (p.notes || []).map(function (n) { return n === 'dialogs: "dialog"' ? "A dialog is open" : capital(n); }).concat((p.alerts || []).map(function (s) { return "The page says: " + clip(s, 160); }));
     if (t.shortened) { warns.push("Older turns were shortened to one line per call before this request"); }
@@ -730,11 +733,11 @@
       el("div", { class: "bh" }, [el("h3", { text: "What it saw" }), el("span", { text: p.title || "" })]),
       el("span", { class: "addr", text: p.url || "" }),
       warns.length ? el("ul", { class: "warns" }, warns.map(function (w) { return el("li", {}, [icon("warn"), el("span", { class: "words", text: w })]); })) : null,
-      el("div", { class: "hc-seg", role: "group", "aria-label": "What to show" }, [["pic", "Picture", ""], ["els", "Elements", list.length || ""], ["text", "Text", ""], ["sent", "Sent to the model", ""]].map(function (b) {
+      el("div", { class: "hc-seg", role: "group", "aria-label": "What to show" }, [["pic", "Picture", ""], ["els", "Elements", many || ""], ["text", "Text", ""], ["sent", "Sent to the model", ""]].map(function (b) {
         return el("button", { type: "button", key: b[0], "aria-pressed": String(at === b[0]), onclick: function () { tab = b[0]; draw(true); } }, [b[1], b[2] ? el("small", { class: "num", text: String(b[2]) }) : null]);
       })),
       at === "pic" ? (has ? el("figure", { class: "pic" }, [el("img", { src: file(name + ".jpg"), alt: "The page turn " + t.n + " was decided on" })]) : noPicture("No picture of this page")) : null,
-      at === "els" ? el("div", { class: "well" }, [el("p", { text: seen && seen.total > list.length ? list.length + " of the " + seen.total + " elements on the page were shown to the model." : count(list.length, "element") + ", all there is on the page." }),
+      at === "els" ? el("div", { class: "well" }, [el("p", { text: seen && seen.total > many ? many + " of the " + seen.total + " elements on the page were shown to the model." : count(many, "element") + ", all there is on the page." }),
         elements(list, calls.map(function (c) { return argsOf(c).ref; }).filter(Boolean))]) : null,
       at === "text" ? el("div", { class: "well" }, [el("pre", { tabIndex: 0, text: (p.text || "No text.") + (p.other ? "\n\n" + p.other.join("\n") : "") }), p.more ? el("p", { text: "The page has more text than this. The model has to read or find the rest." }) : null]) : null,
       at === "sent" ? el("div", { class: "well" }, [

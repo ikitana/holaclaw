@@ -3,6 +3,7 @@ package browser
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"holaclaw/internal/browser/proto"
@@ -63,6 +64,7 @@ func moveBrief(lost, dialogs string) string {
 		"# The page",
 		"- You are shown a shortlist of the page's elements and part of its text. If what you need is not there, use the `find` tool to search the whole page, or the `read` tool to read its full text.",
 		"- Each element has a `ref`, such as `g3r7`. Tools use it to know which element you mean. Use refs from the latest page or from the results of the `find` tool.",
+		"- Elements indented under another element or under a `section` belong to it. The text of a section tells you what its elements are for. A section has no ref, so you can't click it.",
 		"- The text after the dash of an element is its description. It often explains how to fill it in, such as the date format.",
 		"- Dialogs can %s. If a dialog that has nothing to do with the request appears, try to close it first. Some dialogs have no close button and ignore the Escape key. In that case, read what the dialog asks for. If it is safe, complete it to close the dialog.",
 		"- An element marked `opens a list` needs one of its suggestions. Use the `type` tool to write in it, then the `click` tool to choose the right suggestion. Sometimes the browser chooses it for you, and the result says so.",
@@ -242,6 +244,10 @@ func renderElements(o proto.Observation) string {
 // list of options came out of without a word being spent on it, which is the
 // one thing the flat list could not show. An element whose owner is not on the
 // shortlist stands at the top level, and so does one the page put in a cycle.
+//
+// The elements of a section are printed under a line with its text, once, at
+// the place of the first of them. An element that is already under the one its
+// section is named after gets no line for it.
 func renderTree(cands []proto.Candidate) string {
 	known := make(map[string]bool, len(cands))
 	for _, c := range cands {
@@ -258,23 +264,40 @@ func renderTree(cands []proto.Candidate) string {
 	}
 	var b strings.Builder
 	seen := make(map[string]bool, len(cands))
-	var write func(c proto.Candidate, depth int)
-	write = func(c proto.Candidate, depth int) {
-		if seen[c.Ref] || depth > maxInDepth {
+	// owners is how many elements are around the list, indent how many lines:
+	// a section is one of the second only.
+	var write func(list []proto.Candidate, owners, indent int, in ...string)
+	write = func(list []proto.Candidate, owners, indent int, in ...string) {
+		if owners > maxInDepth {
 			return
 		}
-		seen[c.Ref] = true
-		b.WriteString(strings.Repeat("  ", depth+1) + renderCandidate(c) + "\n")
-		for _, k := range kids[c.Ref] {
-			write(k, depth+1)
+		pad := strings.Repeat("  ", indent+1)
+		for i, c := range list {
+			if seen[c.Ref] {
+				continue
+			}
+			if c.SectionID != "" && !slices.Contains(in, c.SectionID) {
+				title := "(no title)"
+				if c.Section != "" {
+					title = quote(c.Section)
+				}
+				b.WriteString(pad + "section " + title + ":\n")
+				var same []proto.Candidate
+				for _, o := range list[i:] {
+					if o.SectionID == c.SectionID {
+						same = append(same, o)
+					}
+				}
+				write(same, owners, indent+1, append(in, c.SectionID)...)
+				continue
+			}
+			seen[c.Ref] = true
+			b.WriteString(pad + renderCandidate(c) + "\n")
+			write(kids[c.Ref], owners+1, indent+1, append(in, c.Ref)...)
 		}
 	}
-	for _, c := range roots {
-		write(c, 0)
-	}
-	for _, c := range cands {
-		write(c, 0)
-	}
+	write(roots, 0, 0)
+	write(cands, 0, 0)
 	return b.String()
 }
 
@@ -382,8 +405,12 @@ func candidateCriteria(c proto.Candidate, in []proto.Candidate) string {
 	if flags := candidateFlags(c); len(flags) > 0 {
 		s += " (" + strings.Join(flags, ", ") + ")"
 	}
-	if owner, ok := candidateByRef(in, c.In); ok && c.In != c.Ref {
+	owner, ok := candidateByRef(in, c.In)
+	if ok = ok && c.In != c.Ref; ok {
 		s += " — in " + oneLine(owner.Role, 40) + " " + quote(owner.Name)
+	}
+	if c.Section != "" && (!ok || owner.Ref != c.SectionID) {
+		s += " — in section " + quote(c.Section)
 	}
 	return s + candidateDescription(c, criteriaDescriptionBytes)
 }

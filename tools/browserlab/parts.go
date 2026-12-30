@@ -26,7 +26,7 @@ type Part struct {
 	Other    []string  `json:"other,omitempty"`
 }
 
-// Element is one line of a page's elements.
+// Element is one line of a page's elements. A section is one with no ref.
 type Element struct {
 	Ref   string   `json:"ref"`
 	Role  string   `json:"role"`
@@ -53,6 +53,7 @@ const (
 
 var (
 	elementLine = regexp.MustCompile(`^( +)(\S+): (.+?) "([^"]*)"(?: = (?:"([^"]*)"|(\(hidden\))))?(?: \(([^)]*)\))?(?: — (.*))?$`)
+	sectionLine = regexp.MustCompile(`^( +)section (?:"([^"]*)"|\(no title\)):$`)
 	foundLine   = regexp.MustCompile(`^  \[(?:from|position) (\d+)\] (.*)$`)
 	readHead    = regexp.MustCompile(`(?:bytes|text from position) \d+ to \d+ of \d+[^\n]*:$`)
 )
@@ -168,6 +169,9 @@ func pagePart(kind, body string) Part {
 }
 
 func element(l string) (Element, bool) {
+	if m := sectionLine.FindStringSubmatch(l); m != nil {
+		return Element{Depth: len(m[1])/2 - 1, Role: "section", Name: m[2]}, true
+	}
 	m := elementLine.FindStringSubmatch(l)
 	if m == nil {
 		return Element{}, false
@@ -196,7 +200,9 @@ func readable(turns []*Turn) map[string]Element {
 			m.Parts = partsOf(m.Text)
 			for _, p := range m.Parts {
 				for _, e := range p.Elements {
-					refs[e.Ref] = e
+					if e.Ref != "" {
+						refs[e.Ref] = e
+					}
 				}
 			}
 		}

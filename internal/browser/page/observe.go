@@ -457,6 +457,7 @@ func assemble(obs *proto.Observation, all []candidate, structs []*pageStruct, re
 	for _, st := range structs {
 		byID[st.session] = st
 	}
+	setSections(all, byID)
 	var at nodeKey
 	obs.Dialogs, obs.Modal, at = dialogsOf(structs)
 	pool := all
@@ -525,6 +526,11 @@ type candidate struct {
 	// touched marks the element the last move acted on (TextAround): it keeps
 	// a place on the shortlist, so what the move did to it can be compared.
 	touched bool
+	// owner is the element whose name is c.Section, the zero key when that is
+	// text of the page. member marks an element that is in the section of
+	// another and needs none itself (sections.go).
+	owner  nodeKey
+	member bool
 }
 
 // collect reads one target: its accessibility tree joined with its snapshot,
@@ -565,6 +571,14 @@ func (a *attachment) collect(ctx context.Context, sessionID string, budget int, 
 	st := idx.structure(sessionID)
 	st.readAX(idx, nodes)
 	st.finish(boxes)
+	st.text = func(node int64) string { return idx.shownText(node, boxes) }
+	st.pos = func(node int64) int { return idx.order[node] }
+	st.label = func(node int64) string {
+		if d, i, ok := idx.node(node); ok {
+			return d.ariaName(i)
+		}
+		return ""
+	}
 	doms, order := idx.elems, idx.order
 	byNode := make(map[int64]*domElem, len(doms))
 	for i := range doms {
@@ -1031,7 +1045,8 @@ func viewport(ctx context.Context, conn *cdp.Conn, sessionID string) rect {
 // shortlist scores, orders and caps the candidates: hint matches first, then
 // what the last move put on the screen, then what can be seen, an open dialog
 // before the page behind it, then the kind of control, and last document
-// order. The element the last move acted on is never cut.
+// order. An element that needs its owner to be understood brings it along
+// (sections.go). The element the last move acted on is never cut.
 func shortlist(all []candidate, hints []string, max int) []proto.Candidate {
 	if max <= 0 {
 		max = proto.DefaultMaxCandidates
@@ -1042,6 +1057,14 @@ func shortlist(all []candidate, hints []string, max int) []proto.Candidate {
 	words := hintWords(hints)
 	for i := range all {
 		all[i].score = score(&all[i].c, words)
+		if !all[i].member {
+			section := strings.ToLower(all[i].c.Section)
+			for _, w := range words {
+				if strings.Contains(section, w) {
+					all[i].score++
+				}
+			}
+		}
 	}
 	ranked := make([]candidate, len(all))
 	copy(ranked, all)
@@ -1072,6 +1095,7 @@ func shortlist(all []candidate, hints []string, max int) []proto.Candidate {
 		}
 		return a.order < b.order
 	})
+	ranked = withOwners(ranked)
 	if len(ranked) > max {
 		kept := ranked[:max:max]
 		// The element the last move acted on is kept past the cut, after the
@@ -1088,6 +1112,7 @@ func shortlist(all []candidate, hints []string, max int) []proto.Candidate {
 		}
 		ranked = kept
 	}
+	dropLoneSections(ranked)
 	out := make([]proto.Candidate, 0, len(ranked))
 	for _, c := range ranked {
 		out = append(out, c.c)
