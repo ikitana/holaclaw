@@ -221,8 +221,8 @@ How a run ends:
 
 | Outcome | When |
 |---|---|
-| `done` | the browser's model carried the request out and gave the answer (§5) |
-| `failed` | the browser's model gave up; it ran out of moves, steps (40) or time (4 minutes); or its start page could not be opened, or opened on nothing to act on |
+| `done` | the browser's model gave an answer, complete or partial, or looked and found that it isn't there (§5) |
+| `failed` | the browser's model got stuck, and says what stopped it; it ran out of moves, steps (40) or time (4 minutes); or its start page could not be opened, or opened on nothing to act on |
 | `blocked` | it needed something it couldn't get: a site off the allow-list, a refused approval, or a person for a login, captcha or 2FA when nobody took over (§7) |
 
 - **Who gets it.** Every agent, once the browser is on (§2), unless its
@@ -285,7 +285,7 @@ observe ─► the model's turn: up to 5 tool calls ─► for each call:
    ─► the result: what changed, a pick, a saved file
    ─► a failure or a new page: the calls after it are not run
    ─► next turn, with the page as it is now
-   done | blocked | give_up ─► the run ends
+   finish ─► the run ends      ask_person ─► a person takes over
 ```
 
 ### The page
@@ -348,9 +348,8 @@ can't be masked is not taken.
 | `find(query)` | looks for elements and text anywhere on the page, the ones the shortlist leaves out included |
 | `read(from?)` | gives the page as markdown, 3 KB at a time, starting at `from` (the top by default) |
 | `look(question)` | asks what the screen shows, and gets a short answer in words. Offered only when the agent has a model that can see |
-| `done(answer, screenshot?)` | ends the run with the answer (§5) |
-| `blocked(kind)` | a `login`, a `captcha` or a `2fa` code needs a person (§7) |
-| `give_up(why)` | nothing on the site can carry out the request: `not_found`, `not_possible` or `stuck` |
+| `finish(outcome, answer, screenshot?)` | ends the run with the answer. The outcome is `done`, `not_found` or `stuck` (§5) |
+| `ask_person(kind)` | asks a person for help with a `login`, a `captcha` or a `2fa` code (§7) |
 
 **Looking further.** The page the model is shown holds a shortlist and 4 KB
 of text, so a long page or a long list needs a way to look past it. `find`
@@ -394,7 +393,7 @@ a page that is gone. Typing into a field or saving a file doesn't stop the
 turn, so a form can be filled in and sent in one turn.
 
 When anything on the page changed, the turn ends with the page as it is now.
-A `done`, `blocked` or `give_up` behind such a change is not run, so the run
+A `finish` or `ask_person` behind such a change is not run, so the run
 never ends on a page the model hasn't seen, such as an error a click put on
 it.
 
@@ -488,23 +487,29 @@ stopped.
 
 ## 5. The answer
 
-The model ends the run with one of three calls:
+The model ends the run with `finish`. It always writes an answer, and says how
+the run went with one of three outcomes:
 
-- **`done`** with the answer, written out in full. The answer is trusted as it
-  is: nothing reads the page again or second-guesses it. It is capped at
-  4 KB. A `done` without an answer fails the call, and the run goes on.
-- **`blocked`** with `login`, `captcha` or `2fa`. A person is asked to take
-  over (§7), and the run goes on from the page they leave.
-  A `captcha` is first given up to 15 seconds to clear by itself, because
-  some checks ("checking your browser…") move on after a few seconds.
-- **`give_up`** with `not_found`, `not_possible` or `stuck`. The run ends
-  `failed`, after offering the browser to a person who is watching (§7).
+- **`done`**: the request is carried out, or what the pages show is enough to
+  reach a conclusion.
+- **`not_found`**: the model looked, and what the request asks for isn't on the
+  site. The answer says where it looked. That is an answer too, so the run ends
+  `done`.
+- **`stuck`**: the model can't go on. The answer says what stopped it. The run
+  ends `failed`, after offering the browser to a person who is watching (§7).
 
-The model is told that `done` means success. A request it can't carry out
-ends with `give_up`, and a sign-in, a captcha, a "not a robot" check or a
-verification code with `blocked`, at once.
+If the answer is partial or a conclusion of its own, the model says what it saw
+and what it could not find or do. The answer is trusted as it is: nothing reads
+the page again or second-guesses it. It is capped at 4 KB. A `finish` without
+an answer or an outcome fails the call, and the run goes on.
 
-`done` can also ask for a screenshot of the page the run ended on. The model
+A sign-in, a captcha, a "not a robot" check or a verification code is for a
+person. The model calls `ask_person` at once, with `login`, `captcha` or
+`2fa`. A person is asked to take over (§7), and the run goes on from the page
+they leave. A `captcha` is first given up to 15 seconds to clear by itself,
+because some checks ("checking your browser…") move on after a few seconds.
+
+`finish` can also ask for a screenshot of the page the run ended on. The model
 asks for one when the request does, or when the answer is a chart, a map or a
 layout that words lose. The run returns one JPEG of what the tab shows. When
 the screenshot fails, the run is `done` all the same, without one. A `failed`
@@ -574,15 +579,15 @@ A takeover hands the browser to a person in the live view, to sign in, pass a
 captcha or get the run past something it can't.
 
 - **When a run asks.** A login, captcha or 2FA the model reports with
-  `blocked` always asks, and waits. A captcha asks only once it has not
-  cleared by itself (§5). A `give_up` asks only while somebody is watching the live
+  `ask_person` always asks, and waits. A captcha asks only once it has not
+  cleared by itself (§5). A `stuck` run asks only while somebody is watching the live
   view; nobody watching, the run ends `failed` at once. A run gets at most two
   takeovers. A detached run (a scheduled task) never asks: it ends `blocked`
-  on a login, captcha or 2FA, and `failed` on a give-up.
+  on a login, captcha or 2FA, and `failed` when it is stuck.
 - **How long.** A takeover the run asked for times out after 5 minutes. A
   person who takes it has 15 minutes to hand it back, or the run takes it
   back. A login, captcha or 2FA that nobody took, or that was refused or not
-  handed back, ends the run `blocked`; a give-up likewise ends it `failed`.
+  handed back, ends the run `blocked`; a stuck run likewise ends `failed`.
 - **Taking over.** Only the people who started the run can take over, as
   with approvals ([security.md §5](security.md#5-approvals-and-grants)).
   While one of them does, the browser is locked to them: only their input
@@ -724,7 +729,7 @@ except on the stream), never a body.
   on a takeover's), and `attached` (whether it was returned to the agent).
   Never the image, nor anything read off it.
 - `browser.blocked`: `why`, one of `not_allowed`, `approval_refused`, `login`,
-  `captcha`, `2fa` or `error` (a give-up offered to a person). A login,
+  `captcha`, `2fa` or `error` (a stuck run offered to a person). A login,
   captcha or 2FA is reported when it is met, even if a takeover then gets the
   run past it. A captcha that clears by itself is not reported.
 - `browser.takeover.requested` (`agent`, `why`, `expires_at`, `requesters`),

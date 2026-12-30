@@ -774,11 +774,11 @@ func (e *Executor) person(ctx context.Context, r *run, why Blocker, takeovers *i
 	return Result{}, true
 }
 
-// offerGiveUp is what a give_up call does before the run ends: a run that
+// offerStuck is what a stuck finish does before the run ends: a run that
 // somebody is watching offers them the keyboard, once a takeover is left.
 // The daemon asks only while somebody watches the live view. A detached run
 // has nobody to offer it to.
-func (e *Executor) offerGiveUp(ctx context.Context, r *run, takeovers *int) bool {
+func (e *Executor) offerStuck(ctx context.Context, r *run, takeovers *int) bool {
 	if r.task.Detached || *takeovers >= maxTakeovers {
 		return false
 	}

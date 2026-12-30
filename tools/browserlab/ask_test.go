@@ -62,7 +62,7 @@ func TestAskTheAgent(t *testing.T) {
 		t.Error("asked an empty message")
 	}
 
-	k, _, _ = newAsk(t, openaiProvider, says("done", `{}`))
+	k, _, _ = newAsk(t, openaiProvider, says("finish", `{}`))
 	if _, err := k.ask(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), browserTool) {
 		t.Errorf("an agent without the browser: %v", err)
 	}

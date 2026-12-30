@@ -226,7 +226,7 @@ func (s *scriptedChat) move(n int, page string) provider.ToolCall {
 	id := fmt.Sprintf("call-%d", n)
 	switch {
 	case answerOn(page):
-		return provider.ToolCall{ID: id, Name: "done", Arguments: fmt.Sprintf(`{"answer":%q}`, extractFrom(page))}
+		return provider.ToolCall{ID: id, Name: "finish", Arguments: fmt.Sprintf(`{"outcome":"done","answer":%q}`, extractFrom(page))}
 	case refFor(page, "accept") != "":
 		return provider.ToolCall{ID: id, Name: "click", Arguments: fmt.Sprintf(`{"ref":%q}`, refFor(page, "accept"))}
 	default:
@@ -439,9 +439,9 @@ func (c *challengeChat) Chat(_ context.Context, req provider.Request) (provider.
 	}
 	page := req.Messages[len(req.Messages)-1].Text()
 	if line := c.answer.FindString(page); line != "" {
-		return &oneShot{calls: []provider.ToolCall{{ID: id, Name: "done", Arguments: fmt.Sprintf(`{"answer":%q}`, strings.TrimSpace(line))}}}, nil
+		return &oneShot{calls: []provider.ToolCall{{ID: id, Name: "finish", Arguments: fmt.Sprintf(`{"outcome":"done","answer":%q}`, strings.TrimSpace(line))}}}, nil
 	}
-	return &oneShot{calls: []provider.ToolCall{{ID: id, Name: "blocked", Arguments: `{"kind":"captcha"}`}}}, nil
+	return &oneShot{calls: []provider.ToolCall{{ID: id, Name: "ask_person", Arguments: `{"kind":"captcha"}`}}}, nil
 }
 
 // A click on a ref the page no longer has is an answer the executor recovers

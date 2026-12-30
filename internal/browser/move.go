@@ -20,19 +20,25 @@ import (
 // moveKeys, a navigate http or https; the allow-list is the sidecar's.
 
 // Tool names. The action tools are the MoveActions; find, read and look look
-// at the page without touching it, and the other three end the run.
+// at the page without touching it, finish ends the run, and ask_person hands
+// the browser to a person.
 const (
-	toolFind    = "find"
-	toolRead    = "read"
-	toolLook    = "look"
-	toolDone    = "done"
-	toolBlocked = "blocked"
-	toolGiveUp  = "give_up"
+	toolFind      = "find"
+	toolRead      = "read"
+	toolLook      = "look"
+	toolFinish    = "finish"
+	toolAskPerson = "ask_person"
 )
 
-// giveUpWhys is the closed set a give_up says why in: fixed words, so the
-// notes the agent gets back carry no text the model wrote.
-var giveUpWhys = []string{"not_found", "not_possible", "stuck"}
+// How a finish call says the run went. What is not on the site is an answer
+// too: only a run that could not go on failed.
+const (
+	finishDone     = "done"
+	finishNotFound = "not_found"
+	finishStuck    = "stuck"
+)
+
+var finishOutcomes = []string{finishDone, finishNotFound, finishStuck}
 
 // moveTools is the whole interface of the loop.
 var moveTools = []provider.ToolSpec{
@@ -52,12 +58,10 @@ var moveTools = []provider.ToolSpec{
 		`{"query":{"type":"string"}}`, "query"),
 	toolSpec(toolRead, "Read the page as text, 3 KB at a time, starting at from: 0, the top, when left out.",
 		`{"from":{"type":"integer","minimum":0}}`),
-	toolSpec(toolDone, "The request is carried out: give the answer, written out in full.",
-		`{"answer":{"type":"string"},"screenshot":{"type":"boolean"}}`, "answer"),
-	toolSpec(toolBlocked, "A person is needed to get past this page.",
+	toolSpec(toolFinish, "End the run with the answer, complete or partial, written out in full.",
+		`{"outcome":{"type":"string","enum":`+jsonList(finishOutcomes)+`},"answer":{"type":"string"},"screenshot":{"type":"boolean"}}`, "outcome", "answer"),
+	toolSpec(toolAskPerson, "Ask a person to get past this page.",
 		`{"kind":{"type":"string","enum":["login","captcha","2fa"]}}`, "kind"),
-	toolSpec(toolGiveUp, "Nothing on this site can carry out the request.",
-		`{"why":{"type":"string","enum":`+jsonList(giveUpWhys)+`}}`, "why"),
 }
 
 // lookTool is offered only to a run with a model that can look at a
@@ -104,10 +108,10 @@ type callArgs struct {
 	Query      string `json:"query"`
 	Question   string `json:"question"`
 	From       int    `json:"from"`
+	Outcome    string `json:"outcome"`
 	Answer     string `json:"answer"`
 	Screenshot bool   `json:"screenshot"`
 	Kind       string `json:"kind"`
-	Why        string `json:"why"`
 }
 
 // argsOf decodes a call's arguments. An empty string is an empty object: a
@@ -196,7 +200,7 @@ func keyName(s string) (string, bool) {
 	return "", false
 }
 
-// blockerOf reads a blocked call's kind: anything outside the set is no
+// blockerOf reads an ask_person call's kind: anything outside the set is no
 // blocker, which the call is told.
 func blockerOf(s string) Blocker {
 	switch Blocker(strings.ToLower(strings.TrimSpace(s))) {
@@ -208,17 +212,6 @@ func blockerOf(s string) Blocker {
 		return Block2FA
 	}
 	return BlockNone
-}
-
-// giveUpWhy is a give_up's reason as one of giveUpWhys, "stuck" for anything
-// else.
-func giveUpWhy(s string) string {
-	for _, w := range giveUpWhys {
-		if s == w {
-			return w
-		}
-	}
-	return "stuck"
 }
 
 // needsElement reports whether a move acts on one element and cannot be

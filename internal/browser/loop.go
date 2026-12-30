@@ -18,7 +18,7 @@ import (
 // maxCallsPerTurn a turn, carried out in order. Each call gets a result in
 // fixed words that says what it did, with what changed fenced, and when the
 // page changed the turn ends with the page as it is now. The model ends the run
-// itself, with done, blocked or give_up.
+// itself, with finish, or asks for a person with ask_person.
 //
 // The conversation grows at its end, so the provider can cache its prefix
 // until the first fold, and it stays small: only the latest page is kept in
@@ -68,9 +68,9 @@ const (
 // keeps.
 const maxFoldedNote = 300
 
-// ends reports whether a tool ends the run.
+// ends reports whether a tool ends the run, or stops it to ask for a person.
 func ends(name string) bool {
-	return name == toolDone || name == toolBlocked || name == toolGiveUp
+	return name == toolFinish || name == toolAskPerson
 }
 
 // entry is one message of the conversation as it is kept: the message, and
@@ -192,7 +192,7 @@ func (c *conv) learn(o proto.Observation) {
 
 // The run's own facts about itself, as the model is told them.
 const (
-	saysCircling    = "the browser says: you keep coming back to the same pages; try something different, or give_up."
+	saysCircling    = "the browser says: you keep coming back to the same pages; try something different, or call `finish`."
 	saysFailedTwice = "the browser says: this element has failed twice; do not try it again."
 )
 
@@ -390,12 +390,11 @@ func (e *Executor) loop(ctx context.Context, r *run) (Result, error) {
 				}
 				if out.end != nil {
 					switch tc.Name {
-					case toolDone:
+					case toolFinish:
 						ev.Done = out.end.Outcome == OutcomeDone
-					case toolBlocked:
+						ev.GaveUp = !ev.Done
+					case toolAskPerson:
 						ev.Blocked = string(blockerOf(out.args.Kind))
-					case toolGiveUp:
-						ev.GaveUp = true
 					}
 					e.emit(ctx, r, event.BrowserMove, ev)
 					return *out.end, nil
@@ -525,21 +524,32 @@ func (e *Executor) call(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	}
 	out.args = a
 	switch tc.Name {
-	case toolDone:
+	case toolFinish:
+		outcome := strings.TrimSpace(a.Outcome)
+		if !slices.Contains(finishOutcomes, outcome) {
+			out.text, out.stop = "failed: outcome must be "+strings.Join(finishOutcomes, ", "), stopFailed
+			return out, nil
+		}
 		answer := strings.TrimSpace(a.Answer)
 		if answer == "" {
-			out.text, out.stop = "failed: done needs the answer written out in full", stopFailed
+			out.text, out.stop = "failed: finish needs the answer written out in full", stopFailed
 			return out, nil
 		}
 		res := r.result(OutcomeDone, "")
+		if outcome == finishStuck {
+			if e.offerStuck(ctx, r, takeovers) {
+				return e.handedBack(ctx, r, cur, out)
+			}
+			res = r.result(OutcomeFailed, fmt.Sprintf("gave up: ended at %q — %s", r.title, r.url))
+		}
 		res.Answer = capAnswer(answer, e.o.MaxAnswerBytes)
-		if a.Screenshot {
+		if a.Screenshot && res.Outcome == OutcomeDone {
 			res.Screenshot = e.returnShot(ctx, r, *cur)
 		}
 		out.end = &res
 		return out, nil
 
-	case toolBlocked:
+	case toolAskPerson:
 		why := blockerOf(a.Kind)
 		if why == BlockNone {
 			out.text, out.stop = "failed: kind must be login, captcha or 2fa", stopFailed
@@ -556,14 +566,6 @@ func (e *Executor) call(ctx context.Context, r *run, c *conv, cur *proto.Observa
 			return out, nil
 		}
 		return e.handedBack(ctx, r, cur, out)
-
-	case toolGiveUp:
-		if e.offerGiveUp(ctx, r, takeovers) {
-			return e.handedBack(ctx, r, cur, out)
-		}
-		res := r.result(OutcomeFailed, fmt.Sprintf("gave up (%s): ended at %q — %s", giveUpWhy(a.Why), r.title, r.url))
-		out.end = &res
-		return out, nil
 
 	case toolFind:
 		return e.find(ctx, r, c, cur, a.Query, out)
