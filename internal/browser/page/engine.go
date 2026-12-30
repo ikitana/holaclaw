@@ -273,46 +273,27 @@ func (e *Engine) Close(ctx context.Context, agent string) error {
 
 // Screenshot is one JPEG of the active tab, or of one element of it drawn
 // larger (zoom.go), with its secret fields painted over (mask.go).
-func (e *Engine) Screenshot(ctx context.Context, agent string, req proto.ScreenshotRequest) ([]byte, error) {
+func (e *Engine) Screenshot(ctx context.Context, agent string, req proto.ScreenshotRequest) (proto.Screenshot, error) {
 	s, err := e.session(agent)
 	if err != nil {
-		return nil, err
+		return proto.Screenshot{}, err
 	}
 	s.act.Lock()
 	defer s.act.Unlock()
 	at, release, err := s.ensure(ctx)
 	if err != nil {
-		return nil, err
+		return proto.Screenshot{}, err
 	}
 	defer release()
 	t, err := at.activeTab()
 	if err != nil {
-		return nil, err
+		return proto.Screenshot{}, err
 	}
 	if req.Ref != "" {
-		return at.zoom(ctx, t, req.Ref)
+		return e.zoom(ctx, at, t, req.Ref)
 	}
-	// The fields are placed first, and nothing is asked of the page between
-	// that and the picture: the action lock is held.
-	secrets, err := at.secretRects(ctx, t)
-	if err != nil {
-		return nil, browserErr(ctx, err, "screenshot")
-	}
-	b, err := at.conn.Session(t.sessionID).CaptureScreenshot(ctx, "jpeg", jpegQuality, nil)
-	if err != nil {
-		return nil, browserErr(ctx, err, "screenshot")
-	}
-	if len(secrets) == 0 {
-		return b, nil
-	}
-	scale := pixelScale(ctx, at.conn, t.sessionID)
-	if scale <= 0 {
-		return nil, errf(proto.ErrBrowser, "screenshot")
-	}
-	if b, err = maskJPEG(b, secrets, scale); err != nil {
-		return nil, errf(proto.ErrBrowser, "screenshot")
-	}
-	return b, nil
+	b, err := at.photograph(ctx, t, jpegQuality, nil)
+	return proto.Screenshot{JPEG: b}, err
 }
 
 // contentExpr reads the document in an isolated world: its address, its title

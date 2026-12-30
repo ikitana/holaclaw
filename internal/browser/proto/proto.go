@@ -93,6 +93,18 @@ type ScreenshotRequest struct {
 	Ref string `json:"ref,omitempty"`
 }
 
+// Screenshot is the picture. Over HTTP it is the JPEG alone, with Cut in
+// HeaderCut.
+type Screenshot struct {
+	JPEG []byte
+	// Cut says the element asked for is larger than the viewport, and the
+	// picture is only of the part of it that the viewport shows.
+	Cut bool
+}
+
+// HeaderCut is there, with any value, on a Screenshot that is Cut.
+const HeaderCut = "X-Screenshot-Cut"
+
 // Limits of an observation. A decision model takes at most 64 options.
 const (
 	DefaultMaxCandidates = 25 // M10: recall@25 == recall@40 on 20 real targets (tools/recall)

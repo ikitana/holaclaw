@@ -106,13 +106,13 @@ func (f *fakeEngine) Act(_ context.Context, agent string, a proto.Action) (proto
 	return f.act, nil
 }
 
-func (f *fakeEngine) Screenshot(_ context.Context, agent string, req proto.ScreenshotRequest) ([]byte, error) {
+func (f *fakeEngine) Screenshot(_ context.Context, agent string, req proto.ScreenshotRequest) (proto.Screenshot, error) {
 	f.note(agent)
 	f.shotOf = req.Ref
 	if f.err != nil {
-		return nil, f.err
+		return proto.Screenshot{}, f.err
 	}
-	return f.shot, nil
+	return proto.Screenshot{JPEG: f.shot, Cut: req.Ref != ""}, nil
 }
 
 func (f *fakeEngine) Content(_ context.Context, agent string) (proto.Content, error) {
@@ -293,8 +293,11 @@ func TestScreenshot(t *testing.T) {
 	if !bytes.Equal(body, f.shot) {
 		t.Errorf("body = %x", body)
 	}
-	if f.shotOf != "g1r2" {
-		t.Errorf("the screenshot was asked of %q", f.shotOf)
+	if f.shotOf != "g1r2" || resp.Header.Get(proto.HeaderCut) == "" {
+		t.Errorf("the screenshot was asked of %q, cut %q", f.shotOf, resp.Header.Get(proto.HeaderCut))
+	}
+	if resp := do(t, ts, http.MethodPost, "/sessions/alice/screenshot", "{}"); resp.Header.Get(proto.HeaderCut) != "" {
+		t.Error("a whole picture is said to be cut")
 	}
 }
 

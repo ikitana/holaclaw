@@ -236,7 +236,7 @@ func (d *Daemon) browserShot(ctx context.Context, agentName string) (event.Attac
 		return event.Attachment{}, err
 	}
 	const mime = "image/jpeg"
-	b, err := d.App.Store.PutBlob(ctx, bytes.NewReader(shot), mime)
+	b, err := d.App.Store.PutBlob(ctx, bytes.NewReader(shot.JPEG), mime)
 	if err != nil {
 		return event.Attachment{}, err
 	}

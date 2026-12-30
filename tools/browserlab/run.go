@@ -397,9 +397,9 @@ func (a *active) keepPage(ctx context.Context, n int) {
 	a.shots.Go(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shotTimeout)
 		defer cancel()
-		if b, err := a.side.Screenshot(ctx, a.agent, proto.ScreenshotRequest{}); err == nil {
-			a.store.logErr(a.store.saveFile(a.run.ID, turnName(n)+".jpg", b))
-			a.picture(b)
+		if s, err := a.side.Screenshot(ctx, a.agent, proto.ScreenshotRequest{}); err == nil {
+			a.store.logErr(a.store.saveFile(a.run.ID, turnName(n)+".jpg", s.JPEG))
+			a.picture(s.JPEG)
 		} else {
 			a.store.log.Warn("browserlab: no picture of the turn", "turn", n, "err", err)
 		}
@@ -505,7 +505,7 @@ func (b *recorded) Act(ctx context.Context, agent string, act proto.Action) (pro
 	return res, err
 }
 
-func (b *recorded) Screenshot(ctx context.Context, agent string, req proto.ScreenshotRequest) ([]byte, error) {
+func (b *recorded) Screenshot(ctx context.Context, agent string, req proto.ScreenshotRequest) (proto.Screenshot, error) {
 	start := time.Now()
 	s, err := b.a.side.Screenshot(ctx, agent, req)
 	b.note(Op{Op: "screenshot", OK: true, Ref: req.Ref}, start, err)

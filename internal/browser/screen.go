@@ -165,12 +165,16 @@ const lookAnswerBytes = 1 << 10
 // asked, in fixed words.
 const lookNotShown = "the screen does not show it"
 
+// lookCut goes before the answer about an element that is larger than the
+// screen.
+const lookCut = "only part of the element fits on the screen: scroll, and look at it again for the rest.\n"
+
 // look is the look tool: the model's question about what the screen shows,
 // answered off a screenshot by the reader. Only the answer comes back, never
 // the image, and it is page content: fenced, and bound to the page it was
 // asked on. With a ref the screenshot is of that element alone, enlarged. The
-// calls after a look are not run: what they do depends on its answer. A screenshot or a reader call that failed fails the call, and the
-// run goes on.
+// calls after a look are not run: what they do depends on its answer. A
+// screenshot or a reader call that failed fails the call, and the run goes on.
 func (e *Executor) look(ctx context.Context, r *run, c *conv, cur *proto.Observation, question, ref string, out callOut) (callOut, error) {
 	question = capAnswer(oneLine(question, 500), 500)
 	if question == "" {
@@ -218,11 +222,31 @@ func (e *Executor) look(ctx context.Context, r *run, c *conv, cur *proto.Observa
 		}
 		ref, obs = got, *cur
 		el, _ := candidateByRef(obs.Candidates, ref)
-		element = "the screenshot shows only: " + el.Role + " " + quote(el.Name) + "\n"
+		element = el.Role + " " + quote(el.Name) + "\n"
 		out.traced.Target = moveTarget(Move{Ref: ref}, obs)
 	}
 	model, prov, _ := e.reader()
 	shot := e.shoot(ctx, r, ShotLook, obs, ref)
+	if ref != "" {
+		// The browser scrolled to the element, and what is on the screen goes
+		// first on the shortlist: the next move is compared with the page as
+		// it is now, or it would be told of changes it did not make.
+		// A look is no move: one after another is not going in circles.
+		fps, at := r.track.fps, r.track.at
+		next, err := e.reobserve(ctx, r, "", 0)
+		if ended(err) {
+			res := r.result(OutcomeFailed, notesTime)
+			out.end = &res
+			return out, nil
+		}
+		if err != nil {
+			return out, err
+		}
+		if next.URL == obs.URL {
+			r.track.fps, r.track.at = fps, at
+		}
+		*cur, out.changed = next, next.URL != obs.URL
+	}
 	if shot == nil {
 		e.log(r).Info("browser: the screen could not be photographed to look at it")
 		out.text, out.stop = "failed: the screen could not be photographed", stopFailed
@@ -231,6 +255,12 @@ func (e *Executor) look(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	e.emitShot(ctx, r, shot, shotKept)
 	// The question alone, without the request: the reader answers it and
 	// nothing else.
+	switch {
+	case element != "" && shot.cut:
+		element = "the screenshot shows only a part of: " + element
+	case element != "":
+		element = "the screenshot shows only: " + element
+	}
 	msg := "question: " + question + "\n\n" +
 		fencePage("url: "+oneLine(obs.URL, 300)+"\ntitle: "+oneLine(obs.Title, proto.MaxNameBytes)+"\n"+element)
 	// A reader that hangs costs the call, not the run.
@@ -257,8 +287,11 @@ func (e *Executor) look(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	text := strings.TrimSpace(resp.Text)
 	if text == "" || notFound(text) {
 		out.text = lookNotShown
-		return out, nil
+	} else {
+		out.text = "the screen shows:\n" + fencePage(capAnswer(text, lookAnswerBytes))
 	}
-	out.text = "the screen shows:\n" + fencePage(capAnswer(text, lookAnswerBytes))
+	if shot.cut {
+		out.text = lookCut + out.text
+	}
 	return out, nil
 }

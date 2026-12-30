@@ -252,15 +252,18 @@ func (s *Server) screenshot(w http.ResponseWriter, r *http.Request, agent string
 	if !decode(w, r, &req) {
 		return
 	}
-	jpeg, err := s.engine.Screenshot(r.Context(), agent, req)
+	shot, err := s.engine.Screenshot(r.Context(), agent, req)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Content-Length", strconv.Itoa(len(jpeg)))
+	w.Header().Set("Content-Length", strconv.Itoa(len(shot.JPEG)))
+	if shot.Cut {
+		w.Header().Set(proto.HeaderCut, "true")
+	}
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(jpeg)
+	_, _ = w.Write(shot.JPEG)
 }
 
 func (s *Server) content(w http.ResponseWriter, r *http.Request, agent string) {

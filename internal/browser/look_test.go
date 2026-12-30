@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"holaclaw/internal/browser/proto"
 	"holaclaw/internal/event"
 	"holaclaw/internal/provider"
 )
@@ -306,5 +307,50 @@ func TestLookZoomsInOnAnElement(t *testing.T) {
 	}
 	if got := lastResult(r.chat.moveRequests()[2]); !strings.Contains(got, "there is no element r99") {
 		t.Errorf("a ref nobody was shown: %q", got)
+	}
+}
+
+// TestAZoomOfAPartSaysSo: an element larger than the screen is looked at in
+// part, and both the reader and the model are told.
+func TestAZoomOfAPartSaysSo(t *testing.T) {
+	vision, opt := withVision("211 kcal", "not found")
+	r := newRig(t, opt)
+	r.searchSite()
+	r.side.shot, r.side.shotCut = []byte(shotBytes), true
+	look := func() fakeTurn {
+		return calls(call(t, "look", map[string]any{"question": "how many kcal?", "ref": "r2"}))
+	}
+	r.chat.turns = []fakeTurn{look(), look(), calls(doneWith(t, "211"))}
+
+	_ = r.run(Task{})
+	if got := vision.requests()[0].Messages[0].Parts[1].Text; !strings.Contains(got, `the screenshot shows only a part of: button "Go"`) {
+		t.Errorf("the reader is not told the element is cut: %q", got)
+	}
+	reqs := r.chat.moveRequests()
+	for i, want := range []string{"the screen shows:", lookNotShown} {
+		if got := lastResult(reqs[i+1]); !strings.HasPrefix(got, lookCut+want) {
+			t.Errorf("look %d: %q", i+1, got)
+		}
+	}
+}
+
+// TestAZoomIsNoChangeOfTheNextMove: the browser scrolls to the element it zooms
+// in on, and other elements are listed then. The next move that does nothing is
+// told so.
+func TestAZoomIsNoChangeOfTheNextMove(t *testing.T) {
+	_, opt := withVision("211 kcal")
+	r := newRig(t, opt)
+	r.searchSite()
+	r.side.shot = []byte(shotBytes)
+	r.side.scrolled = []proto.Candidate{candidate("r2", "button", "Go"), candidate("r7", "link", "Terms")}
+	r.chat.turns = []fakeTurn{
+		calls(call(t, "look", map[string]any{"question": "how many kcal?", "ref": "r2"})),
+		calls(clickOn(t, "r7")),
+		calls(doneWith(t, "211")),
+	}
+
+	_ = r.run(Task{})
+	if got := lastResult(r.chat.moveRequests()[2]); !strings.Contains(got, "nothing on the page changed") {
+		t.Errorf("the click after the look: %q", got)
 	}
 }

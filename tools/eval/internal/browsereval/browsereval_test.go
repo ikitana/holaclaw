@@ -149,8 +149,8 @@ func (stubSidecar) Act(context.Context, string, proto.Action) (proto.ActResult, 
 	return proto.ActResult{OK: true}, nil
 }
 
-func (stubSidecar) Screenshot(context.Context, string, proto.ScreenshotRequest) ([]byte, error) {
-	return nil, nil
+func (stubSidecar) Screenshot(context.Context, string, proto.ScreenshotRequest) (proto.Screenshot, error) {
+	return proto.Screenshot{}, nil
 }
 func (stubSidecar) Content(context.Context, string) (proto.Content, error) {
 	return proto.Content{}, nil

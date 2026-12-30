@@ -156,7 +156,7 @@ type Sidecar interface {
 	// Act reports an action that failed for a protocol reason as OK=false
 	// with its Code, not as an error; the error is for transport failures.
 	Act(ctx context.Context, agent string, a proto.Action) (proto.ActResult, error)
-	Screenshot(ctx context.Context, agent string, req proto.ScreenshotRequest) ([]byte, error)
+	Screenshot(ctx context.Context, agent string, req proto.ScreenshotRequest) (proto.Screenshot, error)
 	// Content is the active tab's document as rendered, for Read.
 	Content(ctx context.Context, agent string) (proto.Content, error)
 	Close(ctx context.Context, agent string) error

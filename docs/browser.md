@@ -334,13 +334,16 @@ tool.
 
 Small print is hard to read on a picture of the whole screen. When `look` gets
 the `ref` of an element, the browser scrolls to it and photographs only that
-element, drawn up to 1600 pixels wide or high. A large image that the page shows small
-gets its detail back. A thumbnail doesn't, because its file has no more detail.
+element, drawn up to 1024 pixels wide or high. A large image that the page
+shows small gets its detail back. A thumbnail doesn't, because its file has no
+more detail. If the element is larger than the screen, the picture has only the
+part that fits. The model is told so, and can scroll to look at the rest.
 
 A screenshot never shows a `secret` field. Those fields are painted black on
 every screenshot the browser takes, whoever it is for: a model that reads the
 screen, the agent, or a person asked to take over. A frame from another site
-that the browser has not read yet is painted black whole. A screenshot that
+that the browser has not read yet is painted black whole. If something moves
+while the screenshot is taken, the browser takes it again. A screenshot that
 can't be masked is not taken.
 
 ### The tools

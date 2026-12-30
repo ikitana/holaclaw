@@ -79,6 +79,7 @@ func (f *fakeSidecar) routes() *http.ServeMux {
 		var req proto.ScreenshotRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set(proto.HeaderCut, "true")
 		_, _ = w.Write(append([]byte{0xff, 0xd8, 0xff}, req.Ref...))
 	})
 	mux.HandleFunc("GET "+proto.PathDownload, func(w http.ResponseWriter, r *http.Request) {
@@ -129,7 +130,7 @@ func TestCalls(t *testing.T) {
 		t.Fatalf("act = %+v, %v", res, err)
 	}
 	shot, err := c.Screenshot(ctx, "main", proto.ScreenshotRequest{Ref: "g1r2"})
-	if err != nil || string(shot) != "\xff\xd8\xffg1r2" {
+	if err != nil || string(shot.JPEG) != "\xff\xd8\xffg1r2" || !shot.Cut {
 		t.Fatalf("screenshot = %v, %v", shot, err)
 	}
 	doc, err := c.Content(ctx, "main")

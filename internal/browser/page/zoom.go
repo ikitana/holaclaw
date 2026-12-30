@@ -1,11 +1,10 @@
 package page
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"image/jpeg"
 	"math"
+	"time"
 
 	"holaclaw/internal/browser/cdp"
 	"holaclaw/internal/browser/proto"
@@ -15,69 +14,59 @@ const (
 	// zoomSide is how many pixels the longer side of a zoomed picture is
 	// drawn at, and maxZoom the most an element is enlarged to get there: a
 	// large image on a small box shows all the detail its file has.
-	zoomSide = 1600
+	zoomSide = 1024
 	maxZoom  = 16
 	// zoomQuality is the JPEG quality of one: small print does not survive
 	// the live view's.
 	zoomQuality = 85
 )
 
+// scrollSettle is how long a page is given to go quiet once it was scrolled.
+const scrollSettle = 2 * time.Second
+
 // zoom is a picture of one element, the part of it that fits the viewport,
 // drawn larger than the page shows it. The browser draws it again at that
 // size, so a picture the page shrank comes back with the detail it has. The
-// page is scrolled to the element first.
-func (a *attachment) zoom(ctx context.Context, t *tab, ref string) ([]byte, error) {
-	r, err := a.resolve(ref)
+// page is scrolled to the element first, and given time to answer that: it may
+// load what was out of view, or bring a header in.
+func (e *Engine) zoom(ctx context.Context, at *attachment, t *tab, ref string) (proto.Screenshot, error) {
+	r, err := at.resolve(ref)
 	if err != nil {
-		return nil, err
+		return proto.Screenshot{}, err
 	}
-	target, node := a.conn.Session(r.session), cdp.NodeRef{BackendNodeID: r.backend}
+	target, node := at.conn.Session(r.session), cdp.NodeRef{BackendNodeID: r.backend}
+	lifecycle, unwatch := at.watch(t)
+	defer unwatch()
 	if err := target.ScrollIntoViewIfNeeded(ctx, node); err != nil {
-		return nil, nodeErr(ctx, err, "scroll")
+		return proto.Screenshot{}, nodeErr(ctx, err, "scroll")
 	}
-	// Everything is placed before the picture, as for a whole one.
-	secrets, err := a.secretRects(ctx, t)
-	if err != nil {
-		return nil, browserErr(ctx, err, "screenshot")
-	}
-	m, err := target.GetBoxModel(ctx, node)
-	if err != nil {
-		return nil, nodeErr(ctx, err, "box")
-	}
-	origin, err := a.sessionOrigin(ctx, t, r.session)
-	if err != nil {
-		return nil, browserErr(ctx, err, "screenshot")
-	}
-	view := cssViewport(ctx, a.conn, t.sessionID)
-	if view.empty() {
-		return nil, errf(proto.ErrBrowser, "screenshot")
-	}
-	box := quadBounds(m.Border)
-	box.x, box.y = box.x+origin.x, box.y+origin.y
-	box = visiblePart(box, view)
-	if box.empty() {
-		return nil, errf(proto.ErrStaleRef, "no box")
-	}
-	b, err := a.conn.Session(t.sessionID).CaptureScreenshot(ctx, "jpeg", zoomQuality, &cdp.Clip{
-		X: box.x + view.x, Y: box.y + view.y, Width: box.w, Height: box.h, Scale: zoomScale(box),
+	quiet, cancel := context.WithTimeout(ctx, scrollSettle)
+	defer cancel()
+	e.waitQuiet(quiet, at, t, lifecycle, proto.WaitQuiet)
+
+	cut := false
+	b, err := at.photograph(ctx, t, zoomQuality, func() (box, view rect, err error) {
+		m, err := target.GetBoxModel(ctx, node)
+		if err != nil {
+			return box, view, nodeErr(ctx, err, "box")
+		}
+		origin, err := at.sessionOrigin(ctx, t, r.session)
+		if err != nil {
+			return box, view, browserErr(ctx, err, "screenshot")
+		}
+		if view = cssViewport(ctx, at.conn, t.sessionID); view.empty() {
+			return box, view, errf(proto.ErrBrowser, "screenshot")
+		}
+		all := quadBounds(m.Border)
+		all.x, all.y = all.x+origin.x, all.y+origin.y
+		if box = visiblePart(all, view); box.empty() {
+			return box, view, errf(proto.ErrStaleRef, "no box")
+		}
+		// A pixel less is a border on a fraction of one.
+		cut = all.w > box.w+1 || all.h > box.h+1
+		return box, view, nil
 	})
-	if err != nil {
-		return nil, browserErr(ctx, err, "screenshot")
-	}
-	if len(secrets) == 0 {
-		return b, nil
-	}
-	cfg, err := jpeg.DecodeConfig(bytes.NewReader(b))
-	if err != nil {
-		return nil, errf(proto.ErrBrowser, "screenshot")
-	}
-	for i := range secrets {
-		secrets[i].x, secrets[i].y = secrets[i].x-box.x, secrets[i].y-box.y
-	}
-	if b, err = maskJPEG(b, secrets, float64(cfg.Width)/box.w); err != nil {
-		return nil, errf(proto.ErrBrowser, "screenshot")
-	}
-	return b, nil
+	return proto.Screenshot{JPEG: b, Cut: cut && err == nil}, err
 }
 
 // cssViewport is where the viewport is on the page, in CSS pixels, as box models

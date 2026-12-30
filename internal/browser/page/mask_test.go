@@ -124,7 +124,7 @@ func TestZoomBox(t *testing.T) {
 	if got := visiblePart(rect{x: 10, y: 900, w: 100, h: 50}, view); !got.empty() {
 		t.Errorf("an element out of view has a part %v", got)
 	}
-	for side, want := range map[float64]float64{50: maxZoom, 800: 2, 3000: 1} {
+	for side, want := range map[float64]float64{50: maxZoom, 512: 2, 3000: 1} {
 		if got := zoomScale(rect{w: side, h: 10}); got != want {
 			t.Errorf("an element %v wide is drawn %v times, want %v", side, got, want)
 		}

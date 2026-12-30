@@ -97,8 +97,12 @@ type fakeSidecar struct {
 	// how many were taken, and shotOf the element each one zoomed in on.
 	shot    []byte
 	shotErr error
-	shots   int
-	shotOf  []string
+	shotCut bool // the element photographed is larger than the screen
+	// scrolled is the shortlist once the page was scrolled to an element for a
+	// picture of it.
+	scrolled []proto.Candidate
+	shots    int
+	shotOf   []string
 	// html is the document a page serialises to, by url, contentErr what
 	// reading it fails with, and reads how many times one was read.
 	html       map[string]string
@@ -440,15 +444,18 @@ func (f *fakeSidecar) typedIntoUneditable() []string {
 	return append([]string(nil), f.mistyped...)
 }
 
-func (f *fakeSidecar) Screenshot(_ context.Context, _ string, req proto.ScreenshotRequest) ([]byte, error) {
+func (f *fakeSidecar) Screenshot(_ context.Context, _ string, req proto.ScreenshotRequest) (proto.Screenshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.shots++
 	f.shotOf = append(f.shotOf, req.Ref)
-	if f.shotErr != nil {
-		return nil, f.shotErr
+	if req.Ref != "" && f.scrolled != nil {
+		f.shown = f.scrolled
 	}
-	return f.shot, nil
+	if f.shotErr != nil {
+		return proto.Screenshot{}, f.shotErr
+	}
+	return proto.Screenshot{JPEG: f.shot, Cut: f.shotCut}, nil
 }
 
 func (f *fakeSidecar) Content(context.Context, string) (proto.Content, error) {
