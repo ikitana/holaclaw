@@ -734,3 +734,46 @@ func TestAFindDoesNotTakeThePagesRefs(t *testing.T) {
 		t.Errorf("clicked %q, want t2: %q", clicked, lastResult(r.chat.moveRequests()[2]))
 	}
 }
+
+// TestARefIsNotTakenForAnotherOfItsName: an element the latest read left out is
+// looked for on the page before another one of the same name is clicked for it,
+// and that one is clicked only when the first is gone.
+func TestARefIsNotTakenForAnotherOfItsName(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		last []proto.Candidate // what the page lists past the cut
+		want string
+	}{
+		{"still on the page", []proto.Candidate{candidate("r1", "button", "Remove")}, "r1"},
+		{"gone", nil, "p1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, nil)
+			r.side.pages["https://search.example/"] = page{title: "Cart", cands: []proto.Candidate{
+				candidate("r1", "button", "Remove"), candidate("r2", "button", "Show coupons"),
+			}}
+			// The panel's own button goes first, and the rest fills the list.
+			panel := []proto.Candidate{candidate("p1", "button", "Remove")}
+			for i := 1; i <= proto.MaxCandidates; i++ {
+				panel = append(panel, candidate(fmt.Sprintf("c%d", i), "button", fmt.Sprintf("Coupon %d", i)))
+			}
+			r.side.reshuffle["r2"] = append(panel, tc.last...)
+			r.chat.turns = []fakeTurn{
+				calls(clickOn(t, "r2")),
+				calls(clickOn(t, "r1")),
+				calls(doneWith(t, "x")),
+			}
+
+			_ = r.run(Task{})
+			var clicked []string
+			for _, a := range r.side.actions() {
+				if a.Kind == proto.ActClick {
+					clicked = append(clicked, a.Ref)
+				}
+			}
+			if len(clicked) < 2 || clicked[1] != tc.want {
+				t.Errorf("clicked %q, want r2 and then %s", clicked, tc.want)
+			}
+		})
+	}
+}

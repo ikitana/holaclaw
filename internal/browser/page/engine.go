@@ -594,8 +594,8 @@ type attachment struct {
 	// for the live view's activity panel alone. Page content, replaced with
 	// refs on every observation.
 	refDesc map[string]string
-	// gen numbers the observations: it is minted into every ref, so a handle
-	// from a superseded observation cannot be mistaken for a current one.
+	// gen numbers the observations: it is minted into every new ref, so
+	// one given to a new element is never one that was given before.
 	gen uint64
 	// named keeps an element's ref the same from one observation to the next
 	// (observe.go).

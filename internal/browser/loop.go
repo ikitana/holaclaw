@@ -1055,9 +1055,12 @@ func renderSuggestions(opts []proto.Candidate) string {
 
 // resolve finds the element a ref named on the page as it is now: the same
 // ref when the element is still there, on the latest read or on a fresh one
-// ranked by its name, else the one element of that role and name. Only a ref the model was shown is looked for: one of a read it was
-// never shown, a find's elements it did not list, is not. "" and why, in fixed
-// words around the ref, when there is none or more than one.
+// ranked by its name, else the one element of that role and name on the fresh
+// one. Another element of that name on the latest read is not taken for it
+// before the page is read again. Only a ref the model was shown is looked for:
+// one of a read it was never shown, a find's elements it did not list, is not.
+// "" and why, in fixed words around the ref, when there is none or more than
+// one.
 func (e *Executor) resolve(ctx context.Context, r *run, c *conv, cur *proto.Observation, ref string) (string, string, error) {
 	want, ok := c.known[ref]
 	if !ok {
@@ -1071,8 +1074,6 @@ func (e *Executor) resolve(ctx context.Context, r *run, c *conv, cur *proto.Obse
 		// Only its own ref tells it from the others, so all of them have to
 		// be on the list.
 		most = proto.MaxCandidates
-	} else if hit, ok := sameElement(cur.Candidates, want); ok {
-		return hit.Ref, "", nil
 	}
 	next, err := e.observeOnce(ctx, r, hintsOf(want.Name), "", most)
 	if err != nil {
