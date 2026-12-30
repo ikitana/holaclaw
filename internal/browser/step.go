@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -213,25 +212,25 @@ func diffOf(before, after proto.Observation) diff {
 	// cut one is a window that moves with the element acted on, and two
 	// windows of the same page differ though nothing changed.
 	d.Text = !before.Truncated && !after.Truncated && before.Text != after.Text
-	if countNew(before.Candidates) > 0 {
-		// What was new then is listed first there and in its place now: the
-		// order says nothing.
-		before.Candidates, after.Candidates = byMark(before.Candidates), byMark(after.Candidates)
+	if backInPlace(before.Candidates, after.Candidates) {
+		before.Candidates = after.Candidates
 	}
 	d.Nothing = fingerprintOf(before) == fingerprintOf(after) && !d.Text
 	return d
 }
 
-// cut reports whether a page had more elements than its shortlist holds. A
-// list shorter than the smallest cap left nothing out: a modal's is.
+// cut reports whether a page may have had more elements than its shortlist
+// holds. A list shorter than the smallest cap left nothing out. Total counts the
+// whole page, so a longer list of a modal counts as cut even when it is whole.
 func cut(o proto.Observation) bool {
 	return len(o.Candidates) >= proto.DefaultMaxCandidates && o.Total > len(o.Candidates)
 }
 
 // arrivedOn is after's shortlist without what cannot be told from an element
 // that was on the page all along: when before's list was cut, one it does not
-// have and the sidecar does not mark new was left out of it. On a new address
-// nothing is marked, and all of the list counts.
+// have and the sidecar does not mark new was left out of it. One it has under
+// the same ref was not: the page renamed it. On a new address nothing is
+// marked, and all of the list counts.
 func arrivedOn(before, after proto.Observation) []proto.Candidate {
 	if before.URL != after.URL || !cut(before) {
 		return after.Candidates
@@ -239,7 +238,8 @@ func arrivedOn(before, after proto.Observation) []proto.Candidate {
 	left := marksOf(before.Candidates)
 	out := make([]proto.Candidate, 0, len(after.Candidates))
 	for _, c := range after.Candidates {
-		if k := elementKey(c); c.New || left[k] > 0 {
+		k := elementKey(c)
+		if _, had := candidateByRef(before.Candidates, c.Ref); c.New || had || left[k] > 0 {
 			out = append(out, c)
 			left[k]--
 		}
@@ -247,17 +247,26 @@ func arrivedOn(before, after proto.Observation) []proto.Candidate {
 	return out
 }
 
-// stillListed is before's shortlist as far as after's, when that one is cut
-// shorter: what is past it did not go away.
+// stillListed is before's shortlist without what after's left out: when that
+// one is cut, an element it does not have did not have to go away. The page's
+// own count tells whether any did. When one did there is no telling which, and
+// only what is past the end of a shorter list is taken to be there still.
 func stillListed(before, after proto.Observation) []proto.Candidate {
+	if !cut(after) {
+		return before.Candidates
+	}
 	n := len(after.Candidates)
-	if len(before.Candidates) <= n || !cut(after) {
+	if before.URL == after.URL && after.Total >= before.Total+countNew(after.Candidates) {
+		n = 0
+	} else if len(before.Candidates) <= n {
 		return before.Candidates
 	}
 	left := marksOf(after.Candidates)
 	out := make([]proto.Candidate, 0, len(before.Candidates))
 	for i, c := range before.Candidates {
-		if k := elementKey(c); i < n || left[k] > 0 {
+		k := elementKey(c)
+		// One that after has under the same ref was renamed, not left out.
+		if _, has := candidateByRef(after.Candidates, c.Ref); i < n || has || left[k] > 0 {
 			out = append(out, c)
 			left[k]--
 		}
@@ -274,13 +283,35 @@ func marksOf(cands []proto.Candidate) map[string]int {
 	return out
 }
 
-// byMark is a shortlist in an order of its own, whatever order it came in.
-func byMark(cands []proto.Candidate) []proto.Candidate {
-	out := slices.Clone(cands)
-	slices.SortStableFunc(out, func(a, b proto.Candidate) int {
-		return strings.Compare(candidateMark(a), candidateMark(b))
-	})
-	return out
+// backInPlace reports whether after is before with nothing changed but the place
+// of its new elements: they are listed first on the read that finds them, and
+// among the others on the next. The new ones and the rest each keep their own
+// order, so a list the page sorted is not one.
+func backInPlace(before, after []proto.Candidate) bool {
+	if len(before) != len(after) {
+		return false
+	}
+	var fresh, rest []string
+	for _, c := range before {
+		if c.New {
+			fresh = append(fresh, candidateMark(c))
+		} else {
+			rest = append(rest, candidateMark(c))
+		}
+	}
+	// fits[i] says the first i of fresh and the others of rest make up after as
+	// far as it was read. Elements can look the same, so every split is kept.
+	fits := make([]bool, len(fresh)+1)
+	fits[0] = true
+	for n, c := range after {
+		mark := candidateMark(c)
+		for i := len(fresh); i >= 0; i-- {
+			j := n - i // how many of rest came before this one
+			fits[i] = fits[i] && j >= 0 && j < len(rest) && rest[j] == mark ||
+				i > 0 && fits[i-1] && fresh[i-1] == mark
+		}
+	}
+	return fits[len(fresh)]
 }
 
 // countNew is how many of a shortlist the sidecar says were not on the
@@ -897,6 +928,9 @@ func (e *Executor) settle(ctx context.Context, r *run, obs proto.Observation, ar
 	}
 	if err != nil {
 		return proto.Observation{}, err
+	}
+	if next.URL == obs.URL {
+		next = keepNew(obs, next)
 	}
 	return next, nil
 }
