@@ -421,9 +421,10 @@ func (d *Daemon) runner(sess store.Session) (session.Turner, error) {
 }
 
 // compacting runs compaction for a turn that asks for it: inside the turn
-// when a prompt did not fit, and right after it when the history passed its
-// mark. Both run inside the session actor, so they are serialized with the
-// session's turns.
+// when a prompt did not fit, and after it when the history passed its mark.
+// The second waits for the reply to be delivered (session.Compactor). Both
+// run inside the session actor, so they are serialized with the session's
+// turns.
 type compacting struct {
 	*agent.Runner
 	d         *Daemon
@@ -431,18 +432,20 @@ type compacting struct {
 	log       *slog.Logger
 }
 
+var _ session.Compactor = (*compacting)(nil)
+
 func (c *compacting) Turn(ctx context.Context, in agent.TurnInput) (agent.TurnResult, error) {
 	stopTyping := c.d.channels.typing(ctx, in.Call.Origin)
-	res, err := c.Runner.Turn(ctx, in)
-	stopTyping()
-	if err != nil || !res.NeedsCompaction || ctx.Err() != nil {
-		return res, err
+	defer stopTyping()
+	return c.Runner.Turn(ctx, in)
+}
+
+// CompactAfter is the compaction after a turn. A failure is logged: the
+// reply is out, and the next turn asks again.
+func (c *compacting) CompactAfter(ctx context.Context, in agent.TurnInput) {
+	if _, err := c.compactor.Compact(ctx, c.input(in, agent.CompactGrowth)); err != nil {
+		c.log.Warn("compaction failed", "session", in.SessionID, "err", err)
 	}
-	if _, cerr := c.compactor.Compact(ctx, c.input(in, agent.CompactGrowth)); cerr != nil {
-		// Loud, but the reply already exists: never fail the turn for it.
-		c.log.Warn("compaction failed", "session", in.SessionID, "err", cerr)
-	}
-	return res, nil
 }
 
 // overflow is the Runner's Compact: the compaction inside a turn. A failure

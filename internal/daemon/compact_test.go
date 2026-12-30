@@ -4,7 +4,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"holaclaw/internal/api/gen"
 	"holaclaw/internal/event"
 	"holaclaw/internal/provider"
 	"holaclaw/internal/scratch"
@@ -77,5 +79,90 @@ func TestTurnCompactsItselfWhenThePromptDoesNotFit(t *testing.T) {
 	}
 	if m := last.Last(); m.Role != "tool" || m.ToolCallID != "c3" {
 		t.Fatalf("the last prompt ends with %s %q, want the result of c3", m.Role, m.ToolCallID)
+	}
+}
+
+// growthScript is two turns that each read big.txt, which leaves the history
+// over its mark after the second, then the summarize call and a third turn.
+func growthScript(summarize testmodel.Step) []testmodel.Step {
+	read := func(id string) testmodel.Step {
+		return testmodel.Step{ToolCalls: []provider.ToolCall{call(id, "files.read", `{"path":"big.txt"}`)}}
+	}
+	return []testmodel.Step{
+		read("c1"), {Text: "one"},
+		read("c2"), {Text: "two"},
+		summarize,
+		{Text: "three"},
+	}
+}
+
+// growth starts a daemon on growthScript and runs its first two turns.
+func growth(t *testing.T, summarize testmodel.Step) (*env, gen.Session, *stream) {
+	t.Helper()
+	e := start(t, opts{tools: `["files"]`}, growthScript(summarize)...)
+	sess := e.session("compact")
+	line := strings.TrimSpace(strings.Repeat("word ", 16)) + "\n"
+	write(t, filepath.Join(scratch.Dir(e.dataDir, "main", sess.Id), "big.txt"), strings.Repeat(line, 150))
+	evs := e.watch(sess.Id)
+	e.send(sess.Id, "What does big.txt hold?")
+	evs.await(event.RunFinished)
+	e.send(sess.Id, "Read it again.")
+	evs.await(event.RunFinished)
+	return e, sess, evs
+}
+
+// The compaction after a turn does not keep the session busy: the reply is
+// out, and a client that reads busy once the run has finished sees the
+// session idle. A message sent while it runs waits for it, and its turn
+// starts from the summary.
+func TestSessionIsNotBusyWhileItCompactsAfterATurn(t *testing.T) {
+	e, sess, evs := growth(t, testmodel.Step{Text: "Goal\n- say what big.txt holds", Delay: time.Second})
+
+	deadline := time.Now().Add(5 * time.Second)
+	for e.model.Calls() < 5 { // the summarize call is on its way
+		if time.Now().After(deadline) {
+			t.Fatal("no summarize call: the turn did not ask for a compaction")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	got, err := e.client.GetSession(e.ctx, sess.Id)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if got.Busy == nil || *got.Busy {
+		t.Fatal("the session is busy while it compacts after a turn")
+	}
+
+	e.send(sess.Id, "And now?")
+	if a := *evs.await(event.ContextCompacted).Attrs; a["outcome"] != "committed" || a["trigger"] != "growth" {
+		t.Fatalf("context.compacted = %v", a)
+	}
+	evs.await(event.RunFinished)
+	reqs := e.model.Requests()
+	if len(reqs) != 6 {
+		t.Fatalf("model calls = %d, want 6", len(reqs))
+	}
+	if last := reqs[5].Text(); !strings.Contains(last, "[summary] Goal") || !strings.Contains(last, "And now?") {
+		t.Fatalf("the turn after the compaction lacks the summary or its message:\n%.400s", last)
+	}
+}
+
+// A compaction that fails after a turn costs nothing but itself: the reply
+// was delivered, and the session answers the next message.
+func TestFailedCompactionAfterATurnLeavesTheSessionWorking(t *testing.T) {
+	e, sess, evs := growth(t, testmodel.Step{Status: 400})
+
+	if a := *evs.await(event.ContextCompacted).Attrs; a["outcome"] != "failed" || a["trigger"] != "growth" {
+		t.Fatalf("context.compacted = %v", a)
+	}
+	msgs := e.history(sess.Id)
+	if got := text(msgs[len(msgs)-1]); got != "two" {
+		t.Fatalf("reply = %q, want the one of the turn before the compaction", got)
+	}
+	e.send(sess.Id, "And now?")
+	evs.await(event.RunFinished)
+	msgs = e.history(sess.Id)
+	if got := text(msgs[len(msgs)-1]); got != "three" {
+		t.Fatalf("reply = %q, want the next turn's", got)
 	}
 }

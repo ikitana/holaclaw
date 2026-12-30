@@ -150,7 +150,11 @@ It runs when the window needs it, at one of these moments:
 | **Inside a turn**, before a model call | the history did not fit in the prompt (§3) | `overflow` |
 | **Inside a turn**, after a model call | the reply was cut off while the history was over 70% of its budget: it ran out of window. The step is made again from the shorter history | `overflow` |
 | **Inside a turn**, when the server rejects the prompt | the estimate said the prompt fits and the server says it is too long. The step is made again from the shorter history, once in a turn (§5) | `overflow` |
-| **After a turn** | the history is over 70% of its budget. Compacting now, with the reply already out, keeps the next turn from waiting for it | `growth` |
+| **After a turn** | the history is over 70% of its budget. Compacting now, with the reply already out, keeps the next turn from paying for it | `growth` |
+
+The compaction after a turn starts once the reply is delivered, and the
+session is no longer busy while it runs. A message that arrives in the
+meantime waits for the summary, then starts its turn from it.
 
 The 70% mark is a share of the real window, less what every prompt pays
 (system, schemas, connectors and the reserve). It is not a second, smaller

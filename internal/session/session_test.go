@@ -1028,3 +1028,133 @@ func TestKeyClientConversationsAreParallel(t *testing.T) {
 		t.Fatal("two users share a session by choosing the same conversation id")
 	}
 }
+
+// ---- compaction after a turn -------------------------------------------------
+
+// compactor is a Turner that compacts after a turn, as the daemon's does.
+type compactor struct {
+	Turner
+	after func(ctx context.Context, in agent.TurnInput)
+}
+
+func (c compactor) CompactAfter(ctx context.Context, in agent.TurnInput) { c.after(ctx, in) }
+
+// withCompaction makes the harness's Turner a Compactor that runs after.
+func withCompaction(after func(ctx context.Context, in agent.TurnInput)) func(*Deps) {
+	return func(d *Deps) {
+		runner := d.Runner
+		d.Runner = func(sess store.Session) (Turner, error) {
+			t, err := runner(sess)
+			return compactor{Turner: t, after: after}, err
+		}
+	}
+}
+
+// overMark is a turn that replies and leaves the history over its mark.
+func overMark(h **harness) turnFunc {
+	return func(ctx context.Context, in agent.TurnInput) (agent.TurnResult, error) {
+		res := (*h).reply(ctx, in, "done")
+		res.NeedsCompaction = true
+		return res, nil
+	}
+}
+
+// The compaction a turn asks for runs once the reply is delivered and the
+// session is no longer busy. It is still the actor's: a message that arrives
+// while it runs waits for it.
+func TestCompactionRunsAfterTheReplyIsDelivered(t *testing.T) {
+	t.Parallel()
+	started, release := make(chan agent.TurnInput, 2), make(chan struct{})
+	var h *harness
+	h = newHarness(t, overMark(&h), withCompaction(func(_ context.Context, in agent.TurnInput) {
+		started <- in
+		<-release
+	}))
+	sess := h.session("main/tg/dm/u1")
+	first := h.submit(sess, "first")
+	in := <-started
+	if in.SessionID != sess.ID || in.TraceID != first.TraceID || len(in.History) != 1 {
+		t.Fatalf("compaction input = %+v, want the turn's", in)
+	}
+	if n := len(h.deliveries()); n != 1 {
+		t.Fatalf("deliveries = %d while the compaction runs, want the reply", n)
+	}
+	if h.m.Busy(sess.ID) || h.m.Active() != 0 {
+		t.Fatal("the session is busy while it compacts")
+	}
+	s, err := h.st.GetSession(context.Background(), sess.ID)
+	if err != nil || s.TurnToken != "" {
+		t.Fatalf("turn token = %q (%v) while the compaction runs, want it released", s.TurnToken, err)
+	}
+
+	h.submit(sess, "second")
+	time.Sleep(20 * time.Millisecond)
+	if n := h.turnCount(); n != 1 {
+		t.Fatalf("turns = %d while the compaction runs, want 1", n)
+	}
+	close(release)
+	waitFor(t, "second turn", func() bool { return h.turnCount() == 2 })
+	waitFor(t, "second reply", func() bool { return len(h.deliveries()) == 2 })
+}
+
+// Only a turn that answered is followed by its compaction.
+func TestNoCompactionAfterATurnThatFailed(t *testing.T) {
+	t.Parallel()
+	var compactions atomic.Int32
+	h := newHarness(t, func(context.Context, agent.TurnInput) (agent.TurnResult, error) {
+		return agent.TurnResult{NeedsCompaction: true}, errors.New("provider down")
+	}, withCompaction(func(context.Context, agent.TurnInput) { compactions.Add(1) }))
+	sess := h.session("main/tg/dm/u1")
+	h.submit(sess, "hi")
+	waitFor(t, "apology", func() bool { return len(h.deliveries()) == 1 })
+	// The next turn starts after anything the first one left to do.
+	h.submit(sess, "again")
+	waitFor(t, "second apology", func() bool { return len(h.deliveries()) == 2 })
+	if n := compactions.Load(); n != 0 {
+		t.Fatalf("compactions = %d after a failed turn, want 0", n)
+	}
+}
+
+// Stop cancels the compaction after a turn and waits for it, as it does for
+// the turn: a session that is being deleted is not compacted behind its back.
+func TestStopCancelsTheCompaction(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{}, 1)
+	var ended atomic.Bool
+	var h *harness
+	h = newHarness(t, overMark(&h), withCompaction(func(ctx context.Context, _ agent.TurnInput) {
+		started <- struct{}{}
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond) // a summarize call that is slow to notice
+		ended.Store(true)
+	}))
+	sess := h.session("main/tg/dm/u1")
+	h.submit(sess, "hi")
+	<-started
+	if err := h.m.Stop(context.Background(), sess.ID); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if !ended.Load() {
+		t.Fatal("Stop returned while the compaction was still running")
+	}
+	if n := len(h.deliveries()); n != 1 {
+		t.Fatalf("deliveries = %d, want the reply of the turn before the compaction", n)
+	}
+}
+
+// A compaction that panics is recovered: the reply is out, and the actor
+// answers the next message.
+func TestCompactionPanicIsRecovered(t *testing.T) {
+	t.Parallel()
+	var h *harness
+	h = newHarness(t, overMark(&h), withCompaction(func(_ context.Context, in agent.TurnInput) {
+		if len(in.History) == 1 {
+			panic("boom")
+		}
+	}))
+	sess := h.session("main/tg/dm/u1")
+	h.submit(sess, "first")
+	waitFor(t, "first reply", func() bool { return len(h.deliveries()) == 1 })
+	h.submit(sess, "second")
+	waitFor(t, "second reply", func() bool { return len(h.deliveries()) == 2 })
+}
