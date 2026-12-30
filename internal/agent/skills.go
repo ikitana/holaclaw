@@ -20,14 +20,14 @@ const SkillLoadTool = "skill.load"
 const SkillSaveTool = "skill.save"
 
 // noteSaveNotLast is the tool error for a skill.save followed by other calls.
-const noteSaveNotLast = "skill.save must be the last call of the turn: finish the task, then save"
+const noteSaveNotLast = "skill.save must be the last call of the turn. Complete the task, then save the skill."
 
 // skillsHeading and skillsInstruction frame the index. The instruction is
-// capped at 40 tokens by a test: the rule is the whole point, not prose.
+// capped at 45 tokens by a test: the rule is the whole point, not prose.
 const (
-	skillsHeading     = "Skills (procedures you can load):"
-	skillsInstruction = "If one clearly matches the task, load it with skill.load before acting. " +
-		"At most one up front. If none matches, load none."
+	skillsHeading     = "Skills (procedures that you can load):"
+	skillsInstruction = "If one skill clearly matches the task, load it with skill.load before you act. " +
+		"Load only one skill at the start. If no skill matches, load none."
 )
 
 // SkillsFragment renders the `skills` system fragment: the heading, one
@@ -95,7 +95,7 @@ func skillNote(prefix []event.Message) string {
 	}
 	var b strings.Builder
 	for _, n := range names {
-		b.WriteString("\nSkill " + n + " was loaded earlier; load it again with skill.load if it is still needed.")
+		b.WriteString("\nSkill " + n + " was loaded earlier. If you still need it, load it again with skill.load.")
 	}
 	if b.Len() == 0 {
 		return ""

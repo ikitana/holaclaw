@@ -781,13 +781,13 @@ func FilesFragment(specs []provider.ToolSpec, workspace string) string {
 	if workspace == "" || !slices.ContainsFunc(specs, takesPath) {
 		return ""
 	}
-	text := "Files: relative paths and commands are in your scratch folder, private to this conversation and never cleaned for you."
+	text := "Files: relative paths and commands use your scratch folder. The scratch folder is private to this conversation. Nothing cleans it for you."
 	// Only to a run that can delete: files.rm, or a command.
 	if slices.ContainsFunc(specs, func(s provider.ToolSpec) bool { return s.Name == "files.rm" || s.Name == "exec" }) {
-		text += " Delete what you no longer need."
+		text += " Delete the files that you no longer need."
 	}
-	return text + " " + workspace + " is the workspace, shared with every conversation of this agent: " +
-		"write there, by absolute path, only what other conversations or a later task run should find."
+	return text + " " + workspace + " is the workspace. All conversations of this agent share the workspace. " +
+		"Write there, with an absolute path, only the files that other conversations or a later task run must find."
 }
 
 // takesPath reports a tool that reaches the scratch folder: the files tools,
@@ -798,7 +798,7 @@ func takesPath(s provider.ToolSpec) bool {
 }
 
 // connectorsHeading opens the `connectors` fragment.
-const connectorsHeading = "Connectors (remote services; their tools are named <connector>.<tool>):"
+const connectorsHeading = "Connectors (remote services, with tools named <connector>.<tool>):"
 
 // connectorToolName is a tool name the connector package lets follow
 // "<id>."; anything else under a granted id is not a connector tool.

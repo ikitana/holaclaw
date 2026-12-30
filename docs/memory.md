@@ -163,7 +163,7 @@ the caller's identity. The memory explorer shows partitions by identity name.
 - Nothing is summarised at session end, and recall has no retention, cap or
   merge.
 - `memory.search` can't filter by layer or date.
-- A compaction summary ends with "Older messages are searchable with
+- A compaction summary ends with "You can search older messages with
   memory.search", but only summaries are searchable, never the transcript.
 
 **Out of scope:**

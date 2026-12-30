@@ -436,7 +436,7 @@ prompt carries one short list so the model knows which service a tool
 belongs to:
 
 ```
-Connectors (remote services; their tools are named <connector>.<tool>):
+Connectors (remote services, with tools named <connector>.<tool>):
 - tracker: close_issue, create_issue, list_issues
 - weather: forecast, report
 ```
