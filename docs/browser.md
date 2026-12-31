@@ -313,11 +313,19 @@ is shown it.
   dismissed before anything behind it is tried. The elements of an open
   dialog are shown to the model under a heading of their own, apart from the
   rest of the page.
+- **Sections.** Ten "See offers" buttons say nothing about which offer each
+  one opens. An element that shares its role and name with another, or that
+  has no name, is shown with the part of the page it is in. When that part is
+  an element itself, such as a link around a whole card, the button is listed
+  under it. Otherwise it goes under a `section` line with up to 80 bytes of
+  the text there, together with the other elements of that section. A list of
+  such cards, a carousel for example, is called what the page's own heading
+  or label says, or `(no title)` when the page marks none.
 - **Each candidate** carries what the page itself says about it: role, name,
   value, `expanded`, `checked`, `pressed`, `selected`, `haspopup`, `invalid`,
   `required`, `editable` (false for a read-only field), `disabled`,
   `focused`, `offscreen`, `description`, `in` (the element it belongs to, so
-  options nest under their combobox), `new` (not on the previous
+  options nest under their combobox), `section`, `new` (not on the previous
   observation), and `secret` for password and card fields, whose value and
   description are never filled in.
 - **Hand-cursor elements.** An element with no role and no handler, but a

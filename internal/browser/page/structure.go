@@ -80,6 +80,14 @@ type pageStruct struct {
 	active   map[int64]int64 // aria-activedescendant
 	dialogs  []dialogNode
 	dlg      map[int64]*dialogNode
+	// headings is the headings of the frame, in document order.
+	headings []int64
+	// What a section is named from (sections.go): the beginning of the text
+	// the page shows under a node, the name it gives the node, and the node's
+	// place in the document.
+	text  func(node int64) string
+	label func(node int64) string
+	pos   func(node int64) int
 }
 
 func newPageStruct(session string) *pageStruct {
@@ -162,6 +170,9 @@ func (x *domIndex) structure(session string) *pageStruct {
 				if ids := d.idrefs(v); len(ids) > 0 && st.active[id] == 0 {
 					st.active[id] = ids[0]
 				}
+			}
+			if d.isHeading(i) {
+				st.headings = append(st.headings, id)
 			}
 			if name, modal, ok := d.dialog(i); ok {
 				st.addDialog(x.order[id], id, name, modal)
@@ -261,9 +272,17 @@ func (d *docReader) dialog(i int) (name string, modal, ok bool) {
 	return capName(d.dialogName(i)), modal, true
 }
 
-// dialogName is what a dialog is called: what the page declared about it and
-// never the text inside it — a dialog's contents are a page, not a name.
-func (d *docReader) dialogName(i int) string {
+// isHeading reports whether the page marks an element as a heading.
+func (d *docReader) isHeading(i int) bool {
+	if v, ok := d.attr(i, "role"); ok {
+		return firstWord(strings.ToLower(v)) == "heading"
+	}
+	t := d.tags[i]
+	return len(t) == 2 && t[0] == 'h' && t[1] >= '1' && t[1] <= '6'
+}
+
+// ariaName is the name the page gives an element for a screen reader.
+func (d *docReader) ariaName(i int) string {
 	if v, ok := d.attr(i, "aria-label"); ok && strings.TrimSpace(v) != "" {
 		return v
 	}
@@ -271,6 +290,15 @@ func (d *docReader) dialogName(i int) string {
 		if s := d.textOfIDs(v, proto.MaxNameBytes); s != "" {
 			return s
 		}
+	}
+	return ""
+}
+
+// dialogName is what a dialog is called: what the page declared about it and
+// never the text inside it — a dialog's contents are a page, not a name.
+func (d *docReader) dialogName(i int) string {
+	if s := d.ariaName(i); s != "" {
+		return s
 	}
 	if v, ok := d.attr(i, "title"); ok && strings.TrimSpace(v) != "" {
 		return v

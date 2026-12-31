@@ -89,7 +89,7 @@ func TestTheBriefSaysWhatTheModelMayDo(t *testing.T) {
 		pageRule, "Call between 1 and 5 tools", "without a tool call is a wasted turn", "how many turns you have left", "never something just to earn turns",
 		"Only the latest page is kept in full", "write down in your reply",
 		"Never type a username, a password", "Call the `ask_person` tool at once", "call the `finish` tool before that",
-		"the `find` tool to search the whole page", "the `read` tool to read its full text", "marked `opens a list`", "marked `click to open`",
+		"the `find` tool to search the whole page", "indented under another element or under a `section`", "the `read` tool to read its full text", "marked `opens a list`", "marked `click to open`",
 	} {
 		if !strings.Contains(moveSystem, want) {
 			t.Errorf("the brief does not say %q", want)
@@ -564,6 +564,43 @@ func TestTheModelSeesTheHierarchy(t *testing.T) {
 	}
 	if s := candidateCriteria(cands[1], cands); !strings.Contains(s, `— in combobox "Round trip"`) {
 		t.Errorf("the list does not say what it is in: %q", s)
+	}
+}
+
+// TestSectionsAreShownOnce: the elements of a section are under one line with
+// its text, and an element under the one its section is named after gets none.
+func TestSectionsAreShownOnce(t *testing.T) {
+	card := "Yakitori skewers…"
+	cands := []proto.Candidate{
+		{Ref: "r1", Role: "button", Name: "Buy", Section: card, SectionID: "s1"},
+		{Ref: "r2", Role: "button", Name: "Menu"},
+		{Ref: "r3", Role: "link", Name: "Women's coats -40%"},
+		{Ref: "r4", Role: "button", Name: "See offers", In: "r3", Section: "Women's coats -40%", SectionID: "r3"},
+		{Ref: "r5", Role: "button", Name: "Yakitori skewers, 3,40 €", Section: card, SectionID: "s1"},
+		{Ref: "r6", Role: "listbox", Name: "Size", Section: card, SectionID: "s1"},
+		{Ref: "r7", Role: "option", Name: "M", In: "r6", Section: card, SectionID: "s1"},
+		{Ref: "r8", Role: "button", Name: "", SectionID: "s2"},
+	}
+	want := `  section "Yakitori skewers…":
+    r1: button "Buy"
+    r5: button "Yakitori skewers, 3,40 €"
+    r6: listbox "Size"
+      r7: option "M"
+  r2: button "Menu"
+  r3: link "Women's coats -40%"
+    r4: button "See offers"
+  section (no title):
+    r8: button ""
+`
+	if got := renderTree(cands); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	// Alone, an element says its section on its own line, once.
+	if s := candidateCriteria(cands[0], cands); s != `button "Buy" — in section "Yakitori skewers…"` {
+		t.Errorf("a repeated button is described as %s", s)
+	}
+	if s := candidateCriteria(cands[3], cands); s != `button "See offers" — in link "Women's coats -40%"` {
+		t.Errorf("a button in a link is described as %s", s)
 	}
 }
 

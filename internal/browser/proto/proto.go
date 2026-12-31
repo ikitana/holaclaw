@@ -113,6 +113,8 @@ const (
 	MaxNameBytes         = 120
 	// MaxAlerts caps Observation.Alerts; each entry is capped at MaxNameBytes.
 	MaxAlerts = 5
+	// MaxSectionBytes caps the text of Candidate.Section, an ellipsis apart.
+	MaxSectionBytes = 80
 	// MaxDescriptionBytes caps Candidate.Description: long enough for the
 	// sentence a page writes to explain a widget, short enough that a page
 	// cannot write a prompt there.
@@ -201,6 +203,16 @@ type Candidate struct {
 	// reader — a person or a model — tell which box a list of options came
 	// out of.
 	In string `json:"in,omitempty"`
+	// Section is the text of the part of the page the element is in, set when
+	// its name does not say which one it is: another element has the same role
+	// and name, or it has no name. The other elements of that section carry it
+	// too. When the section is itself an element, it is that element's name,
+	// and SectionID its ref. SectionID tells sections apart, and is set with an
+	// empty Section for a list of cards the page gives no title.
+	// Page content like the name, capped at MaxSectionBytes, or at
+	// MaxNameBytes for a name.
+	Section   string `json:"section,omitempty"`
+	SectionID string `json:"section_id,omitempty"`
 	// InDialog says the element is part of a dialog the page has open.
 	InDialog bool `json:"in_dialog,omitempty"`
 	// Description is the element's accessible description (aria-describedby,

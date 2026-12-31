@@ -73,6 +73,32 @@ func TestFindListsAnElementOutsideTheShortlist(t *testing.T) {
 	}
 }
 
+// TestFindSearchesTheSectionToo: a button that says only "Add" is found by the
+// product it is for, after what says so itself, and only when every word
+// matches.
+func TestFindSearchesTheSectionToo(t *testing.T) {
+	r := newRig(t, nil)
+	r.searchSite()
+	add := func(ref, section string) proto.Candidate {
+		c := candidate(ref, "button", "Add")
+		c.Section, c.SectionID = section, ref
+		return c
+	}
+	pg := r.side.pages["https://search.example/"]
+	pg.cands = append([]proto.Candidate{add("r30", "Chicken wings"), add("r31", "Chicken skewers"), candidate("r32", "link", "Chicken wings recipe")}, pg.cands...)
+	r.side.pages["https://search.example/"] = pg
+	r.chat.turns = []fakeTurn{calls(call(t, "find", map[string]any{"query": "chicken wings"})), calls(doneWith(t, "found"))}
+
+	if res := r.run(Task{}); res.Outcome != OutcomeDone {
+		t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
+	}
+	found := toolResults(r.chat.moveRequests()[1])[0]
+	want := "elements:\n  r32: link \"Chicken wings recipe\"\n  section \"Chicken wings\":\n    r30: button \"Add\"\n"
+	if !strings.Contains(found, want) || strings.Contains(found, "r31") {
+		t.Errorf("find result %q, want it to hold %q and not r31", found, want)
+	}
+}
+
 // TestFindIsDroppedOnceThePageChanges: a find made before a click that leaves
 // the page is the old page's, and is dropped; a find made after a change in
 // the same turn is a look at the new page, and is kept.

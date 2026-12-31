@@ -78,6 +78,10 @@ func TestPartsOfBothWordings(t *testing.T) {
 			t.Errorf("partsOf(%q) = %+v", s, got)
 		}
 	}
+	untitled := pagePart("page", "shortlist of elements (1 of 1 on the page):\n  section (no title):\n    g1r1: button \"\"")
+	if want := []Element{{Role: "section"}, {Ref: "g1r1", Role: "button", Depth: 1}}; !reflect.DeepEqual(untitled.Elements, want) {
+		t.Errorf("a section with no title = %+v", untitled.Elements)
+	}
 	for _, s := range []string{"found 0 element(s) and 1 line(s) of text:\n<<page>>\ntext, each line with the place `read` starts it from:\n  [from 7] hi\n\n<</page>>",
 		"found 0 element(s) and 1 line(s) of text:\n<<page>>\ntext matches, each with its position:\n  [position 7] hi\n\n<</page>>"} {
 		if got := partsOf(s); len(got) != 2 || !reflect.DeepEqual(got[1].Lines, []Line{{From: 7, Text: "hi"}}) {
@@ -101,6 +105,7 @@ func (s *shop) Observe(context.Context, string, proto.ObserveRequest) (proto.Obs
 			{Ref: "e1", Role: "combobox", Name: "Weight", Value: "250g", Expanded: &yes, Description: "How much"},
 			{Ref: "e2", Role: "option", Name: "1 kg", In: "e1", Offscreen: true},
 			{Ref: "e3", Role: "link", Name: "Beans"},
+			{Ref: "e4", Role: "button", Name: "Buy", Section: "Dark beans 14 EUR", SectionID: "s1"},
 		},
 	}
 	if s.clicked {
@@ -143,7 +148,7 @@ func TestPartsOfTheRealLoop(t *testing.T) {
 		}
 	}
 	p := kinds["page"]
-	if len(p.Elements) != 3 || p.Elements[1].Depth != 1 || p.Title != "Shop" || p.Text != "Beans 14 EUR" || !p.More || len(p.Notes) == 0 || len(p.Alerts) != 1 {
+	if len(p.Elements) != 5 || !reflect.DeepEqual(p.Elements[3], Element{Role: "section", Name: "Dark beans 14 EUR"}) || p.Elements[4].Depth != 1 || p.Elements[4].Ref == "" || p.Elements[1].Depth != 1 || p.Title != "Shop" || p.Text != "Beans 14 EUR" || !p.More || len(p.Notes) == 0 || len(p.Alerts) != 1 {
 		t.Errorf("page = %+v", p)
 	}
 	if f := kinds["found"]; len(f.Elements) == 0 || len(f.Lines) == 0 {
