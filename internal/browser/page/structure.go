@@ -308,10 +308,7 @@ func inModal(all []candidate, st *pageStruct, root int64) []candidate {
 	if st == nil {
 		return all
 	}
-	roots := map[int64]bool{root: true}
-	for _, id := range st.owns[root] {
-		roots[id] = true
-	}
+	roots := st.rootsOf(root)
 	out := make([]candidate, 0, len(all))
 	for i := range all {
 		c := &all[i]
@@ -319,10 +316,45 @@ func inModal(all []candidate, st *pageStruct, root int64) []candidate {
 			continue
 		}
 		if st.within(c.ref.backend, roots) {
+			c.c.InDialog = true
 			out = append(out, *c)
 		}
 	}
 	return out
+}
+
+// markDialogs marks the candidates inside a dialog that never said it was
+// modal: the page behind it can still be used, and comes after it on the
+// shortlist.
+func markDialogs(all []candidate, structs map[string]*pageStruct) {
+	roots := make(map[string]map[int64]bool, len(structs))
+	for id, st := range structs {
+		var open []int64
+		for _, d := range st.dialogs {
+			open = append(open, d.backend)
+		}
+		if len(open) > 0 {
+			roots[id] = st.rootsOf(open...)
+		}
+	}
+	for i := range all {
+		if in := roots[all[i].ref.session]; in != nil {
+			all[i].c.InDialog = structs[all[i].ref.session].within(all[i].ref.backend, in)
+		}
+	}
+}
+
+// rootsOf is the given nodes and whatever they own: where the contents of a
+// dialog hang from.
+func (st *pageStruct) rootsOf(nodes ...int64) map[int64]bool {
+	roots := make(map[int64]bool, len(nodes))
+	for _, n := range nodes {
+		roots[n] = true
+		for _, id := range st.owns[n] {
+			roots[id] = true
+		}
+	}
+	return roots
 }
 
 // inIndex is what Candidate.In is decided from: the shortlist, where each of

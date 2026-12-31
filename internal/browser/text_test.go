@@ -61,7 +61,7 @@ func TestFindListsAnElementOutsideTheShortlist(t *testing.T) {
 		t.Fatalf("actions %+v", acts)
 	}
 	typed := toolResults(reqs[2])[1]
-	if !strings.HasPrefix(typed, "type r31: done") || !strings.Contains(typed, "1 elements hold something else now") ||
+	if !strings.HasPrefix(typed, "type r31: the text was typed") || !strings.Contains(typed, "1 elements hold something else now") ||
 		strings.Contains(typed, "went away") || strings.Contains(typed, "appeared") {
 		t.Errorf("the type's result is not the field changed, and only that: %q", typed)
 	}

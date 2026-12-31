@@ -205,7 +205,7 @@ func TestARunIsOneConversationOfToolCalls(t *testing.T) {
 		t.Errorf("the first message carries the new page")
 	}
 	results := toolResults(reqs[1])
-	if !strings.HasPrefix(results[0], "type r1: done") || !strings.HasPrefix(results[1], "click r2: done") {
+	if !strings.HasPrefix(results[0], "type r1: the text was typed") || !strings.HasPrefix(results[1], "click r2: the element was clicked.") {
 		t.Errorf("tool results %q", results)
 	}
 	if !strings.Contains(results[1], "the page now:") || !strings.Contains(results[1], "Widget 3000") {
@@ -370,7 +370,7 @@ func TestAFoldKeepsTheLastThreeTurns(t *testing.T) {
 	}
 	first := last.Messages[0].Text()
 	if !strings.Contains(first, "earlier turns, one line per call:") || !strings.Contains(first, "scroll: scroll down: nothing on the page changed") &&
-		!strings.Contains(first, "scroll: scroll down: done") {
+		!strings.Contains(first, "scroll: scroll down: the page was scrolled.") {
 		t.Errorf("the folded turns are not one line each: %q", first)
 	}
 	// A folded turn keeps the start of what the model wrote down, not all of it.
@@ -1491,7 +1491,7 @@ func TestASelectChoosesTheOption(t *testing.T) {
 		t.Errorf("a select was asked about as a risk %d times", n)
 	}
 	got := toolResults(r.chat.moveRequests()[1])
-	if len(got) != 2 || !strings.HasPrefix(got[0], "select r1: done") || strings.HasPrefix(got[1], "not run") {
+	if len(got) != 2 || !strings.HasPrefix(got[0], "select r1: the option was chosen.") || strings.HasPrefix(got[1], "not run") {
 		t.Errorf("tool results %q", got)
 	}
 	if strings.Contains(r.logs.String(), "Atlantis") || strings.Contains(r.every(), "Atlantis") {
@@ -1508,7 +1508,7 @@ func TestASelectOfTheChosenOptionIsNoFailure(t *testing.T) {
 	r.chat.turns = []fakeTurn{calls(selectIn(t, "r1", "Spain")), calls(doneWith(t, "x"))}
 
 	_ = r.run(Task{})
-	if got := toolResults(r.chat.moveRequests()[1]); !strings.HasPrefix(got[0], "select r1: done") {
+	if got := toolResults(r.chat.moveRequests()[1]); !strings.HasPrefix(got[0], "select r1: the option was chosen.") {
 		t.Errorf("tool results %q", got)
 	}
 }
@@ -1792,7 +1792,7 @@ func TestASecretFieldTakesWhatIsTyped(t *testing.T) {
 	r.chat.turns = []fakeTurn{calls(typeIn(t, "r1", "4111", false)), calls(doneWith(t, "x"))}
 
 	_ = r.run(Task{})
-	if got := toolResults(r.chat.moveRequests()[1]); got[0] != "type r1: done" {
+	if got := toolResults(r.chat.moveRequests()[1]); got[0] != "type r1: the text was typed." {
 		t.Errorf("tool result %q", got[0])
 	}
 }
@@ -1856,10 +1856,10 @@ func TestStepsThatOnlyMoveTheTextOrTheFocusAreNotFailures(t *testing.T) {
 
 	_ = r.run(Task{})
 	got := toolResults(r.chat.moveRequests()[1])
-	if !strings.HasPrefix(got[0], "click r2: done") || !strings.Contains(got[0], "only the page's text changed") {
+	if !strings.HasPrefix(got[0], "click r2: the element was clicked.") || !strings.Contains(got[0], "only the page's text changed") {
 		t.Errorf("the click: %q", got[0])
 	}
-	if !strings.HasPrefix(got[1], "key r1 ArrowRight: done") {
+	if !strings.HasPrefix(got[1], "key r1 ArrowRight: the key was pressed.") {
 		t.Errorf("the key: %q", got[1])
 	}
 }

@@ -191,7 +191,7 @@ func TestAFailedObstacleQuestionLeavesTheResult(t *testing.T) {
 	if n := r.dec.callCount(); n != 1 {
 		t.Fatalf("%d decision calls, want the second wait's one", n)
 	}
-	if got := lastResult(r.chat.moveRequests()[2]); got != "wait: done" {
+	if got := lastResult(r.chat.moveRequests()[2]); got != "wait: the wait is over." {
 		t.Errorf("the second wait's result: %q", got)
 	}
 	if mv := r.attrs(r.typed(event.BrowserMove)[1]); mv["checks"] != float64(1) {
@@ -241,7 +241,7 @@ func TestObstacleAnswers(t *testing.T) {
 				t.Fatalf("outcome %q / %q: the answer ended the run", res.Outcome, res.Notes)
 			}
 			got := lastResult(r.chat.moveRequests()[2])
-			if tc.want == "" && got != "wait: done" || tc.want != "" && !strings.Contains(got, tc.want) {
+			if tc.want == "" && got != "wait: the wait is over." || tc.want != "" && !strings.Contains(got, tc.want) {
 				t.Errorf("the result: %q, want %q", got, tc.want)
 			}
 			if n, _ := r.humans.counts(); n != 0 || len(acted(r)) != 0 {
@@ -378,7 +378,7 @@ func TestTheChatFallbackReadsTheObstacleLeniently(t *testing.T) {
 				t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
 			}
 			got := lastResult(r.chat.moveRequests()[2])
-			if tc.want == "" && got != "wait: done" || tc.want != "" && !strings.Contains(got, tc.want) {
+			if tc.want == "" && got != "wait: the wait is over." || tc.want != "" && !strings.Contains(got, tc.want) {
 				t.Errorf("the result: %q, want %q", got, tc.want)
 			}
 		})
@@ -408,5 +408,40 @@ func TestSettledIgnoresWhatThePageSaysOnce(t *testing.T) {
 	got := carried(after, moved)
 	if len(got.Alerts) != 1 || got.Alerts[0] != "Added" || got.Candidates[0].New || !got.Candidates[1].New {
 		t.Errorf("carried %+v", got)
+	}
+}
+
+// dialogOver puts a dialog with a postcode box over a page of one search box.
+func dialogOver(r *rig) {
+	box := candidate("d1", "textbox", "Postcode")
+	box.InDialog = true
+	r.side.pages["https://search.example/"] = page{
+		title: "Shop", dialogs: []string{"dialog"},
+		cands: []proto.Candidate{box, candidate("s1", "searchbox", "Search")},
+		text:  strings.Repeat("The widget, 12 EUR. ", 10),
+	}
+}
+
+// TestADialogLeftOpenIsSaid: a step elsewhere, or an Escape that did not close
+// it, says that the dialog is still there, every time. Not for a step in the
+// dialog.
+func TestADialogLeftOpenIsSaid(t *testing.T) {
+	r := newRig(t, nil)
+	dialogOver(r)
+	typed := func(ref, text string) fakeTurn {
+		return calls(call(t, "type", map[string]any{"ref": ref, "text": text}))
+	}
+	r.chat.turns = []fakeTurn{
+		typed("d1", "46001"), typed("s1", "kebab"), typed("s1", "pizza"),
+		calls(call(t, "key", map[string]any{"key": "Escape"})), calls(doneWith(t, "x")),
+	}
+
+	_ = r.run(Task{})
+	reqs := r.chat.moveRequests()
+	for i, want := range []bool{false, true, true, true} {
+		first, _, _ := strings.Cut(lastResult(reqs[i+1]), "\n")
+		if got := strings.Contains(first, "The dialog is still open."); got != want {
+			t.Errorf("step %d: %q, want it said: %t", i+1, first, want)
+		}
 	}
 }
