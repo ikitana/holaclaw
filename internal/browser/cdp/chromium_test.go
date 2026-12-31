@@ -583,7 +583,7 @@ func TestChromiumScreenshotAndScreencast(t *testing.T) {
 	s, _, _ := page(t, c, "")
 	ctx := ctxT(t)
 
-	img, err := s.CaptureScreenshot(ctx, "jpeg", 60)
+	img, err := s.CaptureScreenshot(ctx, "jpeg", 60, nil)
 	if err != nil {
 		t.Fatalf("Page.captureScreenshot: %v", err)
 	}

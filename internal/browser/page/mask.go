@@ -2,14 +2,18 @@ package page
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"image"
 	"image/draw"
 	"image/jpeg"
+	"slices"
+	"time"
 
 	"holaclaw/internal/browser/cdp"
+	"holaclaw/internal/browser/proto"
 )
 
 // A screenshot shows what the observation leaves out: a card number, a
@@ -21,6 +25,91 @@ import (
 // maskPad is how far a mask reaches past its field's border, in image pixels:
 // a box is placed to a fraction of a pixel and JPEG smears an edge.
 const maskPad = 2
+
+// A picture of a page on which something moves is taken again after moveWait,
+// at most photoTries times.
+const (
+	photoTries = 6
+	moveWait   = 200 * time.Millisecond
+)
+
+// placed is where the things a picture depends on are: the secret fields and,
+// for a picture of one element, the part of it to take and the viewport on the
+// page.
+type placed struct {
+	secrets   []rect
+	box, view rect
+}
+
+func (p placed) equal(o placed) bool {
+	return p.box == o.box && p.view == o.view && slices.Equal(p.secrets, o.secrets)
+}
+
+// photograph is one JPEG of the tab, or of the part of it that part says, with
+// its secret fields painted over. They are placed before the picture and again
+// after it: a field that moved in between, in a drawer that slides in, is not
+// where its mask would go. Then the picture is thrown away and taken again, and
+// a page that never stands still gets none.
+func (a *attachment) photograph(ctx context.Context, t *tab, quality int, part func() (box, view rect, err error)) ([]byte, error) {
+	place := func() (placed, error) {
+		secrets, err := a.secretRects(ctx, t)
+		if err != nil {
+			return placed{}, browserErr(ctx, err, "screenshot")
+		}
+		// The frames they come from are in no order.
+		slices.SortFunc(secrets, func(a, b rect) int {
+			return cmp.Or(cmp.Compare(a.x, b.x), cmp.Compare(a.y, b.y), cmp.Compare(a.w, b.w), cmp.Compare(a.h, b.h))
+		})
+		p := placed{secrets: secrets}
+		if part != nil {
+			p.box, p.view, err = part()
+		}
+		return p, err
+	}
+	for try := range photoTries {
+		if try > 0 && !sleepUntil(ctx, moveWait) {
+			break
+		}
+		at, err := place()
+		if err != nil {
+			return nil, err
+		}
+		var clip *cdp.Clip
+		if part != nil {
+			clip = &cdp.Clip{
+				X: at.box.x + at.view.x, Y: at.box.y + at.view.y,
+				Width: at.box.w, Height: at.box.h, Scale: zoomScale(at.box),
+			}
+		}
+		b, err := a.conn.Session(t.sessionID).CaptureScreenshot(ctx, "jpeg", quality, clip)
+		if err != nil {
+			return nil, browserErr(ctx, err, "screenshot")
+		}
+		if after, err := place(); err != nil || !after.equal(at) {
+			continue
+		}
+		if len(at.secrets) == 0 {
+			return b, nil
+		}
+		scale := 0.0
+		if part == nil {
+			scale = pixelScale(ctx, a.conn, t.sessionID)
+		} else if cfg, err := jpeg.DecodeConfig(bytes.NewReader(b)); err == nil {
+			scale = float64(cfg.Width) / at.box.w
+		}
+		if scale <= 0 {
+			return nil, errf(proto.ErrBrowser, "screenshot")
+		}
+		for i := range at.secrets {
+			at.secrets[i].x, at.secrets[i].y = at.secrets[i].x-at.box.x, at.secrets[i].y-at.box.y
+		}
+		if b, err = maskJPEG(b, at.secrets, scale); err != nil {
+			return nil, errf(proto.ErrBrowser, "screenshot")
+		}
+		return b, nil
+	}
+	return nil, browserErr(ctx, errors.New("page: it does not stand still"), "screenshot")
+}
 
 // secretNodes are the secret fields of a snapshot that have a layout box, by
 // backend node id.

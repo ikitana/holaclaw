@@ -67,9 +67,10 @@ var moveTools = []provider.ToolSpec{
 // lookTool is offered only to a run with a model that can look at a
 // screenshot (Executor.reader).
 var lookTool = toolSpec(toolLook, "Ask what the screen shows when the elements and the text don't say: "+
-	"an icon with no name, a chart, which tab looks selected. You get a short answer in words, dropped once the page changes. "+
+	"an icon with no name, a chart, which tab looks selected, a label or a table in a picture. "+
+	"Pass the `ref` of an element to zoom in on it alone, for small print. You get a short answer in words, dropped once the page changes. "+
 	"The calls after it in the turn are not run.",
-	`{"question":{"type":"string"}}`, "question")
+	`{"question":{"type":"string"},"ref":{"type":"string"}}`, "question")
 
 // tools is the interface of one executor's loop: moveTools, and look when
 // there is a model to look with.

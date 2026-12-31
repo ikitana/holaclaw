@@ -11,6 +11,7 @@ import (
 	"holaclaw/internal/browser"
 	"holaclaw/internal/browser/client"
 	"holaclaw/internal/browser/live"
+	"holaclaw/internal/browser/proto"
 	"holaclaw/internal/event"
 	"holaclaw/internal/store"
 	"holaclaw/internal/tool"
@@ -230,12 +231,12 @@ func (d *Daemon) browserShot(ctx context.Context, agentName string) (event.Attac
 	if d.browser == nil {
 		return event.Attachment{}, errNoBrowserWiring
 	}
-	shot, err := d.browser.client.Screenshot(ctx, agentName)
+	shot, err := d.browser.client.Screenshot(ctx, agentName, proto.ScreenshotRequest{})
 	if err != nil {
 		return event.Attachment{}, err
 	}
 	const mime = "image/jpeg"
-	b, err := d.App.Store.PutBlob(ctx, bytes.NewReader(shot), mime)
+	b, err := d.App.Store.PutBlob(ctx, bytes.NewReader(shot.JPEG), mime)
 	if err != nil {
 		return event.Attachment{}, err
 	}

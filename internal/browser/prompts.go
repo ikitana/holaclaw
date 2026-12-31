@@ -74,7 +74,8 @@ const screenSystem = "Answer the request from what is visible in the screenshot,
 // the pixels, as it does for a screen read.
 const lookSystem = "Answer the question about the screenshot of a web page in one or two short sentences of plain text. " +
 	"Say where on the screen a thing is when that helps to act on it.\n" +
-	pageRule + "\nUse only what the image shows. If the screenshot does not show it, answer exactly: not found."
+	pageRule + "\nUse only what the image shows. If the screenshot does not show it, answer exactly: not found. " +
+	"If it is there but too small or blurred to read for certain, say that instead of guessing: a wrong number is worse than none."
 
 // Criteria of the decision questions: the risk of a move that commits
 // something, and which of a box's suggestions the request means.

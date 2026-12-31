@@ -330,12 +330,20 @@ A page with almost no text, such as a direct image URL or a chart, is read
 off a screenshot when the agent has a model that can see: the `vision` role,
 or a `chat` model with `vision = true`. For pages that are not an image,
 but displays relevant information visually, the agents can use the `look`
-tool. 
+tool.
+
+Small print is hard to read on a picture of the whole screen. When `look` gets
+the `ref` of an element, the browser scrolls to it and photographs only that
+element, drawn up to 1024 pixels wide or high. A large image that the page
+shows small gets its detail back. A thumbnail doesn't, because its file has no
+more detail. If the element is larger than the screen, the picture has only the
+part that fits. The model is told so, and can scroll to look at the rest.
 
 A screenshot never shows a `secret` field. Those fields are painted black on
 every screenshot the browser takes, whoever it is for: a model that reads the
 screen, the agent, or a person asked to take over. A frame from another site
-that the browser has not read yet is painted black whole. A screenshot that
+that the browser has not read yet is painted black whole. If something moves
+while the screenshot is taken, the browser takes it again. A screenshot that
 can't be masked is not taken.
 
 ### The tools
@@ -352,7 +360,7 @@ can't be masked is not taken.
 | `navigate(url)` | opens an `http` or `https` address |
 | `find(query)` | looks for elements and text anywhere on the page, the ones the shortlist leaves out included |
 | `read(from?)` | gives the page as markdown, 3 KB at a time, starting at `from` (the top by default) |
-| `look(question)` | asks what the screen shows, and gets a short answer in words. Offered only when the agent has a model that can see |
+| `look(question, ref?)` | asks what the screen shows, and gets a short answer in words. With the `ref` of an element it zooms in on that element. Offered only when the agent has a model that can see |
 | `finish(outcome, answer, screenshot?)` | ends the run with the answer. The outcome is `done`, `not_found` or `stuck` (§5) |
 | `ask_person(kind)` | asks a person for help with a `login`, a `captcha` or a `2fa` code (§7) |
 

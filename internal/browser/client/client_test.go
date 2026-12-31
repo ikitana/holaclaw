@@ -75,9 +75,12 @@ func (f *fakeSidecar) routes() *http.ServeMux {
 	mux.HandleFunc("POST "+proto.PathContent, func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, proto.Content{URL: "https://example.test", Title: r.PathValue("agent"), HTML: "<p>hi</p>"})
 	})
-	mux.HandleFunc("POST "+proto.PathScreenshot, func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST "+proto.PathScreenshot, func(w http.ResponseWriter, r *http.Request) {
+		var req proto.ScreenshotRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
 		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte{0xff, 0xd8, 0xff})
+		w.Header().Set(proto.HeaderCut, "true")
+		_, _ = w.Write(append([]byte{0xff, 0xd8, 0xff}, req.Ref...))
 	})
 	mux.HandleFunc("GET "+proto.PathDownload, func(w http.ResponseWriter, r *http.Request) {
 		if r.PathValue("id") != "d1" {
@@ -126,8 +129,8 @@ func TestCalls(t *testing.T) {
 	if err != nil || !res.OK || !res.Navigated {
 		t.Fatalf("act = %+v, %v", res, err)
 	}
-	shot, err := c.Screenshot(ctx, "main")
-	if err != nil || len(shot) != 3 {
+	shot, err := c.Screenshot(ctx, "main", proto.ScreenshotRequest{Ref: "g1r2"})
+	if err != nil || string(shot.JPEG) != "\xff\xd8\xffg1r2" || !shot.Cut {
 		t.Fatalf("screenshot = %v, %v", shot, err)
 	}
 	doc, err := c.Content(ctx, "main")

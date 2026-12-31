@@ -136,23 +136,23 @@ func (c *Client) Act(ctx context.Context, agent string, a proto.Action) (proto.A
 	return out, err
 }
 
-// Screenshot is one JPEG of the active tab.
-func (c *Client) Screenshot(ctx context.Context, agent string) ([]byte, error) {
+// Screenshot is one JPEG of the active tab, or of one element of it.
+func (c *Client) Screenshot(ctx context.Context, agent string, req proto.ScreenshotRequest) (proto.Screenshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	resp, err := c.send(ctx, http.MethodPost, proto.PathScreenshot, map[string]string{"agent": agent}, nil)
+	resp, err := c.send(ctx, http.MethodPost, proto.PathScreenshot, map[string]string{"agent": agent}, req)
 	if err != nil {
-		return nil, err
+		return proto.Screenshot{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if err := statusError(resp); err != nil {
-		return nil, err
+		return proto.Screenshot{}, err
 	}
 	jpeg, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, fmt.Errorf("browser client: screenshot: %w", err)
+		return proto.Screenshot{}, fmt.Errorf("browser client: screenshot: %w", err)
 	}
-	return jpeg, nil
+	return proto.Screenshot{JPEG: jpeg, Cut: resp.Header.Get(proto.HeaderCut) != ""}, nil
 }
 
 // Content is the active tab's document as rendered.

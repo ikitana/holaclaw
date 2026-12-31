@@ -151,6 +151,7 @@ type Op struct {
 	Op     string        `json:"op"` // open | observe | act | screenshot | content
 	Action *proto.Action `json:"action,omitempty"`
 	URL    string        `json:"url,omitempty"`
+	Ref    string        `json:"ref,omitempty"` // the element a screenshot zoomed in on
 	OK     bool          `json:"ok"`
 	Error  string        `json:"error,omitempty"`
 	// Total and Shown are how many elements the page has and how many of them
@@ -396,9 +397,9 @@ func (a *active) keepPage(ctx context.Context, n int) {
 	a.shots.Go(func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shotTimeout)
 		defer cancel()
-		if b, err := a.side.Screenshot(ctx, a.agent); err == nil {
-			a.store.logErr(a.store.saveFile(a.run.ID, turnName(n)+".jpg", b))
-			a.picture(b)
+		if s, err := a.side.Screenshot(ctx, a.agent, proto.ScreenshotRequest{}); err == nil {
+			a.store.logErr(a.store.saveFile(a.run.ID, turnName(n)+".jpg", s.JPEG))
+			a.picture(s.JPEG)
 		} else {
 			a.store.log.Warn("browserlab: no picture of the turn", "turn", n, "err", err)
 		}
@@ -504,10 +505,10 @@ func (b *recorded) Act(ctx context.Context, agent string, act proto.Action) (pro
 	return res, err
 }
 
-func (b *recorded) Screenshot(ctx context.Context, agent string) ([]byte, error) {
+func (b *recorded) Screenshot(ctx context.Context, agent string, req proto.ScreenshotRequest) (proto.Screenshot, error) {
 	start := time.Now()
-	s, err := b.a.side.Screenshot(ctx, agent)
-	b.note(Op{Op: "screenshot", OK: true}, start, err)
+	s, err := b.a.side.Screenshot(ctx, agent, req)
+	b.note(Op{Op: "screenshot", OK: true, Ref: req.Ref}, start, err)
 	return s, err
 }
 

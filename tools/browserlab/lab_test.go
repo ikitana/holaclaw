@@ -78,8 +78,8 @@ func (b *fakeBrowser) Act(context.Context, string, proto.Action) (proto.ActResul
 	}
 	return proto.ActResult{OK: true, URL: "https://shop.example/"}, nil
 }
-func (*fakeBrowser) Screenshot(context.Context, string) ([]byte, error) {
-	return []byte("jpeg"), nil
+func (*fakeBrowser) Screenshot(context.Context, string, proto.ScreenshotRequest) (proto.Screenshot, error) {
+	return proto.Screenshot{JPEG: []byte("jpeg")}, nil
 }
 
 func (*fakeBrowser) Content(context.Context, string) (proto.Content, error) {

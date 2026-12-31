@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"holaclaw/internal/browser"
+	"holaclaw/internal/browser/proto"
 	"holaclaw/internal/event"
 )
 
@@ -182,8 +183,8 @@ func (l *lab) do(parent context.Context, j job) {
 	a.shots.Wait()
 	end, endCancel := context.WithTimeout(context.WithoutCancel(parent), closeTimeout)
 	defer endCancel()
-	if b, serr := l.side.Screenshot(end, a.agent); serr == nil {
-		l.store.logErr(l.store.saveFile(a.run.ID, "final.jpg", b))
+	if s, serr := l.side.Screenshot(end, a.agent, proto.ScreenshotRequest{}); serr == nil {
+		l.store.logErr(l.store.saveFile(a.run.ID, "final.jpg", s.JPEG))
 	} else {
 		l.log.Warn("browserlab: no picture of the end", "err", serr)
 	}

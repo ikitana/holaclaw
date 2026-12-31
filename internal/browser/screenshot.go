@@ -44,19 +44,20 @@ const (
 // shot is one screenshot and what its event says of it.
 type shot struct {
 	data  []byte
+	cut   bool // only part of the element it is of fits the screen
 	attrs ScreenshotAttrs
 }
 
-// shoot takes one screenshot of the page obs was read off. nil when the
-// sidecar could not take one.
-func (e *Executor) shoot(ctx context.Context, r *run, why string, obs proto.Observation) *shot {
+// shoot takes one screenshot of the page obs was read off, of the element ref
+// alone unless it is "". nil when the sidecar could not take one.
+func (e *Executor) shoot(ctx context.Context, r *run, why string, obs proto.Observation, ref string) *shot {
 	start := e.now()
-	data, err := e.o.Sidecar.Screenshot(ctx, r.task.Agent)
-	if err != nil || len(data) == 0 {
+	s, err := e.o.Sidecar.Screenshot(ctx, r.task.Agent, proto.ScreenshotRequest{Ref: ref})
+	if err != nil || len(s.JPEG) == 0 {
 		return nil
 	}
-	return &shot{data: data, attrs: ScreenshotAttrs{
-		Why: why, Size: len(data), TookMS: e.now().Sub(start).Milliseconds(),
+	return &shot{data: s.JPEG, cut: s.Cut, attrs: ScreenshotAttrs{
+		Why: why, Size: len(s.JPEG), TookMS: e.now().Sub(start).Milliseconds(),
 		URL: obs.URL, Title: obs.Title,
 	}}
 }
@@ -74,7 +75,7 @@ func (e *Executor) emitShot(ctx context.Context, r *run, s *shot, use shotUse) {
 // returnShot is the screenshot a done run returns with its answer, or nil
 // when the sidecar could not take one: the run is done all the same.
 func (e *Executor) returnShot(ctx context.Context, r *run, obs proto.Observation) []byte {
-	s := e.shoot(ctx, r, ShotReturn, obs)
+	s := e.shoot(ctx, r, ShotReturn, obs, "")
 	if s == nil {
 		e.log(r).Info("browser: the page could not be photographed for the answer")
 		return nil

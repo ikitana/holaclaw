@@ -596,7 +596,7 @@ func (e *Executor) call(ctx context.Context, r *run, c *conv, cur *proto.Observa
 		// Not offered without a model to look with: then it is a tool the
 		// model made up, like any other.
 		if _, _, ok := e.reader(); ok {
-			return e.look(ctx, r, cur, a.Question, out)
+			return e.look(ctx, r, c, cur, a.Question, a.Ref, out)
 		}
 	}
 

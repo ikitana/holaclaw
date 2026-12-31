@@ -113,3 +113,20 @@ func TestSecretRects(t *testing.T) {
 		t.Errorf("the frame was not looked for by its target id: %s", p)
 	}
 }
+
+// A zoomed picture is of the part of the element the viewport shows, in whole
+// pixels, and never drawn smaller than it is.
+func TestZoomBox(t *testing.T) {
+	view := rect{x: 0, y: 500, w: 1280, h: 800}
+	if got, want := visiblePart(rect{x: 10.4, y: -20, w: 100.2, h: 2000}, view), (rect{x: 10, y: 0, w: 101, h: 800}); got != want {
+		t.Errorf("visible part = %v, want %v", got, want)
+	}
+	if got := visiblePart(rect{x: 10, y: 900, w: 100, h: 50}, view); !got.empty() {
+		t.Errorf("an element out of view has a part %v", got)
+	}
+	for side, want := range map[float64]float64{50: maxZoom, 512: 2, 3000: 1} {
+		if got := zoomScale(rect{w: side, h: 10}); got != want {
+			t.Errorf("an element %v wide is drawn %v times, want %v", side, got, want)
+		}
+	}
+}

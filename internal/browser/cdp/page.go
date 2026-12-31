@@ -122,12 +122,25 @@ func (s *Session) GetFrameTree(ctx context.Context) (*FrameTree, error) {
 	return &r.FrameTree, nil
 }
 
+// Clip is a part of the page to photograph, in CSS pixels from the top left of
+// the document, drawn Scale times as large.
+type Clip struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+	Scale  float64 `json:"scale"`
+}
+
 // CaptureScreenshot returns the decoded image. format is "jpeg" or "png";
-// quality applies to jpeg only.
-func (s *Session) CaptureScreenshot(ctx context.Context, format string, quality int) ([]byte, error) {
+// quality applies to jpeg only. A nil clip is the whole viewport.
+func (s *Session) CaptureScreenshot(ctx context.Context, format string, quality int, clip *Clip) ([]byte, error) {
 	params := map[string]any{"format": format}
 	if format == "jpeg" && quality > 0 {
 		params["quality"] = quality
+	}
+	if clip != nil {
+		params["clip"] = clip
 	}
 	var r struct {
 		Data string `json:"data"`
