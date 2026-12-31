@@ -86,6 +86,8 @@ type entry struct {
 	// newer page has been shown.
 	pageBound bool
 	boundGen  int
+	// left is how many turns the model had left when it was sent this.
+	left string
 }
 
 // turn is one assistant message and its tool results, and the line per call
@@ -193,6 +195,8 @@ func (c *conv) learn(o proto.Observation) {
 // The run's own facts about itself, as the model is told them.
 const (
 	saysCircling    = "the browser says: you keep coming back to the same pages; try something different, or call `finish`."
+	saysMoreTurns   = "turns left: 1, and more after it while you keep getting somewhere"
+	saysLastTurn    = "turns left: 1. This is the last turn, call `finish` now and nothing else, with what you have."
 	saysFailedTwice = "the browser says: this element has failed twice; do not try it again."
 )
 
@@ -215,6 +219,7 @@ func (c *conv) messages() []provider.Message {
 	if len(c.folded) > 0 {
 		first += "\n\nearlier turns, one line per call:\n" + fencePage(strings.Join(c.folded, "\n"))
 	}
+	first += "\n\n" + c.first.left
 	out := []provider.Message{provider.TextMessage(provider.RoleUser, first)}
 	for _, t := range c.turns {
 		for _, en := range t.entries {
@@ -231,6 +236,9 @@ func (c *conv) messages() []provider.Message {
 					text += "\n\na page you have left, its first lines kept:\n" + en.stub
 				}
 				m.Parts = textParts(text)
+			}
+			if en.left != "" {
+				m.Parts = textParts(m.Text() + "\n\n" + en.left)
 			}
 			out = append(out, m)
 		}
@@ -250,6 +258,16 @@ func (c *conv) fold() {
 		c.folded = append(c.folded, c.turns[0].summary...)
 		c.turns = c.turns[1:]
 	}
+}
+
+// tell puts how many turns are left at the end of the conversation. It stays
+// there when newer messages follow, so that a prompt cache holds.
+func (c *conv) tell(left string) {
+	last := &c.first
+	if n := len(c.turns); n > 0 {
+		last = &c.turns[n-1].entries[len(c.turns[n-1].entries)-1]
+	}
+	last.left = left
 }
 
 func (c *conv) holdsPage(t turn) bool {
@@ -313,6 +331,7 @@ func (e *Executor) loop(ctx context.Context, r *run) (Result, error) {
 		if e.spent(r) {
 			return r.result(OutcomeFailed, outOfBudgetNotes(r)), nil
 		}
+		c.tell(e.turnsLeft(r))
 
 		start := e.now()
 		resp, err := e.moveCall(ctx, r, c)

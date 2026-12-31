@@ -474,7 +474,13 @@
   }
   // What came before a fence only names it, and the drawing does that already.
   var names = /\s*(what changed:|the page now:|the page:|a page you have left, its first lines kept:|the first page, its first lines kept:)$/;
-  function textIn(m) { return (m.parts || []).filter(function (p) { return p.kind === "text"; }).map(function (p) { return p.text.replace(names, "").trim(); }).filter(Boolean).join("\n"); }
+  // What the loop says of the turns left is not part of a reply.
+  var left = /(?:^|\n)turns left: ([^\n]*)$/;
+  function turnsLeft(t) {
+    var last = t.messages[t.messages.length - 1], m = last && (last.parts || []).reduce(function (g, p) { return p.kind === "text" && left.exec(p.text) || g; }, null);
+    return m ? "Told it had turns left: " + m[1] : "";
+  }
+  function textIn(m) { return (m.parts || []).filter(function (p) { return p.kind === "text"; }).map(function (p) { return p.text.replace(left, "").replace(names, "").trim(); }).filter(Boolean).join("\n"); }
   function partsIn(ms, kind) { return ms.reduce(function (l, m) { return l.concat((m.parts || []).filter(function (p) { return p.kind === kind; })); }, []); }
   function exactAnswer(a) { return (a.text ? a.text + "\n\n" : "") + ((a.calls || []).map(function (c) { return c.name + " " + c.args; }).join("\n") || "(no tool called)"); }
 
@@ -798,6 +804,7 @@
 
   function happened(t, a, back, key, next) {
     var isRisk = function (s) { return /"risk"/.test(s.answer); }, at = { url: "" }, tokens = a && a.prompt_tokens ? a.prompt_tokens + " tokens in, " + a.output_tokens + " out" : "";
+    tokens = [tokens, turnsLeft(t)].filter(Boolean).join("\n");
     var changes = partsIn(back, "changes").reduce(function (l, p) { return l.concat(p.changes); }, []), extra = back.filter(function (m) { return m.role !== "tool" && textIn(m); });
     var sides = t.side.map(function (s, i) { return { risk: isRisk(s), li: aside(s, key + "s" + i) }; });
     return el("div", {}, [

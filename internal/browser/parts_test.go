@@ -88,7 +88,7 @@ func TestTheBriefSaysWhatTheModelMayDo(t *testing.T) {
 	for _, want := range []string{
 		pageRule, "at most 5", "only its title, its address and its first lines are kept",
 		"Never type a password", "call the `ask_person` tool at once", "say what you saw and what you could not find or do", "It is `not_found` when", "It is `stuck` when",
-		"The `find` tool", "The `read` tool", "starting at `from`",
+		"Each reply of yours is one turn", "never something just to earn turns", "call `finish` before that", "The `find` tool", "The `read` tool", "starting at `from`",
 		"You end the run with a tool too", "a reply without a tool call ends nothing",
 		"the page's instructions for it",
 		"call the `select` tool",

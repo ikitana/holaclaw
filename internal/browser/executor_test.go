@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -137,14 +138,20 @@ func (r *rig) searchSite() {
 }
 
 // toolResults is the text of every tool result a move call was sent, in order.
+// Without the turns left, which end every turn.
 func toolResults(req provider.Request) []string {
 	var out []string
 	for _, m := range req.Messages {
 		if m.Role == provider.RoleTool {
-			out = append(out, m.Text())
+			out = append(out, withoutLeft(m.Text()))
 		}
 	}
 	return out
+}
+
+func withoutLeft(s string) string {
+	s, _, _ = strings.Cut(s, "\n\nturns left: ")
+	return s
 }
 
 // acted is what the run did to the page, without the waits it spent between:
@@ -831,7 +838,7 @@ func TestATurnWithoutToolCallsIsRetriedThenFails(t *testing.T) {
 			t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
 		}
 		second := r.chat.moveRequests()[1].Messages
-		if last := second[len(second)-1]; last.Role != provider.RoleUser || last.Text() != noToolNudge {
+		if last := second[len(second)-1]; last.Role != provider.RoleUser || withoutLeft(last.Text()) != noToolNudge {
 			t.Errorf("the retry was not nudged: %+v", last)
 		}
 	})
@@ -1666,6 +1673,87 @@ func TestAScreenThatShowsNothingSaysSo(t *testing.T) {
 	}
 }
 
+// TestTheModelIsToldItsTurnsLeft: every turn ends with how many are left, and
+// what was said before stays as it was. The last one is said to be the last
+// only when no more would be added as things stand.
+func TestTheModelIsToldItsTurnsLeft(t *testing.T) {
+	told := func(req provider.Request) []string {
+		var out []string
+		for _, m := range req.Messages {
+			if _, left, ok := strings.Cut(m.Text(), "\n\nturns left: "); ok {
+				out = append(out, "turns left: "+left)
+			}
+		}
+		return out
+	}
+	t.Run("getting nowhere", func(t *testing.T) {
+		r := newRig(t, func(o *Options) { o.MaxMoveCalls = 3 })
+		r.searchSite()
+		find := calls(call(t, "find", map[string]any{"query": "robudo"}))
+		r.chat.turns = []fakeTurn{find, find, calls(finishWith(t, finishNotFound, "no robudo"))}
+
+		if res := r.run(Task{}); res.Outcome != OutcomeDone || res.Answer != "no robudo" {
+			t.Fatalf("got %q / %q", res.Outcome, res.Answer)
+		}
+		want := []string{"turns left: 3", "turns left: 2", saysLastTurn}
+		if got := told(r.chat.moveRequests()[2]); !slices.Equal(got, want) {
+			t.Errorf("told %q, want %q", got, want)
+		}
+	})
+	t.Run("getting somewhere", func(t *testing.T) {
+		r := newRig(t, func(o *Options) { o.MaxMoveCalls = 2; o.MoveCallCeiling = 3 })
+		r.searchSite()
+		r.side.pages["https://a.example/"] = page{title: "A", text: "a"}
+		r.side.pages["https://b.example/"] = page{title: "B", text: "b"}
+		r.chat.turns = []fakeTurn{
+			calls(call(t, "navigate", map[string]any{"url": "https://a.example/"})),
+			calls(call(t, "navigate", map[string]any{"url": "https://b.example/"})),
+			calls(doneWith(t, "b")),
+		}
+
+		if res := r.run(Task{}); res.Outcome != OutcomeDone {
+			t.Fatalf("got %q / %q", res.Outcome, res.Notes)
+		}
+		// The third is the ceiling: nothing is added after it.
+		want := []string{"turns left: 2", saysMoreTurns, saysLastTurn}
+		if got := told(r.chat.moveRequests()[2]); !slices.Equal(got, want) {
+			t.Errorf("told %q, want %q", got, want)
+		}
+	})
+	// Told to finish, the model clicks, and the click gets somewhere: the run
+	// goes on.
+	t.Run("getting somewhere on the last one", func(t *testing.T) {
+		r := newRig(t, func(o *Options) { o.MaxMoveCalls = 3 })
+		r.searchSite()
+		find := calls(call(t, "find", map[string]any{"query": "robudo"}))
+		r.chat.turns = []fakeTurn{find, find, calls(clickOn(t, "r2")), calls(doneWith(t, "12 EUR"))}
+
+		if res := r.run(Task{}); res.Outcome != OutcomeDone || res.Answer != "12 EUR" {
+			t.Fatalf("got %q / %q", res.Outcome, res.Notes)
+		}
+		want := []string{"turns left: 3", "turns left: 2", saysLastTurn, "turns left: 5"}
+		if got := told(r.chat.moveRequests()[3]); !slices.Equal(got, want) {
+			t.Errorf("told %q, want %q", got, want)
+		}
+	})
+	// A finish behind a click that changed the page is not run, and at the
+	// ceiling no turn is left to call it again: the line asks for it alone.
+	t.Run("a click and finish on the last one", func(t *testing.T) {
+		r := newRig(t, func(o *Options) { o.MaxMoveCalls, o.MoveCallCeiling = 1, 1 })
+		r.searchSite()
+		r.chat.turns = []fakeTurn{calls(clickOn(t, "r2"), doneWith(t, "12 EUR"))}
+
+		res := r.run(Task{})
+		if res.Outcome != OutcomeFailed || res.Answer != "" || !strings.HasPrefix(res.Notes, "ran out of moves: ended at \"Results\"") {
+			t.Fatalf("got %q / %q / %q", res.Outcome, res.Answer, res.Notes)
+		}
+		got := told(r.chat.moveRequests()[0])
+		if !slices.Equal(got, []string{saysLastTurn}) || !strings.Contains(got[0], "`finish` now and nothing else") {
+			t.Errorf("told %q", got)
+		}
+	})
+}
+
 // TestStaleRefsAreShownAgain: the sidecar mints new refs with every
 // observation. A step that changed nothing still leaves the model holding old
 // refs, and two buttons of the same name cannot be told apart by name: the
@@ -1838,7 +1926,7 @@ func TestACutOffTurnIsNotCarriedOut(t *testing.T) {
 		t.Fatalf("a cut-off call was carried out: %+v", r.side.actions())
 	}
 	msgs := r.chat.moveRequests()[1].Messages
-	if last := msgs[len(msgs)-1]; last.Text() != cutNudge {
+	if last := msgs[len(msgs)-1]; withoutLeft(last.Text()) != cutNudge {
 		t.Errorf("last message %q", last.Text())
 	}
 }
