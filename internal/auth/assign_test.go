@@ -152,19 +152,21 @@ func TestAssign(t *testing.T) {
 		}
 		g := pending(t, s, "77")
 		if _, err := s.db.Exec(`INSERT INTO tasks (id, agent, prompt, schedule_kind, delivery_kind, status, next_run, created_by, created_at)
-			VALUES ('t1', 'main', 'p', 'now', 'store', 'active', 1, ?, 1)`, string(g.ID)); err != nil {
+			VALUES ('t1', 'main', 'p', 'now', 'store', 'active', 1, ?1, 1), ('t2', 'main', 'p', 'cron', 'store', 'paused', NULL, ?1, 1)`, string(g.ID)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.db.Exec(`INSERT INTO grants (id, agent, tool, scope, task_id, created_at) VALUES ('g1', 'main', 'x', 'task', 't1', 1)`); err != nil {
+		if _, err := s.db.Exec(`INSERT INTO grants (id, agent, tool, scope, task_id, created_at) VALUES ('g1', 'main', 'x', 'task', 't1', 1), ('g2', 'main', 'x', 'task', 't2', 1)`); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.Assign(ctx, g.ID, target.ID, Principal{UserID: "admin1", Role: store.RoleAdmin}); err != nil {
 			t.Fatal(err)
 		}
-		var status string
-		var next sql.NullInt64
-		if err := s.db.QueryRow(`SELECT status, next_run FROM tasks WHERE id = 't1'`).Scan(&status, &next); err != nil || status != "cancelled" || next.Valid {
-			t.Fatalf("task = %s, %v, %v", status, next, err)
+		for _, id := range []string{"t1", "t2"} {
+			var status string
+			var next sql.NullInt64
+			if err := s.db.QueryRow(`SELECT status, next_run FROM tasks WHERE id = ?`, id).Scan(&status, &next); err != nil || status != "cancelled" || next.Valid {
+				t.Fatalf("task %s = %s, %v, %v", id, status, next, err)
+			}
 		}
 		var grants int
 		if err := s.db.QueryRow(`SELECT count(*) FROM grants`).Scan(&grants); err != nil || grants != 0 {

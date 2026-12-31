@@ -181,10 +181,10 @@ func (s *Service) CreateFromTool(ctx context.Context, c tool.Call, name, prompt,
 				int(MinToolInterval.Minutes()), sch.Cron, int(gap.Minutes()))
 		}
 	}
-	if n, err := s.countActive(ctx, c.UserID); err != nil {
+	if n, err := s.countOpen(ctx, c.UserID); err != nil {
 		return "", time.Time{}, err
 	} else if n >= MaxPerUser {
-		return "", time.Time{}, invalid("you already have %d active tasks, the cap is %d: cancel one first",
+		return "", time.Time{}, invalid("you already have %d active or paused tasks, the cap is %d: delete one first",
 			n, MaxPerUser)
 	}
 	agent, err := s.validateAgent(c.Agent)

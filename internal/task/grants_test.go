@@ -72,12 +72,13 @@ func TestTaskGrantsUnlockOnlyThatTask(t *testing.T) {
 	if !strings.Contains(res.Text, "detached run without grant") {
 		t.Fatalf("reason = %q", res.Text)
 	}
-	// Cancelling the task revokes the grant, so its next call is a deny too.
+	// Deleting the task revokes the grant, so the next call of a run already
+	// going is a deny too.
 	if err := f.svc.DeleteTask(t.Context(), string(granted.ID)); err != nil {
 		t.Fatalf("DeleteTask: %v", err)
 	}
 	if res := call(string(granted.ID)); !res.IsError || w.ran {
-		t.Fatalf("a cancelled task kept its grant: %+v", res)
+		t.Fatalf("a deleted task kept its grant: %+v", res)
 	}
 }
 

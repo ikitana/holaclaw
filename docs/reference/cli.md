@@ -1255,7 +1255,7 @@ usage: holaclaw skills revert <agent> <name> [flags]
 
 ### `holaclaw tasks`
 
-inspect the scheduled tasks
+list the scheduled tasks, pause, resume or delete them
 
 ```
 usage: holaclaw tasks
@@ -1267,6 +1267,45 @@ list every task, newest first
 
 ```
 usage: holaclaw tasks list [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
+
+#### `holaclaw tasks pause`
+
+pause an active recurring task until it is resumed
+
+```
+usage: holaclaw tasks pause <id> [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
+
+#### `holaclaw tasks resume`
+
+resume a paused task, from its next occurrence
+
+```
+usage: holaclaw tasks resume <id> [flags]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--addr string` |  | daemon base URL or socket path ($HOLACLAW_ADDR) |
+| `--token string` |  | API token, for a TCP address; prefer $HOLACLAW_TOKEN — an argument is visible to every process in "ps" |
+
+#### `holaclaw tasks delete`
+
+delete a task, active or not; its past runs keep their traces
+
+```
+usage: holaclaw tasks delete <id> [flags]
 ```
 
 | Flag | Default | Description |

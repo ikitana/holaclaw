@@ -5,10 +5,11 @@
 // lane, keeps it out of recall (docs/sessions.md) and makes the policy gate treat `ask` as
 // `deny` unless the task carries a grant (docs/security.md).
 //
-// Tasks are created, listed and cancelled by an agent, through the
-// `task.create`, `task.list` and `task.cancel` tools; the API only reads them. The model may pick nothing
-// that points at a person or a capability: agent, delivery and user come from
-// the trusted Call, and a task carries no grants at all (docs/security.md,
+// Tasks are created, listed, paused, resumed and deleted by an agent, through
+// the `task.*` tools, each user their own; the API reads them, and lets an
+// admin pause, resume or delete anyone's. The model may pick nothing that
+// points at a person or a capability: agent, delivery and user come from the
+// trusted Call, and a task carries no grants at all (docs/security.md,
 // origin-derived targets).
 package task
 
@@ -28,13 +29,23 @@ import (
 // internal failure.
 var ErrInvalid = errors.New("task: invalid")
 
+// Why a task can't be paused or resumed as it is.
+var (
+	// ErrOneShot is pausing a task that runs once.
+	ErrOneShot = errors.New("task: not recurring")
+	// ErrNotActive is pausing a recurring task that is not active.
+	ErrNotActive = errors.New("task: not active")
+	// ErrNotPaused is resuming a task that is not paused.
+	ErrNotPaused = errors.New("task: not paused")
+)
+
 // Limits on what one task may be.
 const (
 	MaxPrompt = 8000
 	// MaxAhead is how far in the future a one-shot task may be scheduled.
 	MaxAhead = 365 * 24 * time.Hour
-	// MaxPerUser is how many active tasks one user may have through the
-	// `task.create` tool.
+	// MaxPerUser is how many active and paused tasks one user may have
+	// through the `task.create` tool.
 	MaxPerUser = 20
 	// MinToolInterval is the shortest recurrence a task may ask for.
 	MinToolInterval = 5 * time.Minute
@@ -92,13 +103,16 @@ const (
 	MissedRunOnce MissedPolicy = "run_once"
 )
 
-// Status of a task row. Rows are never deleted: the trace refers to them.
+// Status of a task row. A row stays until its creator or an admin deletes it.
 type Status string
 
 const (
-	StatusActive    Status = "active"
-	StatusDone      Status = "done"
-	StatusFailed    Status = "failed"
+	StatusActive Status = "active"
+	// StatusPaused is a recurring task that doesn't run until it is resumed.
+	StatusPaused Status = "paused"
+	StatusDone   Status = "done"
+	StatusFailed Status = "failed"
+	// StatusCancelled is a task whose creator was deleted. It never runs again.
 	StatusCancelled Status = "cancelled"
 )
 
@@ -123,7 +137,8 @@ type Task struct {
 }
 
 // GrantStore is the slice of approval.Service the task service needs: task
-// grants are reported with the task and revoked when it is cancelled.
+// grants are reported with the task, kept while it is paused, and revoked when
+// it is cancelled or deleted.
 type GrantStore interface {
 	ListGrants(ctx context.Context, agent string) ([]tool.Grant, error)
 	RevokeGrant(ctx context.Context, id event.ID) error

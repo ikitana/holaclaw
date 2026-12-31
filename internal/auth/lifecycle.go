@@ -62,19 +62,20 @@ func deletePendingIn(ctx context.Context, tx *sql.Tx, id event.ID, now time.Time
 	return r, nil
 }
 
-// cancelTasksIn cancels the active tasks an identity created and revokes their
-// grants, for an identity about to be deleted. They are never re-owned: a task
-// a guest created must not gain another user's role. The scheduler isn't woken:
-// it finds the task cancelled at its next look. A run already in flight isn't
-// aborted either; with the task's grants gone, its tool calls fail policy.
+// cancelTasksIn cancels the active and paused tasks an identity created and
+// revokes their grants, for an identity about to be deleted. They are never
+// re-owned: a task a guest created must not gain another user's role. The
+// scheduler isn't woken: it finds the task cancelled at its next look. A run
+// already in flight isn't aborted either; with the task's grants gone, its tool
+// calls fail policy.
 func cancelTasksIn(ctx context.Context, tx *sql.Tx, id event.ID) error {
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM grants WHERE scope = 'task' AND task_id IN
-		 (SELECT id FROM tasks WHERE created_by = ? AND status = 'active')`, string(id)); err != nil {
+		 (SELECT id FROM tasks WHERE created_by = ? AND status IN ('active', 'paused'))`, string(id)); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx,
-		`UPDATE tasks SET status = 'cancelled', next_run = NULL WHERE created_by = ? AND status = 'active'`, string(id))
+		`UPDATE tasks SET status = 'cancelled', next_run = NULL WHERE created_by = ? AND status IN ('active', 'paused')`, string(id))
 	return err
 }
 

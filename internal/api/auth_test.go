@@ -64,14 +64,10 @@ func TestAuthMatrix(t *testing.T) {
 	t.Run("unknown path", func(t *testing.T) {
 		errorBody(t, h.do(http.MethodGet, "/nope", h.adminToken, nil), http.StatusNotFound, CodeNotFound)
 	})
-	// The API only reads tasks: an agent creates and cancels them (docs/tasks.md).
-	t.Run("tasks are read-only", func(t *testing.T) {
-		for _, r := range []struct{ method, path string }{
-			{http.MethodPost, "/tasks"}, {http.MethodDelete, "/tasks/t1"},
-		} {
-			resp := h.do(r.method, r.path, h.adminToken, map[string]any{"prompt": "p"})
-			errorBody(t, resp, http.StatusNotFound, CodeNotFound)
-		}
+	// The API creates no task: an agent does (docs/tasks.md).
+	t.Run("tasks are not created", func(t *testing.T) {
+		resp := h.do(http.MethodPost, "/tasks", h.adminToken, map[string]any{"prompt": "p"})
+		errorBody(t, resp, http.StatusNotFound, CodeNotFound)
 	})
 }
 

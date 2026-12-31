@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -33,7 +34,8 @@ func (s *Service) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-s.wake:
-			// Create or Delete moved the earliest run: re-arm without firing.
+			// A create, pause, resume or delete moved the earliest run: re-arm
+			// without firing.
 			continue
 		case <-s.d.After(d):
 		}
@@ -238,12 +240,16 @@ func (s *Service) missedSince(t Task, from, now time.Time) (int, *time.Time) {
 // session as an assistant message: that session says it as it is, through
 // its channel, between its own turns and with no turn of its own
 // (docs/tasks.md). `store` delivery keeps the reply in the task session
-// only. A session that is not a task run delivers nothing.
+// only. A session that is not a task run delivers nothing, and neither
+// does a run whose task was deleted while it was going.
 func (s *Service) OnRunFinished(ctx context.Context, sess store.Session, traceID event.ID, reply event.Message, runErr error) error {
 	if sess.Kind != store.SessionTask {
 		return nil
 	}
 	t, err := s.get(ctx, sess.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

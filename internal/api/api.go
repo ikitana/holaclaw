@@ -109,11 +109,24 @@ type Backend struct {
 
 // TaskBackend mirrors the task operations of the spec. It deals in the wire
 // types on purpose: the scheduler owns the semantics, the API only carries
-// them (docs/tasks.md).
+// them (docs/tasks.md). An unknown id is store.ErrNotFound. A pause the
+// task can't take is ErrTaskOneShot or ErrTaskNotActive, and a resume
+// ErrTaskNotPaused.
 type TaskBackend interface {
 	ListTasks(ctx context.Context) ([]gen.Task, error)
 	GetTask(ctx context.Context, id string) (gen.Task, error)
+	PauseTask(ctx context.Context, id string) error
+	ResumeTask(ctx context.Context, id string) error
+	DeleteTask(ctx context.Context, id string) error
 }
+
+// What TaskBackend answers for a pause or a resume the task can't take as it
+// is; they map to conflict.
+var (
+	ErrTaskOneShot   = errors.New("the task runs only once: delete it to stop it")
+	ErrTaskNotActive = errors.New("the task is not active")
+	ErrTaskNotPaused = errors.New("the task is not paused")
+)
 
 // SkillBackend mirrors the skill operations of the spec, in wire types like
 // TaskBackend: the loader and writer own the semantics (docs/skills.md §7).
@@ -227,6 +240,9 @@ var scopes = map[string]auth.Scope{
 	"pairDevice":           auth.ScopeClient,
 	"listTasks":            auth.ScopeAdmin,
 	"getTask":              auth.ScopeAdmin,
+	"pauseTask":            auth.ScopeAdmin,
+	"resumeTask":           auth.ScopeAdmin,
+	"deleteTask":           auth.ScopeAdmin,
 	"listChannels":         auth.ScopeClient,
 	"loginChannel":         auth.ScopeAdmin,
 	"getChannelLogin":      auth.ScopeAdmin,
@@ -328,6 +344,9 @@ var routes = map[route]string{
 	{"POST", "/pair"}:                              "pairDevice",
 	{"GET", "/tasks"}:                              "listTasks",
 	{"GET", "/tasks/{id}"}:                         "getTask",
+	{"DELETE", "/tasks/{id}"}:                      "deleteTask",
+	{"POST", "/tasks/{id}/pause"}:                  "pauseTask",
+	{"POST", "/tasks/{id}/resume"}:                 "resumeTask",
 	{"GET", "/channels"}:                           "listChannels",
 	{"POST", "/channels/{name}/login"}:             "loginChannel",
 	{"GET", "/channels/{name}/login"}:              "getChannelLogin",

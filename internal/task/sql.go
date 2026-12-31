@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"holaclaw/internal/event"
@@ -175,6 +176,34 @@ func (s *Service) setStatus(ctx context.Context, id event.ID, st Status) error {
 	return nil
 }
 
+// move changes the status and the next run of a task whose status is still
+// one of from, and reports whether it did. A task that ended, or was cancelled
+// with its creator, since the caller read it stays as it is.
+func (s *Service) move(ctx context.Context, id event.ID, to Status, next *time.Time, from ...Status) (bool, error) {
+	args := []any{string(to), nullMS(next), string(id)}
+	for _, st := range from {
+		args = append(args, string(st))
+	}
+	res, err := s.d.DB.ExecContext(ctx, `UPDATE tasks SET status = ?, next_run = ? WHERE id = ? AND status IN (?`+
+		strings.Repeat(`, ?`, len(from)-1)+`)`, args...)
+	if err != nil {
+		return false, fmt.Errorf("task: move to %s: %w", to, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("task: move to %s: %w", to, err)
+	}
+	return n == 1, nil
+}
+
+// remove deletes a task row.
+func (s *Service) remove(ctx context.Context, id event.ID) error {
+	if _, err := s.d.DB.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, string(id)); err != nil {
+		return fmt.Errorf("task: delete: %w", err)
+	}
+	return nil
+}
+
 func (s *Service) setLastTrace(ctx context.Context, id, traceID event.ID) error {
 	_, err := s.d.DB.ExecContext(ctx, `UPDATE tasks SET last_trace_id = ? WHERE id = ?`,
 		string(traceID), string(id))
@@ -184,11 +213,12 @@ func (s *Service) setLastTrace(ctx context.Context, id, traceID event.ID) error 
 	return nil
 }
 
-// countActive is the per-user cap of the `task.create` tool.
-func (s *Service) countActive(ctx context.Context, identityID event.ID) (int, error) {
+// countOpen is the per-user cap of the `task.create` tool. A paused task
+// counts: it can run again.
+func (s *Service) countOpen(ctx context.Context, identityID event.ID) (int, error) {
 	var n int
 	err := s.d.DB.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM tasks WHERE status = 'active' AND created_by = ?`, string(identityID)).Scan(&n)
+		`SELECT COUNT(*) FROM tasks WHERE status IN ('active', 'paused') AND created_by = ?`, string(identityID)).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("task: count tasks: %w", err)
 	}

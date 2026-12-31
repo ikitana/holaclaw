@@ -242,6 +242,21 @@ func (c *Client) ListTasks(ctx context.Context) ([]gen.Task, error) {
 	return out.Tasks, err
 }
 
+// PauseTask pauses an active recurring task; any other one is a conflict.
+func (c *Client) PauseTask(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodPost, "/tasks/"+url.PathEscape(id)+"/pause", nil, nil)
+}
+
+// ResumeTask resumes a paused task; one that is not paused is a conflict.
+func (c *Client) ResumeTask(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodPost, "/tasks/"+url.PathEscape(id)+"/resume", nil, nil)
+}
+
+// DeleteTask removes a task in any status.
+func (c *Client) DeleteTask(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/tasks/"+url.PathEscape(id), nil, nil)
+}
+
 // ListTraces summarises the traces of one session, newest first. It is what a
 // client walks to find the trace it then reads whole with GetTrace.
 func (c *Client) ListTraces(ctx context.Context, sessionID string) ([]gen.TraceSummary, error) {

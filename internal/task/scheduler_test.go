@@ -460,6 +460,43 @@ func TestOnRunFinishedKeepsARecurringTaskActive(t *testing.T) {
 	}
 }
 
+// A run in flight when its task is deleted finishes without an error: it
+// delivers nothing, emits no task.finished and has no step limit of its own.
+func TestOnRunFinishedAfterTheTaskIsDeleted(t *testing.T) {
+	f := newFixture(t)
+	chat := f.chatSession(t, "u1")
+	task := f.newTask(t, func(d *draft) {
+		deliverToSession(chat)(d)
+		d.schedule = Schedule{Kind: ScheduleNow}
+	})
+	if _, err := f.store.DB().ExecContext(t.Context(), `UPDATE tasks SET max_steps = 7 WHERE id = ?`, string(task.ID)); err != nil {
+		t.Fatalf("set max_steps: %v", err)
+	}
+	f.svc.tick(t.Context())
+	run := f.runs.all()[0]
+	if got := f.svc.MaxSteps(t.Context(), task.ID); got != 7 {
+		t.Fatalf("MaxSteps = %d, want 7", got)
+	}
+	if err := f.svc.DeleteTask(t.Context(), string(task.ID)); err != nil {
+		t.Fatalf("DeleteTask: %v", err)
+	}
+	if got := f.svc.MaxSteps(t.Context(), task.ID); got != 0 {
+		t.Fatalf("MaxSteps of a deleted task = %d, want the agent's default", got)
+	}
+	for _, runErr := range []error{nil, errors.New("boom")} {
+		err := f.svc.OnRunFinished(t.Context(), run.Session, run.Message.TraceID, event.Message{Text: "done"}, runErr)
+		if err != nil {
+			t.Fatalf("OnRunFinished(run error %v): %v", runErr, err)
+		}
+	}
+	if n := f.runs.count(); n != 1 {
+		t.Fatalf("%d submits, want the run only: nothing is delivered", n)
+	}
+	if f.events.has(event.TaskFinished) {
+		t.Fatal("task.finished was emitted for a deleted task")
+	}
+}
+
 // The loop sleeps until the earliest next_run, re-arms on a wake and fires
 // when its timer does. Nothing here sleeps for real: After is a test channel.
 func TestRunLoop(t *testing.T) {
