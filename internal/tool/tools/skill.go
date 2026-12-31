@@ -68,8 +68,11 @@ type skillLoad struct {
 
 func (*skillLoad) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
-		Name:        "skill.load",
-		Description: "Load a skill from the skills list by name. file reads one of its references.",
+		Name: "skill.load",
+		Description: "Load a skill from the skills list. " +
+			"The result is the instructions of the skill. " +
+			"name is the name of the skill in the skills list. " +
+			"Set file to read one reference file of the skill instead, for example \"checklist.md\".",
 		Parameters: object{
 			Properties: map[string]prop{"name": {Type: tString}, "file": {Type: tString}},
 			Required:   []string{"name"},
@@ -163,8 +166,14 @@ type skillSave struct {
 
 func (*skillSave) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
-		Name:        "skill.save",
-		Description: "Save a procedure the person corrected (origin correction) or asked to keep (explicit) as last call of the turn.",
+		Name: "skill.save",
+		Description: "Save a procedure as a skill only if the person corrected your procedure or asked you to keep it. " +
+			"Set origin to correction or to explicit for these cases. " +
+			"Make this the last call of the turn. " +
+			"name is a short id, for example deploy-site. " +
+			"title is one line. " +
+			"when tells when to use the skill. " +
+			"steps must have at least 2 short sentences.",
 		// Every field is needed, but a "required" list and string types do not
 		// fit under the cap a schema had: Run reports every missing or wrong
 		// field in one error instead.
@@ -173,7 +182,7 @@ func (*skillSave) Spec() provider.ToolSpec {
 			"title":    {},
 			"when":     {},
 			"steps":    {Type: tArray, Items: &prop{}},
-			"pitfalls": {Type: tArray, Items: &prop{}},
+			"pitfalls": {Type: tArray, Items: &prop{}, Description: "The mistakes to avoid in the procedure. This list is optional. Write one short sentence for each mistake."},
 			"origin":   {Enum: []string{"correction", "explicit"}},
 		}}.raw(),
 	}
@@ -271,8 +280,10 @@ type skillForget struct {
 
 func (*skillForget) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
-		Name:        "skill.forget",
-		Description: "Forget a skill by name when the person asks.",
+		Name: "skill.forget",
+		Description: "Delete a skill that you saved. " +
+			"Do this only when the person asks. " +
+			"name is the name of the skill in the skills list.",
 		Parameters: object{
 			Properties: map[string]prop{"name": {Type: tString}},
 			Required:   []string{"name"},

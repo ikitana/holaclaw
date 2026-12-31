@@ -61,8 +61,12 @@ func newExec(path string) *execTool {
 
 func (*execTool) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
-		Name:        "exec",
-		Description: "Run a shell command in your scratch folder. timeout_s defaults to 30, max 300. Output is capped.",
+		Name: "exec",
+		Description: "Run a shell command with /bin/sh in your scratch folder. " +
+			"The result is the output of the command and its exit code. " +
+			"timeout_s is the time limit in seconds. " +
+			"The default is 30 and the maximum is 300. " +
+			"If the output is larger than 16 KB, the tool deletes the middle of the output.",
 		Parameters: object{
 			Properties: map[string]prop{"command": {Type: tString}, "timeout_s": {Type: tInteger}},
 			Required:   []string{"command"},

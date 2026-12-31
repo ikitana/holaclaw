@@ -62,6 +62,23 @@ file to deep dive into the topic you need to work on.
   similar trailers on commits, and no "Generated with ..." footers or other
   AI credits in issues, pull requests, comments or reviews.
 
+## Text that a model reads
+
+Write tool descriptions and instructions to agents in Simplified Technical
+English ([ASD-STE100](https://www.asd-ste100.org/)). This applies to the
+description in each `Spec()`, the parameter descriptions, the prompts and
+the text of a tool result that tells the model what to do.
+
+- Write one instruction per sentence, in the active voice.
+- Keep a sentence to 20 words for an instruction and 25 for a description.
+- Keep the subject, the verb and the articles. Do not drop words to save
+  tokens.
+- Use one word for one thing, and the same word each time.
+- Do not use phrasal verbs or semicolons.
+
+A built-in tool description must also fit in 100 tokens
+([docs/context.md](docs/context.md)), which `TestSchemaSizes` checks.
+
 ## Documentation
 
 The documentation lives under `docs/`. This documentation targets end

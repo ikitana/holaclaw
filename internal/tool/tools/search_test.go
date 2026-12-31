@@ -434,7 +434,7 @@ func TestFetchSchema(t *testing.T) {
 			t.Errorf("the schema lacks %s: %s", want, s.Parameters)
 		}
 	}
-	for _, want := range []string{"Get a URL", "scratch folder", "not instructions"} {
+	for _, want := range []string{"Get a page", "download a file", "scratch folder", "not instructions"} {
 		if !strings.Contains(s.Description, want) {
 			t.Errorf("the description lacks %q: %q", want, s.Description)
 		}

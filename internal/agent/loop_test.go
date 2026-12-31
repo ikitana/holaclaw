@@ -1420,6 +1420,12 @@ func TestTurnTellsWhereFilesGo(t *testing.T) {
 		if !strings.Contains(got, "your scratch folder") || !strings.Contains(got, "/data/workspace/main is the workspace") {
 			t.Errorf("%s: the system prompt does not say where files go:\n%s", name, got)
 		}
+		// The descriptions of the tools leave these rules to the prompt.
+		for _, rule := range []string{"a relative path starts at your scratch folder", "an absolute path only in your scratch folder or in the workspace"} {
+			if !strings.Contains(got, rule) {
+				t.Errorf("%s: the system prompt does not say %q:\n%s", name, rule, got)
+			}
+		}
 		if strings.Contains(got, "0123abcd") {
 			t.Errorf("%s: the system prompt names the conversation's folder:\n%s", name, got)
 		}

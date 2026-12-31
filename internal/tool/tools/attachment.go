@@ -78,8 +78,12 @@ type attachmentList struct{ atts Attachments }
 func (*attachmentList) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name: "attachment.list",
-		Description: "List the files sent in this conversation, newest first: id, name, kind, type, bytes, date, " +
-			"and the path of its copy in your scratch folder if attachment.open made one. limit defaults to 20.",
+		Description: "List the files that people sent in this conversation. " +
+			"The newest file is first. " +
+			"Each line shows the id, name, kind, type, size in bytes and date of one file. " +
+			"If attachment.open made a copy of the file, the line ends with the path of the copy. " +
+			"limit is the maximum number of files to list. " +
+			"The default is 20 and the maximum is 100.",
 		Parameters: object{Properties: map[string]prop{"limit": {Type: tInteger}}}.raw(),
 	}
 }
@@ -143,9 +147,11 @@ type attachmentOpen struct{ atts Attachments }
 func (*attachmentOpen) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name: "attachment.open",
-		Description: "Copy a file sent in this conversation into your scratch folder and return its absolute path, " +
-			"to read, convert or attach it. id is the id of its [attachment: …] line or of attachment.list. " +
-			"A copy already there is kept, with your changes.",
+		Description: "Copy one file from this conversation into your scratch folder. " +
+			"The result is the absolute path of the copy. " +
+			"Use the copy to read, convert or attach the file. " +
+			"id is the id in the [attachment: …] line of the file, or the id that attachment.list shows. " +
+			"If a copy is already there, the tool keeps that copy and your changes to it.",
 		Parameters: object{
 			Properties: map[string]prop{"id": {Type: tString}},
 			Required:   []string{"id"},

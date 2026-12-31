@@ -231,10 +231,10 @@ reaches it by absolute path only, so sharing a file is a deliberate step.
   it, readable only by the daemon's user.
 - **The agent is told where files go.** The system prompt of an agent with
   `files`, `attach`, `attachment` or `exec` says that relative paths and
-  commands are in the scratch folder, and names the workspace by its
-  absolute path. It
-  tells the agent to write to the workspace only what other conversations
-  or a later task run should find. The text is the same in every
+  commands are in the scratch folder, and that an absolute path must be in
+  that folder or in the workspace. It names the workspace by its absolute
+  path. It tells the agent to write to the workspace only what other
+  conversations or a later task run should find. The text is the same in every
   conversation of the agent, so it is cached with the rest of the system
   prompt ([context.md §1](context.md#1-concepts)).
 - **Paths decide the folder.** `files.read`, `files.write`, `files.list`,
