@@ -10,7 +10,7 @@ var corePrompt string
 
 // MaxCoreTokens is the hard cap of the built-in core fragment, enforced by a
 // test and at load time (docs/context.md).
-const MaxCoreTokens = 300
+const MaxCoreTokens = 350
 
 // CorePrompt returns the built-in core prompt fragment.
 func CorePrompt() string { return strings.TrimSpace(corePrompt) }

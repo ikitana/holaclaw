@@ -76,21 +76,21 @@ const (
 
 // Notes appended to the prompt (never persisted) to steer the next step.
 const (
-	noteFinalAnswer = "Step limit reached; answer now with what you have."
-	noteSkillSaved  = "The skill is saved; answer now without further tool calls."
+	noteFinalAnswer = "Step limit reached. Answer now with the results that you have."
+	noteSkillSaved  = "The skill is saved. Answer now. Do not call more tools."
 	noteTextLeak    = "Your last message contained a tool call written as text. " +
-		"Use the tool interface to call tools, or answer in plain text."
+		"Call a tool through the tool interface, or answer in plain text."
 	noteEmpty = "Your reply was empty."
 	// noteCutOffCall and noteDroppedCall take the names of the tools whose
 	// calls the output limit cut off. A model that is not told the call did
 	// not run tells the person it did.
-	noteCutOffCall = "Your call to %s was cut off at the output limit and did not run. " +
-		"Send less in one call: write a long file in parts, the first part, then the rest appended in further calls."
-	noteDroppedCall = "Your call to %s was cut off at the output limit again and did not run. " +
-		"Do not call it again. Tell the user it did not run because it was too long for one step."
+	noteCutOffCall = "The output limit cut your call to %s, and the call did not run. " +
+		"Send less in one call. Write a long file in parts: write the first part, then append each other part in a new call."
+	noteDroppedCall = "The output limit cut your call to %s again, and the call did not run. " +
+		"Do not make this call again. Tell the user that the call did not run because it was too long for one step."
 	// noteRefusedCall takes the provider's message, which names the tool and
 	// what is wrong with its arguments.
-	noteRefusedCall = "Your last tool call was rejected: %s\n" +
+	noteRefusedCall = "The provider rejected your last tool call: %s\n" +
 		"Call the tool again with valid arguments."
 )
 
@@ -937,7 +937,7 @@ func (r *Runner) dispatch(ctx context.Context, st *turnState, c provider.ToolCal
 		}
 		st.loopHit = true
 		return errResult(fmt.Sprintf(
-			"You already called %s with the same arguments %d times. Use the previous result or answer.",
+			"You already called %s with the same arguments %d times. Use the previous result, or answer.",
 			c.Name, n-1)), 0, nil
 	}
 	st.invalid = 0
@@ -1047,15 +1047,15 @@ func (r *Runner) score(ctx context.Context, text string, attrs map[string]any) f
 // turn's messages mentions the bot, lets the model pass on chatter.
 const (
 	NoReply     = "NO_REPLY"
-	NoReplyNote = "note: none of the new messages mentions you. If they do not need an answer from you, reply with exactly " +
-		NoReply + " and nothing else; it is not sent."
+	NoReplyNote = "note: none of the new messages mentions you. If the messages do not need an answer from you, reply with exactly " +
+		NoReply + " and nothing else. The system does not send that reply."
 )
 
 // TaskRunNote tells a task run that nobody is there, at whatever time it
 // fires. Injected per turn rather than paid for in every prompt.
-const TaskRunNote = "note: this is a run of a scheduled task, not a conversation. It started on its own schedule: nobody is " +
-	"reading as you work and nobody can answer you. Do not greet, ask questions or offer more help. Do what the " +
-	"message says and reply with the result alone; it is read later."
+const TaskRunNote = "note: this is a run of a scheduled task, not a conversation. The run started on its schedule. " +
+	"Nobody reads your work now, and nobody can answer you. Do not greet. Do not ask questions. Do not offer more help. " +
+	"Do what the message says. Reply with the result only. A person reads the reply later."
 
 // Passed reports whether reply is NoReply: stored, never delivered.
 func Passed(reply event.Message) bool {

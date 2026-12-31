@@ -151,10 +151,10 @@ check` reports the reasons that hold for every sender (§8).
 agent mixed with no marker:
 
 ```
-Skills (procedures you can load):
+Skills (procedures that you can load):
 - release: Cut a release of a Go service: tests, version bump, tag, announce.
 - pr-review: Review a pull request against the team's checklist.
-If one clearly matches the task, load it with skill.load before acting. At most one up front. If none matches, load none.
+If one skill clearly matches the task, load it with skill.load before you act. Load only one skill at the start. If no skill matches, load none.
 ```
 
 A description over 160 characters is cut there and marked with `…`, so a long
@@ -197,9 +197,11 @@ The content decides where something goes, not how it was learned:
 | Applies | every turn, by search | one class of task, by name |
 | Correction | "stop being so verbose" | "when you deploy, run the tests first" |
 
-The core prompt carries one line for it:
+The core prompt carries three lines for it:
 
-> Facts and preferences go to memory.save, fixed procedures to skill.save last; load the skill first and ask if the fix is for this task only. No skill.save: suggest it to an owner or admin.
+> - Save facts and preferences with memory.save.
+> - Save a fixed procedure with skill.save, as the last call of the turn. Before you save, load the skill and ask if the correction applies only to this task.
+> - If you do not have skill.save, suggest the procedure to an owner or admin.
 
 ### Saving
 

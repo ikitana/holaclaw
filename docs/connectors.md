@@ -430,7 +430,7 @@ naming the agent's connectors and their tools so the model knows which
 service a tool belongs to:
 
 ```
-Connectors (remote services; their tools are named <connector>.<tool>):
+Connectors (remote services, with tools named <connector>.<tool>):
 - github-admin: create_issue, list_issues
 - homes: lights_off, lights_on
 ```

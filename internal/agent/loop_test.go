@@ -728,7 +728,7 @@ func TestCutOffToolCallWithNoName(t *testing.T) {
 		t.Fatalf("Turn: %v", err)
 	}
 	last := lastReq(g)
-	if note := last.Messages[len(last.Messages)-1].Text(); !strings.Contains(note, "Your call to a tool was cut off") {
+	if note := last.Messages[len(last.Messages)-1].Text(); !strings.Contains(note, "The output limit cut your call to a tool") {
 		t.Errorf("note = %q", note)
 	}
 }
@@ -1373,7 +1373,7 @@ func TestTurnTellsWhereFilesGo(t *testing.T) {
 		}
 		return newRig(t, textStep("hi")).withTools(specs...)
 	}
-	const tidy = "Delete what you no longer need."
+	const tidy = "Delete the files that you no longer need."
 
 	for _, name := range []string{"files.read", "files.write", "files.list", "files.rm", "attachment.list", "attachment.open", "attach", "exec"} {
 		got := system(with(name), tool.Call{Scratch: "/data/scratch/main/0123abcd"})

@@ -63,8 +63,8 @@ func TestSkillsFragmentPresentAndHashed(t *testing.T) {
 }
 
 func TestSkillsInstructionIsShort(t *testing.T) {
-	if n := tokens.Estimate(skillsInstruction); n >= 40 {
-		t.Fatalf("instruction is %d tokens, want < 40", n)
+	if n := tokens.Estimate(skillsInstruction); n >= 45 {
+		t.Fatalf("instruction is %d tokens, want < 45", n)
 	}
 }
 
@@ -196,8 +196,8 @@ func TestSkillNote(t *testing.T) {
 		toolMsg("09", "c5", SkillLoadTool, "[skill: pr-style · learned from you on 2026-09-12]\n\nbody"),
 	}
 	got := skillNote(prefix)
-	want := "\n\nSkill release was loaded earlier; load it again with skill.load if it is still needed." +
-		"\nSkill pr-style was loaded earlier; load it again with skill.load if it is still needed."
+	want := "\n\nSkill release was loaded earlier. If you still need it, load it again with skill.load." +
+		"\nSkill pr-style was loaded earlier. If you still need it, load it again with skill.load."
 	if got != want {
 		t.Fatalf("note =\n%q\nwant\n%q", got, want)
 	}
@@ -277,7 +277,7 @@ func TestCompactionLeavesSkillReloadMarker(t *testing.T) {
 			summary = m.Text
 		}
 	}
-	want := "Skill release was loaded earlier; load it again with skill.load if it is still needed."
+	want := "Skill release was loaded earlier. If you still need it, load it again with skill.load."
 	if strings.Count(summary, want) != 1 || !strings.HasSuffix(summary, recallNote) {
 		t.Fatalf("summary = %q", summary)
 	}
