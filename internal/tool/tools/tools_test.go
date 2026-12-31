@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -39,33 +40,58 @@ func registry(t *testing.T, d Deps) *tool.Registry {
 	return r
 }
 
-// checkDescription holds a tool's description to tool.MaxDescriptionTokens,
-// the cap of docs/context.md. Its name and parameters are outside the cap.
+// overCap says how a description breaks tool.MaxDescriptionTokens, the cap of
+// docs/context.md, and "" when it fits. The tool's name and parameters are
+// outside the cap.
+func overCap(s provider.ToolSpec) string {
+	if n := tokens.Estimate(s.Description); n > tool.MaxDescriptionTokens {
+		return fmt.Sprintf("%s: description is %d tokens, cap is %d", s.Name, n, tool.MaxDescriptionTokens)
+	}
+	return ""
+}
+
+// checkDescription holds a tool's description to the cap.
 func checkDescription(t *testing.T, s provider.ToolSpec) {
 	t.Helper()
-	if n := tokens.Estimate(s.Description); n > tool.MaxDescriptionTokens {
-		t.Errorf("%s: description is %d tokens, cap is %d", s.Name, n, tool.MaxDescriptionTokens)
+	if msg := overCap(s); msg != "" {
+		t.Error(msg)
 	}
 }
 
-// TestSchemaSizes registers every built-in tool in a real registry, holds
-// each description to the cap and logs the budget.
-func TestSchemaSizes(t *testing.T) {
-	r := registry(t, Deps{Blobs: &fakeBlobs{}})
-	want := []string{"attach", "exec", "fetch", "files.list", "files.read", "files.rm", "files.write"}
-	got := r.Names()
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("registered %v, want %v", got, want)
+// TestOverCap: a description one token over the cap is reported, and one at
+// the cap is not.
+func TestOverCap(t *testing.T) {
+	at := provider.ToolSpec{Name: "fat", Description: strings.Repeat("word ", tool.MaxDescriptionTokens)}
+	if msg := overCap(at); msg != "" {
+		t.Errorf("a description at the cap is reported: %s", msg)
 	}
-	total := 0
-	for _, n := range got {
-		tl, _ := r.Get(n)
-		size := tool.SchemaTokens(tl.Spec())
-		total += size
-		t.Logf("%-12s %3d tokens", n, size)
-		checkDescription(t, tl.Spec())
+	over := provider.ToolSpec{Name: "fat", Description: at.Description + "word"}
+	if msg := overCap(over); !strings.Contains(msg, "fat: description is 101 tokens, cap is 100") {
+		t.Errorf("overCap = %q, want the tool and both sizes", msg)
 	}
-	t.Logf("%-12s %3d tokens", "TOTAL", total)
+}
+
+// TestRegisterTakesALongDescription: the registry does not check the cap, so
+// the daemon starts whatever a description weighs.
+func TestRegisterTakesALongDescription(t *testing.T) {
+	if err := tool.NewRegistry().Register(longTool{}); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+}
+
+// longTool is a tool with a description over the cap.
+type longTool struct{}
+
+func (longTool) Spec() provider.ToolSpec {
+	return provider.ToolSpec{
+		Name:        "long",
+		Description: strings.Repeat("word ", tool.MaxDescriptionTokens+1),
+		Parameters:  object{}.raw(),
+	}
+}
+func (longTool) Risk() tool.Risk { return tool.RiskRead }
+func (longTool) Run(context.Context, tool.Call) (tool.Result, error) {
+	return tool.Result{}, nil
 }
 
 func TestRegisterTwiceFails(t *testing.T) {

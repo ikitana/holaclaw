@@ -31,8 +31,10 @@ type reactTool struct{ re Reacter }
 
 func (*reactTool) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
-		Name:        tool.ReactTool,
-		Description: "React to the user's message with one emoji. Enough on its own for a short acknowledgement.",
+		Name: tool.ReactTool,
+		Description: "React to the message of the person with one emoji, for example 👍. " +
+			"For a short acknowledgement, a reaction is sufficient. " +
+			"You do not have to write a reply also.",
 		Parameters: object{
 			Properties: map[string]prop{"emoji": {Type: tString}},
 			Required:   []string{"emoji"},

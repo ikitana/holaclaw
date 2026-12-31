@@ -178,13 +178,15 @@ func TestBudgetErrorCore(t *testing.T) {
 	}
 }
 
-func TestBudgetErrorToolSchema(t *testing.T) {
+// The description cap is held by a test of the built-in tools
+// (app.TestSchemaSizes), never at runtime: a long description builds.
+func TestLongToolDescriptionBuilds(t *testing.T) {
 	in := budgetInput(8192)
-	in.Tools = []provider.ToolSpec{builderSpec("ok", "fine"), builderSpec("fat", words(tool.MaxDescriptionTokens+5))}
-	var be *BudgetError
-	_, err := NewBuilder().Build(context.Background(), in)
-	if !errors.As(err, &be) || be.What != "tool description fat" || be.Cap != tool.MaxDescriptionTokens {
-		t.Fatalf("err = %v", err)
+	fat := builderSpec("fat", words(tool.MaxDescriptionTokens+5))
+	in.Tools = []provider.ToolSpec{builderSpec("ok", "fine"), fat}
+	p := build(t, in)
+	if want := tool.SchemaTokens(in.Tools[0]) + tool.SchemaTokens(fat); p.Breakdown.ToolSchemas != want {
+		t.Fatalf("ToolSchemas = %d, want %d", p.Breakdown.ToolSchemas, want)
 	}
 }
 

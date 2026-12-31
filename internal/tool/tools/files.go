@@ -48,8 +48,12 @@ type filesRead struct{}
 
 func (filesRead) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
-		Name:        "files.read",
-		Description: "Read a text file, or view an image. Paths: relative to your scratch folder, or absolute inside it or the workspace. offset is the first line, limit the line count.",
+		Name: "files.read",
+		Description: "Read a text file, or view an image. " +
+			"offset is the first line to return, and line 1 is the first line of the file. " +
+			"limit is the number of lines to return. " +
+			"The default is the full file. " +
+			"The tool returns a maximum of 16 KB of text.",
 		Parameters: object{
 			Properties: map[string]prop{"path": {Type: tString}, "offset": {Type: tInteger}, "limit": {Type: tInteger}},
 			Required:   []string{"path"},
@@ -188,8 +192,12 @@ type filesWrite struct{}
 
 func (filesWrite) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
-		Name:        "files.write",
-		Description: "Write a file, creating parent dirs. Paths: relative to your scratch folder, or absolute inside it or the workspace. append adds to the end, not replacing.",
+		Name: "files.write",
+		Description: "Write a text file. " +
+			"The tool creates the parent folders. " +
+			"The tool replaces a file that has the same path. " +
+			"Set append to true to add content at the end of that file instead. " +
+			"content has a maximum of 1 MB for each call.",
 		Parameters: object{
 			Properties: map[string]prop{"path": {Type: tString}, "content": {Type: tString}, "append": {Type: tBoolean}},
 			Required:   []string{"path", "content"},
@@ -252,9 +260,13 @@ type filesList struct{}
 
 func (filesList) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
-		Name:        "files.list",
-		Description: "List one directory level. path defaults to your scratch folder, is relative to it, or absolute inside it or the workspace. Directories end in /.",
-		Parameters:  object{Properties: map[string]prop{"path": {Type: tString}}}.raw(),
+		Name: "files.list",
+		Description: "List the files and folders in one folder. " +
+			"The list does not include the contents of those folders. " +
+			"Each file line shows the name and the size in bytes. " +
+			"Each folder name ends with /. " +
+			"path is the folder to list, and the default is your scratch folder.",
+		Parameters: object{Properties: map[string]prop{"path": {Type: tString}}}.raw(),
 	}
 }
 
@@ -318,8 +330,9 @@ type filesRm struct{}
 
 func (filesRm) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
-		Name:        "files.rm",
-		Description: "Delete a file, or a folder with everything in it. Paths: relative to your scratch folder, or absolute inside it or the workspace.",
+		Name: "files.rm",
+		Description: "Delete a file, or a folder and all its contents. " +
+			"You cannot recover a deleted file.",
 		Parameters: object{
 			Properties: map[string]prop{"path": {Type: tString}},
 			Required:   []string{"path"},

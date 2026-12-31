@@ -80,9 +80,12 @@ type memorySave struct {
 func (*memorySave) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name: "memory.save",
-		Description: "Remember one short fact for later conversations. One fact per note. " +
-			"visibility shared is read everywhere, origin only here. " +
-			"Default: shared in an owner or admin DM, else origin.",
+		Description: "Save one short fact for later conversations. " +
+			"Save only one fact in each call. " +
+			"about is the person that the fact is about. " +
+			"visibility sets where you can read the fact: shared is all conversations, and origin is only this conversation. " +
+			"The default is shared in a direct message from an owner or admin. " +
+			"The default is origin in all other conversations.",
 		Parameters: object{
 			Properties: map[string]prop{
 				"text":       {Type: tString},
@@ -168,8 +171,11 @@ type memorySearch struct{ mem memory.Store }
 
 func (*memorySearch) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
-		Name:        "memory.search",
-		Description: "Look up what you remember. Returns a few short lines with their ids.",
+		Name: "memory.search",
+		Description: "Search your memory for query. " +
+			"about limits the search to one person. " +
+			"The result is a few short lines. " +
+			"Each line shows the id, date, visibility and text of one fact.",
 		Parameters: object{
 			Properties: map[string]prop{"query": {Type: tString}, "about": {Type: tString}},
 			Required:   []string{"query"},
@@ -231,8 +237,9 @@ type memoryForget struct {
 
 func (*memoryForget) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
-		Name:        "memory.forget",
-		Description: "Delete one remembered item by the id memory.search returned.",
+		Name: "memory.forget",
+		Description: "Delete one fact from your memory. " +
+			"id is the id that memory.search returned for the fact.",
 		Parameters: object{
 			Properties: map[string]prop{"id": {Type: tString}},
 			Required:   []string{"id"},

@@ -10,8 +10,8 @@ import (
 	"holaclaw/internal/tool"
 )
 
-// Connector tools in the builder (docs/connectors.md §5): outside the schema
-// cap, counted on their own, named in one `connectors` fragment.
+// Connector tools in the builder (docs/connectors.md §5): counted on their
+// own, named in one `connectors` fragment.
 
 // connectorInput grants github-admin and wiki.
 func connectorInput(window int, specs ...provider.ToolSpec) BuildInput {
@@ -21,15 +21,12 @@ func connectorInput(window int, specs ...provider.ToolSpec) BuildInput {
 	return in
 }
 
-func TestConnectorSchemaOutsideTheCap(t *testing.T) {
+func TestConnectorSchemaCountedApart(t *testing.T) {
 	fat := builderSpec("github-admin.create_issue", words(tool.MaxDescriptionTokens+100))
 	in := connectorInput(32768, builderSpec("memory.save", "save"), fat)
 	p := build(t, in)
 	b := p.Breakdown
 	n := tool.SchemaTokens(fat)
-	if n <= tool.MaxDescriptionTokens {
-		t.Fatalf("fixture is %d tokens, want over the cap", n)
-	}
 	var connFrag, toolFrag *Fragment
 	for i, f := range b.Fragments {
 		switch f.Name {
@@ -68,19 +65,20 @@ func TestConnectorSchemaOutsideTheCap(t *testing.T) {
 	}
 }
 
-func TestBuiltInSchemaStillCapped(t *testing.T) {
+// Only "<granted id>.<tool>" is a connector schema: any other name is counted
+// with the built-in tools.
+func TestOtherSchemasCountedAsBuiltIn(t *testing.T) {
 	for name, spec := range map[string]provider.ToolSpec{
-		"built-in":              builderSpec("memory.save", words(tool.MaxDescriptionTokens+5)),
-		"ungranted connector":   builderSpec("foo.bar", words(tool.MaxDescriptionTokens+5)),
-		"granted id, no tool":   builderSpec("wiki.", words(tool.MaxDescriptionTokens+5)),
-		"granted id, bad tool":  builderSpec("wiki.a.b", words(tool.MaxDescriptionTokens+5)),
-		"granted id, long tool": builderSpec("wiki."+strings.Repeat("x", 65), words(tool.MaxDescriptionTokens+5)),
+		"built-in":              builderSpec("memory.save", "save"),
+		"ungranted connector":   builderSpec("foo.bar", "bar"),
+		"granted id, no tool":   builderSpec("wiki.", "none"),
+		"granted id, bad tool":  builderSpec("wiki.a.b", "bad"),
+		"granted id, long tool": builderSpec("wiki."+strings.Repeat("x", 65), "long"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := NewBuilder().Build(context.Background(), connectorInput(32768, spec))
-			var be *BudgetError
-			if !errors.As(err, &be) || be.What != "tool description "+spec.Name || be.Cap != tool.MaxDescriptionTokens {
-				t.Fatalf("err = %v, want the description cap", err)
+			b := build(t, connectorInput(32768, spec)).Breakdown
+			if b.ToolSchemas != tool.SchemaTokens(spec) || b.Connectors != 0 {
+				t.Fatalf("ToolSchemas = %d, Connectors = %d, want %d and 0", b.ToolSchemas, b.Connectors, tool.SchemaTokens(spec))
 			}
 		})
 	}

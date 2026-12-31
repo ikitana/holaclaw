@@ -75,8 +75,10 @@ type imageGenerate struct {
 func (*imageGenerate) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name: "image.generate",
-		Description: "Create an image from a text description and attach it to your reply. " +
-			"Describe subject, style and composition in one prompt.",
+		Description: "Create an image from a text description. " +
+			"The tool attaches the image to your reply. " +
+			"In prompt, describe the subject, the style and the composition. " +
+			"name is an optional file name for the image.",
 		Parameters: object{
 			Properties: map[string]prop{"prompt": {Type: tString}, "name": {Type: tString}},
 			Required:   []string{"prompt"},

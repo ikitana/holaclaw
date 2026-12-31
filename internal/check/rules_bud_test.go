@@ -53,16 +53,16 @@ func TestBUD001(t *testing.T) {
 		}
 	})
 	t.Run("connector schemas left out", func(t *testing.T) {
-		// Over the 100-token description cap and over the 1500-token target, but
-		// a granted connector's: BUD002's business, not BUD001's.
+		// Over the 1500-token target and a quarter of the window, but a
+		// granted connector's: BUD002's business, not BUD001's.
 		cfg := grantWiki(minimalConfig())
 		fs := bud001Rule().Run(context.Background(), &Input{Config: cfg, Specs: connectorSpecs(4)})
 		if len(fs) != 0 {
 			t.Fatalf("findings = %+v, want none", fs)
 		}
-		// The same schema not granted is a built-in over the cap.
+		// The same schemas not granted are fixed overhead.
 		fs = bud001Rule().Run(context.Background(), &Input{Config: minimalConfig(), Specs: connectorSpecs(4)})
-		if len(fs) != 1 || fs[0].Severity != SeverityError || !strings.Contains(fs[0].Message, "tool description wiki.op0") {
+		if len(fs) != 1 || fs[0].Severity != SeverityError || !strings.Contains(fs[0].Message, "fixed overhead") {
 			t.Fatalf("findings = %+v", fs)
 		}
 	})
@@ -133,11 +133,11 @@ func TestBUD002(t *testing.T) {
 		a.Connectors = []string{"memory"}
 		cfg.Agents["main"] = a
 		big := func(string) []provider.ToolSpec {
-			return []provider.ToolSpec{{Name: "memory.big", Description: strings.Repeat("word ", 300), Parameters: json.RawMessage(`{"type":"object"}`)}}
+			return []provider.ToolSpec{{Name: "memory.big", Description: strings.Repeat("word ", 2100), Parameters: json.RawMessage(`{"type":"object"}`)}}
 		}
 		in := &Input{Config: cfg, Specs: big, KnownTools: []string{"memory.save", "fetch"}}
 		fs := bud001Rule().Run(context.Background(), in)
-		if len(fs) != 1 || !strings.Contains(fs[0].Message, "tool description memory.big") {
+		if len(fs) != 1 || !strings.Contains(fs[0].Message, "fixed overhead") {
 			t.Fatalf("BUD001 findings = %+v", fs)
 		}
 		if got := GrantedConnectors(in.KnownTools, []string{"memory", "fetch", "wiki", "memory.save"}); len(got) != 1 || got[0] != "wiki" {

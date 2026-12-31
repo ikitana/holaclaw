@@ -34,8 +34,11 @@ type attachTool struct {
 
 func (*attachTool) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
-		Name:        "attach",
-		Description: "Attach a file to your reply: images, audio, documents. Paths: relative to your scratch folder, or absolute inside it or the workspace. This is the only way to send a file.",
+		Name: "attach",
+		Description: "Attach one file to your reply. " +
+			"The file can be an image, audio, a document or any other file. " +
+			"The maximum size is 20 MB. " +
+			"This tool is the only way to send a file from your scratch folder or from the workspace.",
 		Parameters: object{
 			Properties: map[string]prop{"path": {Type: tString}},
 			Required:   []string{"path"},

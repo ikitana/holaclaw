@@ -496,8 +496,8 @@ func TestImageSchemaSize(t *testing.T) {
 	checkDescription(t, spec)
 	// The two-property JSON schema alone is 61 tokens and the name 5, so the
 	// floor is ~66; this guards the description against creeping growth.
-	if n > 110 {
-		t.Errorf("%d tokens, the budget for this tool is 110", n)
+	if n > 125 {
+		t.Errorf("%d tokens, the budget for this tool is 125", n)
 	}
 	if rig.tool.Risk() != tool.RiskExternal {
 		t.Errorf("risk %q", rig.tool.Risk())

@@ -64,7 +64,7 @@ const (
 // BudgetError is returned when a prompt cannot be built within the model's
 // window. It names the offending part so `holaclaw check` can point at it.
 type BudgetError struct {
-	What   string // "core", "persona", "skills", "tool description <name>", "window too small"
+	What   string // "core", "persona", "skills", "window too small"
 	Tokens int
 	Cap    int
 }
@@ -126,8 +126,8 @@ func (builder) Build(ctx context.Context, in BuildInput) (Prompt, error) {
 	}
 
 	// 2. One fragment per tool schema. Tools are described once, by schema.
-	// A granted connector's schema is the server's: outside the cap, and
-	// counted on its own (docs/connectors.md §5).
+	// A granted connector's schema is the server's, and counted on its own
+	// (docs/connectors.md §5).
 	schemaTokens, connTokens := 0, 0
 	var toolFrags []Fragment
 	byConn := map[string][]string{}
@@ -138,8 +138,6 @@ func (builder) Build(ctx context.Context, in BuildInput) (Prompt, error) {
 			byConn[id] = append(byConn[id], server)
 			name = "connector:" + s.Name
 			connTokens += n
-		} else if d := tokens.Estimate(s.Description); d > tool.MaxDescriptionTokens {
-			return p, &BudgetError{What: "tool description " + s.Name, Tokens: d, Cap: tool.MaxDescriptionTokens}
 		} else {
 			schemaTokens += n
 		}
@@ -771,8 +769,9 @@ func appendVolatile(msgs []provider.Message, block string) []provider.Message {
 }
 
 // FilesFragment renders the `files` system fragment: where the scratch folder
-// and the workspace are, and that files go to the first unless other
-// conversations should find them (docs/sessions.md §8). It is empty for a run
+// and the workspace are, which paths a tool takes, and that files go to the
+// first unless other conversations should find them (docs/sessions.md §8). The
+// descriptions of the tools leave the path rules to it. It is empty for a run
 // with no tool that takes a path, which has no use for it. The text is fixed
 // for an agent, so it is cached with the rest of the system prompt: the
 // scratch folder is not named, as relative paths and commands are in it
@@ -781,7 +780,9 @@ func FilesFragment(specs []provider.ToolSpec, workspace string) string {
 	if workspace == "" || !slices.ContainsFunc(specs, takesPath) {
 		return ""
 	}
-	text := "Files: relative paths and commands use your scratch folder. The scratch folder is private to this conversation. Nothing cleans it for you."
+	text := "Files: a relative path starts at your scratch folder, and commands run there. " +
+		"A tool accepts an absolute path only in your scratch folder or in the workspace. " +
+		"The scratch folder is private to this conversation. Nothing cleans it for you."
 	// Only to a run that can delete: files.rm, or a command.
 	if slices.ContainsFunc(specs, func(s provider.ToolSpec) bool { return s.Name == "files.rm" || s.Name == "exec" }) {
 		text += " Delete the files that you no longer need."

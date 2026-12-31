@@ -59,8 +59,13 @@ type taskCreate struct{ tasks Tasks }
 func (*taskCreate) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name: "task.create",
-		Description: "Run a prompt later and report here. " +
-			"One of cron (server time), at (RFC 3339 with offset), in_minutes, else now.",
+		Description: "Schedule a prompt to run later. " +
+			"The task sends its reply to this conversation. " +
+			"Set a maximum of one of cron, at and in_minutes. " +
+			"cron repeats the task and has five fields in server time. " +
+			"at runs the task one time at an RFC 3339 time with a UTC offset. " +
+			"in_minutes runs the task one time after that number of minutes. " +
+			"The default is to run the task now.",
 		Parameters: object{
 			Properties: map[string]prop{
 				"prompt":     {Type: tString},
@@ -149,9 +154,11 @@ type taskList struct{ tasks Tasks }
 
 func (*taskList) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
-		Name:        "task.list",
-		Description: "List the active tasks you scheduled, with their ids.",
-		Parameters:  object{}.raw(),
+		Name: "task.list",
+		Description: "List the active tasks that you scheduled. " +
+			"Each line shows the id, the next run and the start of the prompt of one task. " +
+			"If the task has a name or a cron expression, the line shows them also.",
+		Parameters: object{}.raw(),
 	}
 }
 
@@ -200,8 +207,10 @@ type taskCancel struct{ tasks Tasks }
 
 func (*taskCancel) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
-		Name:        "task.cancel",
-		Description: "Cancel a task you scheduled, by its id.",
+		Name: "task.cancel",
+		Description: "Cancel a task that you scheduled. " +
+			"id is the id of the task. " +
+			"task.create and task.list show this id.",
 		Parameters: object{
 			Properties: map[string]prop{"id": {Type: tString}},
 			Required:   []string{"id"},

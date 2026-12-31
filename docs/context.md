@@ -27,7 +27,7 @@ window = system + tool schemas + connectors + reply reserve + volatile + history
 | Part | Holds | Sized by | Cut |
 |---|---|---|---|
 | **System** | the core prompt, the persona, where files go for an agent with file tools ([sessions.md §8](sessions.md#8-workspace-and-scratch-folders)), the skills index ([skills.md §4](skills.md#4-in-the-prompt)) | core ≤ 350 tokens, persona ≤ ¼ of the window, skills index ≤ ⅛ | never: over a cap, the turn fails (§5) |
-| **Tool schemas** | one schema per built-in tool the agent is granted | each description ≤ 100 tokens, the name and the parameters outside the cap | never: over the cap, the turn fails |
+| **Tool schemas** | one schema per built-in tool the agent is granted | each description ≤ 100 tokens, the name and the parameters outside the cap | never |
 | **Connectors** | every connector tool schema, plus the `connectors` fragment naming them ([connectors.md §8](connectors.md#5-tools-the-agent-sees)) | the servers' schemas | never |
 | **Reply reserve** | the least room a prompt leaves free for the reply. It is not a limit on the reply (see below) | 1024 tokens, or ¼ of the window if that is less | never |
 | **Volatile** | this turn's injections, such as the time and recalled memory ([memory.md §3](memory.md#3-reading)) | what is injected | never; counted before history |
@@ -81,7 +81,7 @@ Every model call builds its prompt in the same steps:
 
 ```
 1. system      core, persona, skills index; any over its cap: the turn fails
-2. schemas     built-in tools (any description over 100 tokens: the turn fails), then connector tools
+2. schemas     built-in tools, then connector tools
 3. reserve     1024; at most window/4
 4. min tail    system + schemas + connectors + reserve + 512 ≥ window: "window too small"
 5. volatile    this turn's injections, taken off what is left
@@ -219,7 +219,6 @@ fits (§3).
 | Core prompt over 350 tokens | every call | the turn fails: `context budget: core is N tokens, cap 350` |
 | Persona over ¼ of the window | every call | the turn fails (`persona`) |
 | Skills index over ⅛ of the window | every call | the turn fails (`skills`) |
-| A built-in tool description over 100 tokens | every call | the turn fails (`tool description <name>`) |
 | System + schemas + connectors + reserve + 512 ≥ window | every call | the turn fails (`window too small`) |
 | Compressible budget under max(1024, 15% of the window) (§4) | compaction | compaction fails with `window_too_small`; turns still run, and old history is only dropped |
 | Fixed overhead over ¼ of the window, or any of the failures above | `holaclaw check`, `BUD001` | error |

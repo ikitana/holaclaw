@@ -26,9 +26,9 @@ const (
 	RiskExec     Risk = "exec"
 )
 
-// MaxDescriptionTokens is the hard cap for one tool's description. Its name
-// and parameter schema are outside it. Register rejects anything larger
-// (docs/context.md).
+// MaxDescriptionTokens is the cap for one built-in tool's description. Its
+// name and parameter schema are outside it. The tools are compiled in, so a
+// test holds them to it and nothing checks it at runtime (docs/context.md).
 const MaxDescriptionTokens = 100
 
 // ReactTool reacts to the turn's inbound message. The loop offers it only
@@ -154,8 +154,7 @@ type Registry struct {
 
 func NewRegistry() *Registry { return &Registry{tools: map[string]Tool{}} }
 
-// Register adds a tool. It fails on duplicates, invalid schemas and
-// descriptions over MaxDescriptionTokens.
+// Register adds a tool. It fails on duplicates and invalid schemas.
 func (r *Registry) Register(t Tool) error {
 	s := t.Spec()
 	if s.Name == "" {
@@ -164,9 +163,6 @@ func (r *Registry) Register(t Tool) error {
 	var obj map[string]any
 	if err := json.Unmarshal(s.Parameters, &obj); err != nil {
 		return fmt.Errorf("tool %s: parameters are not a JSON object: %w", s.Name, err)
-	}
-	if n := tokens.Estimate(s.Description); n > MaxDescriptionTokens {
-		return fmt.Errorf("tool %s: description is %d tokens, cap is %d", s.Name, n, MaxDescriptionTokens)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
