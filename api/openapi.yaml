@@ -1693,7 +1693,7 @@ components:
     TraceSummary:
       type: object
       description: One trace of a session as a list row; the whole of it is getTrace.
-      required: [trace_id, session_id, started_at, ended_at, events, tool_calls, prompt_tokens, completion_tokens, unpriced_calls]
+      required: [trace_id, session_id, started_at, ended_at, events, tool_calls, status, prompt_tokens, completion_tokens, unpriced_calls]
       properties:
         trace_id: { type: string }
         session_id: { type: string }
@@ -1701,7 +1701,21 @@ components:
         ended_at: { type: string, format: date-time, description: The last event of the trace. }
         events: { type: integer }
         tool_calls: { type: integer, description: How many tool.call events the trace holds. }
-        last_type: { type: string, description: The type of the last event, which is how a running trace is told from a finished one. }
+        status:
+          type: string
+          enum: [new, skipped, running, finished, error, aborted]
+          description: |
+            The status of the run of the trace. A run is the work that the agent does to answer a message.
+
+            - `new`: The run did not start. The message of the trace waits for its run.
+            - `skipped`: The trace has no run and will not get one. The agent answered the message in the run of a later trace. Or the daemon stored the message and started no run for it.
+            - `running`: The run is in progress.
+            - `finished`: The run ended.
+            - `error`: The run ended because of an error.
+            - `aborted`: The run stopped before its end.
+
+            An event that the daemon writes to the trace after the end of the run does not change the status.
+        last_type: { type: string, description: The type of the last event. }
         preview: { type: string, description: The first user message of the trace, at most 120 characters; never page or tool text. }
         prompt_tokens: { type: integer, description: "What the trace's model calls used, each counted once (the Session totals' rule)." }
         completion_tokens: { type: integer }

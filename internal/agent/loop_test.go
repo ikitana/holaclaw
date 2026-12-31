@@ -157,6 +157,46 @@ func TestToolCallArgsAttrCapped(t *testing.T) {
 	}
 }
 
+// A run that fails after its tools were withdrawn ends as an error, not as
+// what withdrew them: the person gets the apology.
+func TestFailureAfterToolsWithdrawnIsAnError(t *testing.T) {
+	for name, tc := range map[string]struct {
+		maxSteps int
+		steps    []step
+		event    event.Type
+	}{
+		"step limit": {1, []step{
+			callStep(call("c1", "echo", `{"i":1}`)),
+		}, event.RunStepLimit},
+		"cut off twice": {0, []step{
+			{resp: &provider.Response{Finish: provider.FinishLength, ToolCalls: []provider.ToolCall{call("c1", "echo", `{`)}}},
+			{resp: &provider.Response{Finish: provider.FinishLength, ToolCalls: []provider.ToolCall{call("c2", "echo", `{`)}}},
+		}, event.ToolRejected},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newRig(t, append(tc.steps, step{err: providerError(provider.ErrTimeout)})...).
+				withTools(spec("echo", objectSchema))
+			g.r.Def.MaxSteps = tc.maxSteps
+
+			res, err := g.turn(context.Background())
+			if provider.KindOf(err) != provider.ErrTimeout || res.Stop != StopError {
+				t.Fatalf("err = %v, stop = %q, want the timeout and %q", err, res.Stop, StopError)
+			}
+			if len(lastReq(g).Tools) != 0 {
+				t.Fatal("the call that failed still had tools")
+			}
+			fin, ok := g.ev.first(event.RunFinished)
+			if !ok || g.ev.attrs(t, fin)["stop"] != string(StopError) {
+				t.Fatalf("run.finished = %+v, want stop %q", fin, StopError)
+			}
+			// What withdrew the tools is still in the trace.
+			if g.ev.count(tc.event) == 0 {
+				t.Errorf("no %s event", tc.event)
+			}
+		})
+	}
+}
+
 func TestStepLimitFinalAnswer(t *testing.T) {
 	g := newRig(t,
 		callStep(call("c1", "echo", `{"i":1}`)),

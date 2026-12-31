@@ -370,7 +370,7 @@ func (m *traceUI) tracesPaneView() string {
 func (m *traceUI) traceRowView(t gen.TraceSummary, w int) string {
 	s := m.styles
 	head := s.dim.Render(t.StartedAt.Local().Format("15:04:05"))
-	word, style := traceOutcome(deref(t.LastType), s)
+	word, style := traceOutcome(t.Status, s)
 	tail := s.dim.Render(fmt.Sprintf("%dev %dt %s", t.Events, t.ToolCalls, shortDur(t.EndedAt.Sub(t.StartedAt))))
 	if word != "" {
 		tail += " " + style.Render(word)
@@ -385,21 +385,19 @@ func (m *traceUI) traceRowView(t gen.TraceSummary, w int) string {
 	return memRow(w, head+" "+truncate(what, room), tail)
 }
 
-// traceOutcome is the word at the right end of a trace row: how the run
-// ended, or that it has not. A trace whose last event is not a terminal one
-// is still being written — the browser is often opened on a run in flight.
-func traceOutcome(last string, s tuiStyles) (string, lipgloss.Style) {
-	switch event.Type(last) {
-	case "":
-		return "", s.dim
-	case event.Reply, event.RunFinished:
-		return "reply", s.okText
-	case event.RunAborted:
-		return "abort", s.errText
-	case event.ModelError, event.ToolRejected, event.RunLoopDetected, event.RunStepLimit, event.ModelUsageLimit:
-		return "error", s.errText
+// traceOutcome is the word at the right end of a trace row: where its run
+// stands, as the daemon reports it. A daemon older than the status sends
+// none, and the row then says nothing rather than guessing.
+func traceOutcome(status gen.TraceSummaryStatus, s tuiStyles) (string, lipgloss.Style) {
+	switch status {
+	case gen.TraceSummaryStatusFinished:
+		return string(status), s.okText
+	case gen.TraceSummaryStatusError, gen.TraceSummaryStatusAborted:
+		return string(status), s.errText
+	case gen.TraceSummaryStatusRunning:
+		return string(status), lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
 	}
-	return "running", lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
+	return string(status), s.dim
 }
 
 // eventsPaneView draws the events with the chat's own delegate, so a line

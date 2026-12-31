@@ -614,23 +614,49 @@ func (m *Manager) beginTurn(ctx context.Context, id event.ID) (string, error) {
 
 // run1 builds the turn input and runs the loop.
 func (a *actor) run1(ctx context.Context, sess store.Session, traceID event.ID, msgs []event.Message, runner Turner) (agent.TurnResult, error) {
+	in, err := a.input(ctx, sess, traceID, msgs)
+	if err != nil {
+		a.unstarted(ctx, sess, traceID, err)
+		return agent.TurnResult{}, err
+	}
+	return runner.Turn(ctx, in)
+}
+
+// unstarted events the end of a turn that never reached the loop, which
+// events every other one: without it the trace would read as skipped. A turn
+// that a shutdown cut short is replayed, so it has not ended, and turn events
+// the one of a disabled identity.
+func (a *actor) unstarted(ctx context.Context, sess store.Session, traceID event.ID, err error) {
+	switch {
+	case a.wasAborted():
+		a.m.emit(ctx, event.New(event.RunAborted, traceID, sess.ID, "", map[string]any{"reason": "stopped"}))
+	case ctx.Err() != nil || errors.Is(err, ErrIdentityDisabled):
+	default:
+		a.m.emit(ctx, event.New(event.RunFinished, traceID, sess.ID, "", map[string]any{
+			"steps": 0, "stop": string(agent.StopError), "reason": "prepare",
+		}))
+	}
+}
+
+// input is what the loop runs a turn on.
+func (a *actor) input(ctx context.Context, sess store.Session, traceID event.ID, msgs []event.Message) (agent.TurnInput, error) {
 	m := a.m
 	var in agent.TurnInput
 	var err error
 	if m.d.Prepare != nil {
 		if in, err = m.d.Prepare(ctx, sess, msgs); err != nil {
-			return agent.TurnResult{}, fmt.Errorf("prepare: %w", err)
+			return agent.TurnInput{}, fmt.Errorf("prepare: %w", err)
 		}
 	}
 	// After un-pending, so the new user messages are part of the history, and
 	// after Prepare, which may persist derived media text on them.
 	hist, err := m.d.Store.ListMessages(ctx, sess.ID, sess.SummaryMsgID, 0)
 	if err != nil {
-		return agent.TurnResult{}, fmt.Errorf("history: %w", err)
+		return agent.TurnInput{}, fmt.Errorf("history: %w", err)
 	}
 	in.SessionID, in.TraceID, in.History = sess.ID, traceID, hist
 	in.Call.SessionID, in.Call.TraceID = sess.ID, traceID
-	return runner.Turn(ctx, in)
+	return in, nil
 }
 
 func (a *actor) wasAborted() bool {

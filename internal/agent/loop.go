@@ -333,12 +333,12 @@ func (r *Runner) Turn(ctx context.Context, in TurnInput) (TurnResult, error) {
 	st.run = runEv.SpanID
 
 	err := r.run(ctx, st)
-	if st.stop == "" {
-		if err != nil {
-			st.stop = StopError
-		} else {
-			st.stop = StopFinal
-		}
+	switch {
+	// A failure is how the turn ended, whatever took its tools away before.
+	case err != nil && st.stop != StopAborted:
+		st.stop = StopError
+	case st.stop == "":
+		st.stop = StopFinal
 	}
 	finAttrs := map[string]any{"steps": st.steps, "stop": string(st.stop)}
 	event.PutUsage(finAttrs, st.usage)
