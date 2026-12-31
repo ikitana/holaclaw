@@ -68,7 +68,7 @@ type TraceLister interface {
 
 // ListTraces summarises every trace of one session, newest first. It is one
 // grouped pass over the session's events (the events_session index covers the
-// lookup), one pass over its run events for the statuses and one over its
+// lookup), one pass over the run events of its traces for the statuses and one over its
 // user messages for the previews, rather than a query per trace: a busy
 // session holds thousands of events and a browser asks for this on every
 // keystroke that moves the cursor.
@@ -151,17 +151,19 @@ func (s *SQLite) ListTraces(ctx context.Context, sessionID event.ID) ([]TraceSum
 // traceRuns reads where the run of every trace of the session stands, off
 // the last run event of each: a turn replayed after a shutdown runs twice in
 // one trace, and the later run is the one that counts. A trace with no run
-// event is absent from the map. lastRun is the id of the session's last run
-// event, empty when it has none.
+// event is absent from the map. The run may be in another session: the reply
+// of a task run is delivered to a chat in the trace of that run. lastRun is
+// the id of the last run event of this session alone, empty when it has none.
 func (s *SQLite) traceRuns(ctx context.Context, sessionID event.ID) (runs map[event.ID]TraceStatus, lastRun event.ID, err error) {
 	// stop is read the way usageSums reads an attribute: an attrs object that
 	// is not JSON counts as not reported rather than failing the query.
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, trace_id, type,
+		SELECT id, session_id, trace_id, type,
 		       CASE WHEN json_valid(attrs) THEN
 		         CASE WHEN json_type(attrs, '$.stop') = 'text' THEN json_extract(attrs, '$.stop') END END
 		  FROM events
-		 WHERE session_id = ? AND type IN (?, ?, ?)
+		 WHERE trace_id IN (SELECT trace_id FROM events WHERE session_id = ? AND trace_id <> '')
+		   AND type IN (?, ?, ?)
 		 ORDER BY id`,
 		string(sessionID), string(event.RunStarted), string(event.RunFinished), string(event.RunAborted))
 	if err != nil {
@@ -171,13 +173,15 @@ func (s *SQLite) traceRuns(ctx context.Context, sessionID event.ID) (runs map[ev
 	runs = map[event.ID]TraceStatus{}
 	for rows.Next() {
 		var (
-			id, traceID, typ string
-			stop             sql.NullString
+			id, sess, traceID, typ string
+			stop                   sql.NullString
 		)
-		if err := rows.Scan(&id, &traceID, &typ, &stop); err != nil {
+		if err := rows.Scan(&id, &sess, &traceID, &typ, &stop); err != nil {
 			return nil, "", fmt.Errorf("store: trace runs: %w", err)
 		}
-		lastRun = event.ID(id)
+		if event.ID(sess) == sessionID {
+			lastRun = event.ID(id)
+		}
 		status := TraceFinished
 		switch {
 		case event.Type(typ) == event.RunStarted:

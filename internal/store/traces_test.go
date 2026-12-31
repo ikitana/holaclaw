@@ -363,3 +363,40 @@ func TestListTracesFollowsATurnReplayedAfterAShutdown(t *testing.T) {
 	}
 	check("replayed", TraceFinished)
 }
+
+// The reply of a task run is delivered to a chat in the trace of that run, so
+// the chat shows how the run ended. The run is not one of the chat's: a turn
+// the chat is preparing still waits for its own.
+func TestListTracesReadsTheRunOfATaskInItsChat(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	chat, task := mustSession(t, s, "chat"), mustSession(t, s, "task")
+
+	waiting := event.NewID()
+	mustSubmit(t, s, chat.ID, waiting, true)
+	if _, err := s.TakePending(ctx, chat.ID, false); err != nil {
+		t.Fatalf("take pending: %v", err)
+	}
+	if _, _, err := s.BeginTurn(ctx, chat.ID); err != nil {
+		t.Fatalf("begin turn: %v", err)
+	}
+
+	done, failed := event.NewID(), event.NewID()
+	for trace, stop := range map[event.ID]string{done: "final", failed: "error"} {
+		emitNow(t, s, task.ID, trace, event.RunStarted, nil)
+		emitNow(t, s, task.ID, trace, event.RunFinished, map[string]any{"stop": stop})
+		emitNow(t, s, chat.ID, trace, event.Reply, nil)
+	}
+
+	got := traceStatuses(t, s, chat.ID)
+	want := map[event.ID]TraceStatus{waiting: TraceNew, done: TraceFinished, failed: TraceError}
+	for id, status := range want {
+		if got[id] != status {
+			t.Errorf("trace %s is %q in the chat, want %q", id, got[id], status)
+		}
+	}
+	inTask := traceStatuses(t, s, task.ID)
+	if len(inTask) != 2 || inTask[done] != TraceFinished || inTask[failed] != TraceError {
+		t.Errorf("in the task's session: %v", inTask)
+	}
+}
