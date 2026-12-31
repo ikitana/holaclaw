@@ -473,7 +473,7 @@
     return from < 0 ? [] : next.messages.slice(from + 1);
   }
   // What came before a fence only names it, and the drawing does that already.
-  var names = /\s*(what changed:|the page now:|the page:|a page you have left, its first lines kept:|the first page, its first lines kept:)$/;
+  var names = /\s*(what changed:|the page now:|the page:|(?:a page you have left|the first page), its first lines kept:|(?:the page before it changed|the first page), only its first lines are kept:)$/;
   // What the loop says of the turns left is not part of a reply.
   var left = /(?:^|\n)turns left: ([^\n]*)$/;
   function turnsLeft(t) {

@@ -58,10 +58,10 @@ const (
 	stopFailed  = "a call before it failed"
 	stopNothing = "a call before it changed nothing"
 	stopPage    = "the page changed"
-	stopFront   = "the page put something in front of it"
-	stopPick    = "the box is waiting for a suggestion to be clicked"
-	stopUnseen  = "the page changed in this turn; look at it before you end the run"
-	stopLooked  = "a look before it answered: act on what it says"
+	stopFront   = "the page opened something in front, such as a dialog"
+	stopPick    = "the element is waiting for you to choose one of its suggestions"
+	stopUnseen  = "the page changed during this turn: check how it is now before you end the run"
+	stopLooked  = "the `look` tool has to be the last call of a turn: read its answer first, then decide what to do"
 )
 
 // maxFoldedNote is how much of what the model wrote in a turn its folded line
@@ -151,7 +151,7 @@ func historyBudget(m provider.Model, tools []provider.ToolSpec) int {
 	if m.Context <= 0 {
 		return historyTokens
 	}
-	fixed := moveReserve + tokens.Estimate(moveSystem)
+	fixed := moveReserve + tokens.Estimate(moveSystemLook)
 	for _, t := range tools {
 		fixed += tokens.Estimate(t.Name + t.Description + string(t.Parameters))
 	}
@@ -194,10 +194,10 @@ func (c *conv) learn(o proto.Observation) {
 
 // The run's own facts about itself, as the model is told them.
 const (
-	saysCircling    = "the browser says: you keep coming back to the same pages; try something different, or call `finish`."
-	saysMoreTurns   = "turns left: 1, and more after it while you keep getting somewhere"
+	saysCircling    = "the browser says: you keep coming back to the same pages. Try something different, or call the `finish` tool."
+	saysMoreTurns   = "turns left: 1. More will be added after it, because you are making progress."
 	saysLastTurn    = "turns left: 1. This is the last turn, call `finish` now and nothing else, with what you have."
-	saysFailedTwice = "the browser says: this element has failed twice; do not try it again."
+	saysFailedTwice = "the browser says: this element has failed twice. Do not try it again."
 )
 
 // pageStub is what a page left behind shrinks to. Page content: the caller
@@ -214,7 +214,7 @@ func (c *conv) messages() []provider.Message {
 	if c.first.gen == c.gen {
 		first += "the page:\n" + c.first.page
 	} else {
-		first += "the first page, its first lines kept:\n" + c.first.stub
+		first += "the first page, only its first lines are kept:\n" + c.first.stub
 	}
 	if len(c.folded) > 0 {
 		first += "\n\nearlier turns, one line per call:\n" + fencePage(strings.Join(c.folded, "\n"))
@@ -226,14 +226,14 @@ func (c *conv) messages() []provider.Message {
 			m := en.msg
 			if en.pageBound && en.boundGen != c.gen {
 				// What a find, read or look returned is the page's as it was.
-				m.Parts = textParts("dropped: the page has changed since this " + m.ToolName)
+				m.Parts = textParts("removed: the page has changed since you called the `" + m.ToolName + "` tool")
 			}
 			if en.page != "" {
 				text := m.Text()
 				if en.gen == c.gen {
 					text += "\n\nthe page now:\n" + en.page
 				} else {
-					text += "\n\na page you have left, its first lines kept:\n" + en.stub
+					text += "\n\nthe page before it changed, only its first lines are kept:\n" + en.stub
 				}
 				m.Parts = textParts(text)
 			}
@@ -492,7 +492,7 @@ func (e *Executor) moveCall(ctx context.Context, r *run, c *conv) (*provider.Res
 	cctx, cancel := context.WithTimeout(ctx, e.o.PlanTimeout)
 	defer cancel()
 	stream, err := prov.Chat(cctx, provider.Request{
-		Model: model, System: moveSystem, Messages: c.messages(), Tools: e.tools(),
+		Model: model, System: e.system(), Messages: c.messages(), Tools: e.tools(),
 		MaxTokens: moveReserve, Reasoning: provider.ReasoningLow,
 	})
 	var resp *provider.Response
@@ -615,7 +615,7 @@ func (e *Executor) call(ctx context.Context, r *run, c *conv, cur *proto.Observa
 // page to change, up to challengeWaits times, and the page has moved on when
 // its address or title is no longer the challenge's. Then the model is shown
 // it, and cleared is true. A challenge that wants an answer never moves on, and
-// the run goes on to blocked.
+// the run goes on to ask_person.
 func (e *Executor) challengeCleared(ctx context.Context, r *run, cur *proto.Observation, out *callOut) (bool, error) {
 	e.log(r).Info("browser: waiting for the challenge to clear by itself")
 	for range challengeWaits {

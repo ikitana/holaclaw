@@ -151,7 +151,7 @@ func TestLookIsDroppedOnceThePageChanges(t *testing.T) {
 	if got := toolResults(moves[2]); !strings.Contains(got[0], "greyed out") {
 		t.Errorf("the look was dropped on the same page: %q", got[0])
 	}
-	if got := toolResults(moves[3]); got[0] != "dropped: the page has changed since this look" {
+	if got := toolResults(moves[3]); got[0] != "removed: the page has changed since you called the `look` tool" {
 		t.Errorf("the first page's look: %q", got[0])
 	}
 }

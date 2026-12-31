@@ -43,34 +43,61 @@ var finishOutcomes = []string{finishDone, finishNotFound, finishStuck}
 // moveTools is the whole interface of the loop.
 var moveTools = []provider.ToolSpec{
 	toolSpec(string(MoveClick), "Click an element.", `{"ref":{"type":"string"}}`, "ref"),
-	toolSpec(string(MoveType), "Type text into a field, replacing what it holds; submit presses Enter after.",
-		`{"ref":{"type":"string"},"text":{"type":"string"},"submit":{"type":"boolean"}}`, "ref", "text"),
+	toolSpec(string(MoveType), "Type text into a field, replacing what it holds.",
+		`{"ref":{"type":"string"},"text":{"type":"string"},"submit":`+described("boolean", "Press Enter after typing.")+`}`, "ref", "text"),
 	toolSpec(string(MoveKey), "Press one key, on an element or on the page.",
 		`{"key":{"type":"string","enum":`+jsonList(moveKeys)+`},"ref":{"type":"string"}}`, "key"),
-	toolSpec(string(MoveSelect), "Choose an option in a list box by its text.",
-		`{"ref":{"type":"string"},"option":{"type":"string"}}`, "ref", "option"),
+	toolSpec(string(MoveSelect), "Choose an option in a list box. If the element is not a standard list box, it is clicked instead, "+
+		"so that you can pick the option from the page in your next turn.",
+		`{"ref":{"type":"string"},"option":`+described("string", "The text of the option, as shown on the page.")+`}`, "ref", "option"),
 	toolSpec(string(MoveScroll), "Scroll the page, or an element, down or up.",
 		`{"direction":{"type":"string","enum":["down","up"]},"ref":{"type":"string"}}`),
 	toolSpec(string(MoveBack), "Go back one page.", `{}`),
 	toolSpec(string(MoveWait), "Wait for the page to settle.", `{}`),
 	toolSpec(string(MoveNavigate), "Open an http or https address.", `{"url":{"type":"string"}}`, "url"),
-	toolSpec(toolFind, "Look for elements and text anywhere on the page, the ones it does not list included.",
-		`{"query":{"type":"string"}}`, "query"),
-	toolSpec(toolRead, "Read the page as text, 3 KB at a time, starting at from: 0, the top, when left out.",
-		`{"from":{"type":"integer","minimum":0}}`),
-	toolSpec(toolFinish, "End the run with the answer, complete or partial, written out in full.",
-		`{"outcome":{"type":"string","enum":`+jsonList(finishOutcomes)+`},"answer":{"type":"string"},"screenshot":{"type":"boolean"}}`, "outcome", "answer"),
-	toolSpec(toolAskPerson, "Ask a person to get past this page.",
-		`{"kind":{"type":"string","enum":["login","captcha","2fa"]}}`, "kind"),
+	toolSpec(toolFind, "Search the whole current page for text and elements. The page you are shown only has a shortlist of its elements "+
+		"and part of its text, so use this tool when what you need is not there. Each element found comes with its `ref`, "+
+		"which you can use in other tools, such as `click`. Each text match comes with its position. "+
+		"To read more text around it, call the `read` tool with that position as `from`.",
+		`{"query":`+described("string", "One or more words, written as they would appear on the page. Synonyms are not found. "+
+			"Results that match more of the words come first.")+`}`, "query"),
+	toolSpec(toolRead, "Read the full text of the current page, 3 KB at a time. Use it when the text you are shown is cut and you need the rest, "+
+		"or to read around a text match of the `find` tool. Each result says which part of the text it is, and the position to continue from.",
+		"{\"from\":{\"type\":\"integer\",\"minimum\":0,\"description\":\"The position to start reading from. Use one given by the `find` tool "+
+			"or by a previous `read` result. Without it, reading starts at the top of the page.\"}}"),
+	toolSpec(toolFinish, "End the run and give your answer. Call it when you have what the request asks for, or when you can't get any further. "+
+		"A partial answer is better than none.",
+		`{"outcome":`+described("string", "`done` when the request is carried out, or when what the pages show is enough to reach a conclusion. "+
+			"`not_found` when you looked and what the request asks for is not on the site. `stuck` when you cannot go on.", finishOutcomes...)+
+			`,"answer":`+described("string", "The answer, written out in full. If it is partial or a conclusion of yours, "+
+			"say what you saw and what you could not find or do. For `not_found`, say where you looked. For `stuck`, say what stopped you.")+
+			`,"screenshot":`+described("boolean", "Set it when the request asks for one, or when the answer is a chart, a map or a layout.")+`}`,
+		"outcome", "answer"),
+	toolSpec(toolAskPerson, "Ask a person to take over the browser when the page needs a sign-in, a captcha or a verification code. "+
+		"If they solve it, you continue from the page they leave.",
+		`{"kind":`+described("string", "`login` for a sign-in, `captcha` for a captcha or a \"not a robot\" check, `2fa` for a verification code.",
+			"login", "captcha", "2fa")+`}`, "kind"),
 }
 
 // lookTool is offered only to a run with a model that can look at a
 // screenshot (Executor.reader).
-var lookTool = toolSpec(toolLook, "Ask what the screen shows when the elements and the text don't say: "+
-	"an icon with no name, a chart, which tab looks selected, a label or a table in a picture. "+
-	"Pass the `ref` of an element to zoom in on it alone, for small print. You get a short answer in words, dropped once the page changes. "+
-	"The calls after it in the turn are not run.",
-	`{"question":{"type":"string"},"ref":{"type":"string"}}`, "question")
+var lookTool = toolSpec(toolLook, "Take a screenshot of the current page and ask a question about it. Use it for what the elements and the text "+
+	"can't tell you, such as a chart, an icon without a name or text inside an image. You get a short written answer, not the image. "+
+	"Call it last in your turn, because any calls after it are not run.",
+	`{"question":`+described("string", "What you want to know from the screenshot.")+
+		`,"ref":`+described("string", "An element to zoom in on. The screenshot then shows only that element, enlarged. Use it for small text or details.")+`}`,
+	"question")
+
+// described is the schema of an argument that needs more than its name: a
+// description, and the values it takes when they are a closed set.
+func described(kind, desc string, values ...string) string {
+	b, _ := json.Marshal(struct {
+		Type string   `json:"type"`
+		Desc string   `json:"description"`
+		Enum []string `json:"enum,omitempty"`
+	}{kind, desc, values}) // strings always marshal
+	return string(b)
+}
 
 // tools is the interface of one executor's loop: moveTools, and look when
 // there is a model to look with.
@@ -79,6 +106,14 @@ func (e *Executor) tools() []provider.ToolSpec {
 		return moveTools
 	}
 	return append(slices.Clone(moveTools), lookTool)
+}
+
+// system is the brief that goes with tools.
+func (e *Executor) system() string {
+	if _, _, ok := e.reader(); !ok {
+		return moveSystem
+	}
+	return moveSystemLook
 }
 
 func toolSpec(name, desc, props string, required ...string) provider.ToolSpec {

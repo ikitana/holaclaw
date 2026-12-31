@@ -94,7 +94,7 @@ func TestFindIsDroppedOnceThePageChanges(t *testing.T) {
 		t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
 	}
 	results := toolResults(r.chat.moveRequests()[2])
-	if results[0] != "dropped: the page has changed since this find" {
+	if results[0] != "removed: the page has changed since you called the `find` tool" {
 		t.Errorf("the first page's find: %q", results[0])
 	}
 	if !strings.HasPrefix(results[3], "found 1 element(s)") || !strings.Contains(results[3], "Widget 3000") {
@@ -240,7 +240,7 @@ func TestReadPagesThroughALongDocument(t *testing.T) {
 			t.Fatalf("read %d is not fenced: %q", i, s)
 		}
 		got.WriteString(strings.TrimSuffix(strings.TrimPrefix(body, pageOpen+"\n"), "\n"+pageClose))
-		want := fmt.Sprintf("bytes %d to %d of %d; `read` from %d goes on", i*readBytes, (i+1)*readBytes, len(md), (i+1)*readBytes)
+		want := fmt.Sprintf("text from position %d to %d of %d. To continue, call the `read` tool with `from` %d", i*readBytes, (i+1)*readBytes, len(md), (i+1)*readBytes)
 		if i < 2 && head != want {
 			t.Errorf("read %d: %q, want %q", i, head, want)
 		}
@@ -251,22 +251,22 @@ func TestReadPagesThroughALongDocument(t *testing.T) {
 	if !strings.HasSuffix(strings.SplitN(reads[2], ":\n", 2)[0], "; the page ends there") {
 		t.Errorf("the last read does not say it is the end: %q", firstLine(reads[2]))
 	}
-	if want := fmt.Sprintf("nothing to read from %d: the page's text is %d bytes", len(md), len(md)); reads[3] != want {
+	if want := fmt.Sprintf("nothing to read from position %d: the page's text ends at %d", len(md), len(md)); reads[3] != want {
 		t.Errorf("a read past the end: %q", reads[3])
 	}
-	if !strings.HasPrefix(reads[4], "bytes 0 to ") {
+	if !strings.HasPrefix(reads[4], "text from position 0 to ") {
 		t.Errorf("a read with no place did not start from the top: %q", firstLine(reads[4]))
 	}
 	all := toolResults(reqs[5])
 	newPage := all[len(all)-1]
-	if !strings.HasPrefix(newPage, "the page's text changed since it was last read, so this place may have moved; bytes 100 to ") {
+	if !strings.HasPrefix(newPage, "the page's text changed since it was last read, so this position may have moved; text from position 100 to ") {
 		t.Errorf("a place on a page that changed: %q", firstLine(newPage))
 	}
 	// A page is fetched once while it does not change.
 	if n := r.side.reads; n != 2 {
 		t.Errorf("the documents were fetched %d times, want 2", n)
 	}
-	if all[0] != "dropped: the page has changed since this read" {
+	if all[0] != "removed: the page has changed since you called the `read` tool" {
 		t.Errorf("a read of a page left behind is kept: %q", all[0])
 	}
 }
@@ -295,13 +295,13 @@ func TestReadStartsWhereFindSays(t *testing.T) {
 		t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
 	}
 	results := toolResults(r.chat.moveRequests()[3])
-	if want := fmt.Sprintf("[from %d] Returns within 30 days.", at); !strings.Contains(results[0], want) {
+	if want := fmt.Sprintf("[position %d] Returns within 30 days.", at); !strings.Contains(results[0], want) {
 		t.Errorf("find result %q, want %q in it", results[0], want)
 	}
 	if _, body, _ := strings.Cut(results[1], ":\n"); !strings.HasPrefix(body, pageOpen+"\nReturns within 30 days.") {
 		t.Errorf("read from the find's place: %q", results[1])
 	}
-	if results[2] != "failed: from is a place in the page's text, 0 or more" {
+	if results[2] != "failed: `from` is a position in the page's text, 0 or more" {
 		t.Errorf("a place below 0: %q", results[2])
 	}
 	if n := r.side.reads; n != 1 {
@@ -327,10 +327,10 @@ func TestReadDoesNotSplitMultiByteText(t *testing.T) {
 			t.Errorf("read %d split a character: %q", i, firstLine(s))
 		}
 	}
-	if first := firstLine(results[0]); !strings.HasPrefix(first, fmt.Sprintf("bytes 0 to %d of", readBytes-1)) {
+	if first := firstLine(results[0]); !strings.HasPrefix(first, fmt.Sprintf("text from position 0 to %d of", readBytes-1)) {
 		t.Errorf("the first read: %q", first)
 	}
-	if second := firstLine(results[1]); !strings.HasPrefix(second, fmt.Sprintf("bytes %d to ", readBytes-1)) {
+	if second := firstLine(results[1]); !strings.HasPrefix(second, fmt.Sprintf("text from position %d to ", readBytes-1)) {
 		t.Errorf("a place inside a character: %q", second)
 	}
 }
@@ -479,7 +479,7 @@ func TestAFailedLookupAfterAFindReadsThePageAgain(t *testing.T) {
 		t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
 	}
 	results := toolResults(r.chat.moveRequests()[3])
-	if results[0] != "dropped: the page has changed since this find" {
+	if results[0] != "removed: the page has changed since you called the `find` tool" {
 		t.Errorf("the find on the page that went on: %q", results[0])
 	}
 	if !strings.HasPrefix(results[1], "failed: r25 is not on the page any more") || !strings.Contains(results[1], "title: Results") {
@@ -528,7 +528,7 @@ func TestFindAndReadShareADocumentOnlyUntilAnAction(t *testing.T) {
 	if res := r.run(Task{}); res.Outcome != OutcomeDone {
 		t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
 	}
-	if first := toolResults(r.chat.moveRequests()[1])[0]; !strings.HasPrefix(first, "bytes 40 to ") {
+	if first := toolResults(r.chat.moveRequests()[1])[0]; !strings.HasPrefix(first, "text from position 40 to ") {
 		t.Errorf("the first read from a place: %q", firstLine(first))
 	}
 	if n := r.side.reads; n != 2 {
@@ -658,7 +658,7 @@ func TestFindShowsALongLineAroundItsMatch(t *testing.T) {
 		t.Fatalf("outcome %q / %q", res.Outcome, res.Notes)
 	}
 	results := toolResults(r.chat.moveRequests()[2])
-	want := fmt.Sprintf("[from %d] …%s", from, md[from:match])
+	want := fmt.Sprintf("[position %d] …%s", from, md[from:match])
 	if !strings.Contains(results[0], want) || !strings.Contains(results[0], "Returns within 30 days of delivery.") {
 		t.Errorf("find result %q, want the excerpt %q… around the match", results[0], want)
 	}

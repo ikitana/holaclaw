@@ -461,7 +461,7 @@ the call's result, such as "a banner covers the page: dismiss it first".
 **What the model remembers.** One conversation per run keeps everything the
 model did. Only the latest page is kept in full. A page it has left shrinks to
 its address, its title and the first 300 bytes of its text. The model is told
-to write down what it needs from a page before it leaves, and its own text
+to write down what it needs from a page before it changes, and its own text
 stays in the conversation. What `find`, `read` and `look` returned is dropped
 once the page changes.
 

@@ -112,7 +112,7 @@ func (e *Executor) find(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	c.learn(listed)
 	for _, h := range lineHits {
 		start, text := excerpt(c.md[h.at:h.end], words)
-		fmt.Fprintf(&lines, "  [from %d] %s\n", h.at+start, text)
+		fmt.Fprintf(&lines, "  [position %d] %s\n", h.at+start, text)
 	}
 	n, l := len(elHits), len(lineHits)
 	cut := ""
@@ -128,7 +128,7 @@ func (e *Executor) find(ctx context.Context, r *run, c *conv, cur *proto.Observa
 		body += "elements:\n" + els.String()
 	}
 	if l > 0 {
-		body += "text, each line with the place `read` starts it from:\n" + lines.String()
+		body += "text matches, each with its position:\n" + lines.String()
 	}
 	out.text = fmt.Sprintf("found %d element(s) and %d line(s) of text%s:\n", n, l, cut) + fencePage(body)
 	return out, nil
@@ -138,7 +138,7 @@ func (e *Executor) find(ctx context.Context, r *run, c *conv, cur *proto.Observa
 // where it started and stopped, so the model picks the next place itself.
 func (e *Executor) readPage(ctx context.Context, r *run, c *conv, cur *proto.Observation, from int, out callOut) (callOut, error) {
 	if from < 0 {
-		out.text, out.stop = "failed: from is a place in the page's text, 0 or more", stopFailed
+		out.text, out.stop = "failed: `from` is a position in the page's text, 0 or more", stopFailed
 		return out, nil
 	}
 	prev, read := c.md, c.mdURL != ""
@@ -149,7 +149,7 @@ func (e *Executor) readPage(ctx context.Context, r *run, c *conv, cur *proto.Obs
 	// A place given on a page whose text changed since may have moved with it.
 	moved := ""
 	if from > 0 && read && c.md != prev {
-		moved = "the page's text changed since it was last read, so this place may have moved; "
+		moved = "the page's text changed since it was last read, so this position may have moved; "
 	}
 	out.pageBound = true
 	size := len(c.md)
@@ -158,7 +158,7 @@ func (e *Executor) readPage(ctx context.Context, r *run, c *conv, cur *proto.Obs
 		out.text = "the page has no text to read"
 		return out, nil
 	case from >= size:
-		out.text = fmt.Sprintf("nothing to read from %d: the page's text is %d bytes", from, size)
+		out.text = fmt.Sprintf("nothing to read from position %d: the page's text ends at %d", from, size)
 		return out, nil
 	}
 	// A place inside a character starts at the character.
@@ -169,9 +169,9 @@ func (e *Executor) readPage(ctx context.Context, r *run, c *conv, cur *proto.Obs
 	for to < size && to > from && !utf8.RuneStart(c.md[to]) {
 		to--
 	}
-	head := moved + fmt.Sprintf("bytes %d to %d of %d", from, to, size)
+	head := moved + fmt.Sprintf("text from position %d to %d of %d", from, to, size)
 	if to < size {
-		head += fmt.Sprintf("; `read` from %d goes on", to)
+		head += fmt.Sprintf(". To continue, call the `read` tool with `from` %d", to)
 	} else {
 		head += "; " + pageEnd(c.mdCut)
 	}
