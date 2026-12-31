@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -764,5 +765,125 @@ func TestCarriedOut(t *testing.T) {
 	}
 	if got, want := carriedOut(Move{Action: MoveType, Submit: true}, true), "the text was typed and Enter was pressed"; got != want {
 		t.Errorf("a type with Enter: %q, want %q", got, want)
+	}
+}
+
+// links is n links, Link 1 to Link n.
+func links(n int) []proto.Candidate {
+	var out []proto.Candidate
+	for i := 1; i <= n; i++ {
+		out = append(out, candidate(fmt.Sprintf("r%d", i), "link", fmt.Sprintf("Link %d", i)))
+	}
+	return out
+}
+
+// TestALongerListIsNotAChange: the read after a click lists more of the page
+// than the one before it, and only what is new there appeared.
+func TestALongerListIsNotAChange(t *testing.T) {
+	all := links(60)
+	short := proto.Observation{Candidates: all[:25], Total: 60}
+	long := proto.Observation{Candidates: all, Total: 60}
+	if d := diffOf(short, long); !d.Nothing || len(d.Added) != 0 {
+		t.Errorf("a longer list of the same page: nothing %t, added %q", d.Nothing, d.Added)
+	}
+	if d := diffOf(long, short); !d.Nothing || len(d.Removed) != 0 {
+		t.Errorf("a shorter list of the same page: nothing %t, removed %q", d.Nothing, d.Removed)
+	}
+	day := candidate("d1", "button", "17")
+	day.New = true
+	opened := proto.Observation{Candidates: append(slices.Clone(all), day), Total: 61}
+	if d := diffOf(short, opened); d.Nothing || len(d.Added) != 1 {
+		t.Errorf("a new element past the shorter list: nothing %t, added %q", d.Nothing, d.Added)
+	}
+	// A page listed whole has no more elements to list: what comes is new.
+	few := proto.Observation{Candidates: all[:25], Total: 25}
+	if d := diffOf(few, long); len(d.Added) != 35 {
+		t.Errorf("a page that grew: %d added, want 35", len(d.Added))
+	}
+}
+
+// TestWhatWasNewIsNotAChange: what a step put on the page is listed first on
+// the read after it and in its place on the next, where elements that were
+// there all along take its room. None of that is the next step's doing.
+func TestWhatWasNewIsNotAChange(t *testing.T) {
+	all := links(60)
+	fresh := slices.Clone(all[40:50])
+	for i := range fresh {
+		fresh[i].New = true
+	}
+	before := proto.Observation{Candidates: append(fresh, all[:15]...), Total: 60}
+	if d := diffOf(before, proto.Observation{Candidates: all, Total: 60}); !d.Nothing || len(d.Added) != 0 {
+		t.Errorf("nothing %t, added %q", d.Nothing, d.Added)
+	}
+	// Another address marks nothing new, and all of its page is.
+	if d := diffOf(before, proto.Observation{URL: "https://b.example/", Candidates: all, Total: 60}); len(d.Added) != 35 {
+		t.Errorf("a new address: %d added, want 35", len(d.Added))
+	}
+}
+
+// TestASortedListIsAChange: elements the last step put on the page hide nothing
+// when the page sorts the rest, or sorts them.
+func TestASortedListIsAChange(t *testing.T) {
+	rows := links(30)
+	rows[0].New, rows[1].New = true, true
+	before := proto.Observation{Candidates: rows, Total: 60}
+	sorted := func(from, to int) proto.Observation {
+		c := links(30)
+		slices.Reverse(c[from:to])
+		return proto.Observation{Candidates: c, Total: 60}
+	}
+	if d := diffOf(before, sorted(2, 30)); d.Nothing {
+		t.Error("the other rows were sorted, and nothing changed")
+	}
+	if d := diffOf(before, sorted(0, 2)); d.Nothing {
+		t.Error("the new rows were sorted, and nothing changed")
+	}
+	// Two that look the same, one of them new, are back in place either way.
+	a, b := candidate("a", "button", "Add"), candidate("b", "link", "Milk")
+	fresh := a
+	fresh.New = true
+	was := []proto.Candidate{fresh, a, b}
+	for _, now := range [][]proto.Candidate{{a, a, b}, {a, b, a}} {
+		if d := diffOf(proto.Observation{Candidates: was}, proto.Observation{Candidates: now}); !d.Nothing {
+			t.Errorf("the new one is back in its place: %+v", d)
+		}
+	}
+}
+
+// TestARenamedElementIsBothNames: on a page whose list was cut, a button that
+// changed its name was not left out of the list: the model is told what it is
+// called now.
+func TestARenamedElementIsBothNames(t *testing.T) {
+	before := proto.Observation{Candidates: links(25), Total: 60}
+	after := proto.Observation{Candidates: links(60), Total: 60}
+	before.Candidates[3].Name, after.Candidates[3].Name = "Add to cart", "In cart"
+	d := diffOf(before, after)
+	if d.Nothing || !slices.Equal(d.Added, []string{`link "In cart"`}) || !slices.Equal(d.Removed, []string{`link "Add to cart"`}) {
+		t.Errorf("nothing %t, added %q, removed %q", d.Nothing, d.Added, d.Removed)
+	}
+}
+
+// TestWhatACutListLeavesOutDidNotGoAway: a list of the same page that starts
+// further down, or a shorter one that no longer puts what was new first, leaves
+// elements out that are all still there. The page's count says when one did go.
+func TestWhatACutListLeavesOutDidNotGoAway(t *testing.T) {
+	all := links(120)
+	obs := func(cands []proto.Candidate, total int) proto.Observation {
+		return proto.Observation{Candidates: cands, Total: total}
+	}
+	wide := slices.Concat(all[80:100], all[:44])
+	for i := range 20 {
+		wide[i].New = true
+	}
+	for name, tc := range map[string]struct{ before, after proto.Observation }{
+		"the window moved":           {obs(all[:25], 60), obs(all[5:30], 60)},
+		"a wide read, then a narrow": {obs(wide, 120), obs(all[:25], 120)},
+	} {
+		if d := diffOf(tc.before, tc.after); !d.Nothing || len(d.Removed) != 0 {
+			t.Errorf("%s: nothing %t, removed %q", name, d.Nothing, d.Removed)
+		}
+	}
+	if d := diffOf(obs(all[:25], 60), obs(all[1:26], 59)); d.Nothing || !slices.Equal(d.Removed, []string{`link "Link 1"`}) {
+		t.Errorf("an element went away: nothing %t, removed %q", d.Nothing, d.Removed)
 	}
 }

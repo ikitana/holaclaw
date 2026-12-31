@@ -153,6 +153,12 @@ func carried(after, next proto.Observation) proto.Observation {
 		}
 	}
 	next.Alerts = alerts
+	return keepNew(after, next)
+}
+
+// keepNew is next with what an earlier read after the same move marked new:
+// the sidecar says it once.
+func keepNew(after, next proto.Observation) proto.Observation {
 	fresh := map[string]bool{}
 	for _, c := range after.Candidates {
 		if c.New {

@@ -159,6 +159,7 @@ type diff struct {
 // observation, so they are no use for it.
 func diffOf(before, after proto.Observation) diff {
 	d := diff{}
+	before.Candidates, after.Candidates = stillListed(before, after), arrivedOn(before, after)
 	if before.URL != after.URL {
 		d.URLFrom, d.URLTo = before.URL, after.URL
 	}
@@ -211,8 +212,106 @@ func diffOf(before, after proto.Observation) diff {
 	// cut one is a window that moves with the element acted on, and two
 	// windows of the same page differ though nothing changed.
 	d.Text = !before.Truncated && !after.Truncated && before.Text != after.Text
+	if backInPlace(before.Candidates, after.Candidates) {
+		before.Candidates = after.Candidates
+	}
 	d.Nothing = fingerprintOf(before) == fingerprintOf(after) && !d.Text
 	return d
+}
+
+// cut reports whether a page may have had more elements than its shortlist
+// holds. A list shorter than the smallest cap left nothing out. Total counts the
+// whole page, so a longer list of a modal counts as cut even when it is whole.
+func cut(o proto.Observation) bool {
+	return len(o.Candidates) >= proto.DefaultMaxCandidates && o.Total > len(o.Candidates)
+}
+
+// arrivedOn is after's shortlist without what cannot be told from an element
+// that was on the page all along: when before's list was cut, one it does not
+// have and the sidecar does not mark new was left out of it. One it has under
+// the same ref was not: the page renamed it. On a new address nothing is
+// marked, and all of the list counts.
+func arrivedOn(before, after proto.Observation) []proto.Candidate {
+	if before.URL != after.URL || !cut(before) {
+		return after.Candidates
+	}
+	left := marksOf(before.Candidates)
+	out := make([]proto.Candidate, 0, len(after.Candidates))
+	for _, c := range after.Candidates {
+		k := elementKey(c)
+		if _, had := candidateByRef(before.Candidates, c.Ref); c.New || had || left[k] > 0 {
+			out = append(out, c)
+			left[k]--
+		}
+	}
+	return out
+}
+
+// stillListed is before's shortlist without what after's left out: when that
+// one is cut, an element it does not have did not have to go away. The page's
+// own count tells whether any did. When one did there is no telling which, and
+// only what is past the end of a shorter list is taken to be there still.
+func stillListed(before, after proto.Observation) []proto.Candidate {
+	if !cut(after) {
+		return before.Candidates
+	}
+	n := len(after.Candidates)
+	if before.URL == after.URL && after.Total >= before.Total+countNew(after.Candidates) {
+		n = 0
+	} else if len(before.Candidates) <= n {
+		return before.Candidates
+	}
+	left := marksOf(after.Candidates)
+	out := make([]proto.Candidate, 0, len(before.Candidates))
+	for i, c := range before.Candidates {
+		k := elementKey(c)
+		// One that after has under the same ref was renamed, not left out.
+		if _, has := candidateByRef(after.Candidates, c.Ref); i < n || has || left[k] > 0 {
+			out = append(out, c)
+			left[k]--
+		}
+	}
+	return out
+}
+
+// marksOf counts the elements of a shortlist by role and name.
+func marksOf(cands []proto.Candidate) map[string]int {
+	out := make(map[string]int, len(cands))
+	for _, c := range cands {
+		out[elementKey(c)]++
+	}
+	return out
+}
+
+// backInPlace reports whether after is before with nothing changed but the place
+// of its new elements: they are listed first on the read that finds them, and
+// among the others on the next. The new ones and the rest each keep their own
+// order, so a list the page sorted is not one.
+func backInPlace(before, after []proto.Candidate) bool {
+	if len(before) != len(after) {
+		return false
+	}
+	var fresh, rest []string
+	for _, c := range before {
+		if c.New {
+			fresh = append(fresh, candidateMark(c))
+		} else {
+			rest = append(rest, candidateMark(c))
+		}
+	}
+	// fits[i] says the first i of fresh and the others of rest make up after as
+	// far as it was read. Elements can look the same, so every split is kept.
+	fits := make([]bool, len(fresh)+1)
+	fits[0] = true
+	for n, c := range after {
+		mark := candidateMark(c)
+		for i := len(fresh); i >= 0; i-- {
+			j := n - i // how many of rest came before this one
+			fits[i] = fits[i] && j >= 0 && j < len(rest) && rest[j] == mark ||
+				i > 0 && fits[i-1] && fresh[i-1] == mark
+		}
+	}
+	return fits[len(fresh)]
 }
 
 // countNew is how many of a shortlist the sidecar says were not on the
@@ -830,6 +929,9 @@ func (e *Executor) settle(ctx context.Context, r *run, obs proto.Observation, ar
 	if err != nil {
 		return proto.Observation{}, err
 	}
+	if next.URL == obs.URL {
+		next = keepNew(obs, next)
+	}
 	return next, nil
 }
 
@@ -873,8 +975,13 @@ func (e *Executor) waitQuiet(ctx context.Context, r *run, until proto.WaitUntil,
 // finish before it is handed to the model: a half-rendered page is where a
 // move is chosen from controls that are about to move.
 func (e *Executor) observe(ctx context.Context, r *run, around string, max int) (proto.Observation, error) {
+	var last proto.Observation
 	for waits := 0; ; waits++ {
 		obs, err := e.observeOnce(ctx, r, nil, around, max)
+		if waits > 0 && last.URL == obs.URL {
+			obs = keepNew(last, obs)
+		}
+		last = obs
 		if err != nil || !obs.Loading || waits == maxLoadWaits {
 			return obs, err
 		}

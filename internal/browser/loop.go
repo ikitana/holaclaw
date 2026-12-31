@@ -864,7 +864,7 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 				if err != nil {
 					return out, err
 				}
-				after = next
+				after = keepNew(after, next)
 				fx = effectsOf(m, wasRef, was, after, opened)
 			}
 		}
