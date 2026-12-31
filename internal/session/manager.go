@@ -22,6 +22,16 @@ type Turner interface {
 
 var _ Turner = (*agent.Runner)(nil)
 
+// Compactor is a Turner that shortens the history after a turn that left it
+// over its mark (agent.TurnResult.NeedsCompaction). The daemon's runner
+// satisfies it.
+type Compactor interface {
+	// CompactAfter is given the input of the turn that asked for it. It runs
+	// once the reply is delivered and the session is no longer busy, and a
+	// failure is its own to report.
+	CompactAfter(ctx context.Context, in agent.TurnInput)
+}
+
 // ErrShutdown is returned by Submit after Shutdown.
 var ErrShutdown = errors.New("session: manager shut down")
 
@@ -197,8 +207,8 @@ func (m *Manager) wake(sess store.Session) (*actor, error) {
 	return a, nil
 }
 
-// Abort cancels the running turn of a session. Pending messages are kept and
-// run as the next turn.
+// Abort cancels the running turn of a session, or the compaction that
+// follows it. Pending messages are kept and run as the next turn.
 func (m *Manager) Abort(sessionID event.ID) bool {
 	m.mu.Lock()
 	a := m.actors[sessionID]
@@ -210,8 +220,9 @@ func (m *Manager) Abort(sessionID event.ID) bool {
 }
 
 // Stop cancels the running turn of a session, as Abort does, and waits for it
-// to end: when it returns, nothing of that turn is still running. A session
-// with no running turn has nothing to wait for.
+// to end: when it returns, nothing of that turn is still running, the
+// compaction that follows it included. A session with no running turn has
+// nothing to wait for.
 func (m *Manager) Stop(ctx context.Context, sessionID event.ID) error {
 	m.mu.Lock()
 	a := m.actors[sessionID]
@@ -335,11 +346,13 @@ type actor struct {
 
 	mu sync.Mutex
 
+	// running is true until the turn's reply is delivered. cancel and done
+	// outlive it by the compaction that follows the turn: done is closed when
+	// that has ended too.
 	running bool
 	aborted bool
 	cancel  context.CancelFunc
-	// done is closed when the running turn has ended.
-	done chan struct{}
+	done    chan struct{}
 	// owner and senders are the running turn's once it has taken its input;
 	// AbortIdentity matches on them.
 	owner   event.ID
@@ -367,7 +380,7 @@ func (a *actor) abort() bool {
 
 // abortLocked is abort for a caller that holds a.mu.
 func (a *actor) abortLocked() bool {
-	if !a.running || a.cancel == nil {
+	if a.cancel == nil {
 		return false
 	}
 	a.aborted = true
@@ -489,11 +502,11 @@ func (a *actor) coalesce() {
 }
 
 // turn runs one turn if the mailbox holds anything, and reports whether it
-// did: lane slot, turn ownership, history, the loop, delivery. A failure never
-// kills the actor.
+// did. A turn that left the history over its mark is followed by its
+// compaction. The reply is out by then and the session is no longer busy, but
+// the actor is: the next message waits for the compaction.
 func (a *actor) turn() bool {
-	m := a.m
-	ctx, cancel := context.WithCancel(m.ctx)
+	ctx, cancel := context.WithCancel(a.m.ctx)
 	done := make(chan struct{})
 	a.mu.Lock()
 	a.running, a.aborted, a.cancel, a.done = true, false, cancel, done
@@ -506,16 +519,38 @@ func (a *actor) turn() bool {
 		close(done)
 	}()
 
+	ran, compact := a.answer(ctx)
+	if compact == nil {
+		return ran
+	}
+	a.mu.Lock()
+	a.running, a.owner, a.senders = false, "", nil
+	a.mu.Unlock()
+	defer func() {
+		if r := recover(); r != nil {
+			a.m.log.Error("session: compaction panicked", "session", a.id, "panic", r)
+		}
+	}()
+	compact(ctx)
+	return ran
+}
+
+// answer is the turn itself: lane slot, turn ownership, history, the loop,
+// delivery. It reports whether a turn ran, and returns the compaction the
+// turn asked for, if any. A failure never kills the actor.
+func (a *actor) answer(ctx context.Context) (bool, func(context.Context)) {
+	m := a.m
+
 	// Re-read the session row: compaction may have moved SummaryMsgID.
 	sess, err := m.d.Store.GetSession(ctx, a.id)
 	if err != nil {
 		m.log.Error("session: load session", "session", a.id, "error", err)
-		return false
+		return false, nil
 	}
 	release, err := m.acquire(ctx, m.providerOf(sess), LaneOf(sess))
 	if err != nil {
 		m.log.Info("session: turn cancelled while queued", "session", sess.ID)
-		return false
+		return false, nil
 	}
 	defer release()
 
@@ -523,12 +558,12 @@ func (a *actor) turn() bool {
 	// messages stay pending and a restart replays them.
 	if m.d.Runner == nil {
 		m.log.Error("session: no runner configured", "session", sess.ID)
-		return false
+		return false, nil
 	}
 	runner, err := m.d.Runner(sess)
 	if err != nil {
 		m.log.Error("session: build runner", "session", sess.ID, "error", err)
-		return false
+		return false, nil
 	}
 	// In a room each mention is its own request: the turn ends at the first
 	// one, and the next mention gets its own turn and its own reply.
@@ -536,13 +571,13 @@ func (a *actor) turn() bool {
 	msgs, err := m.d.Store.TakePending(ctx, sess.ID, perMention)
 	if err != nil {
 		m.log.Error("session: take pending", "session", sess.ID, "error", err)
-		return false
+		return false, nil
 	}
 	if len(msgs) == 0 {
-		return false
+		return false, nil
 	}
 	if msgs = a.post(ctx, sess, msgs); len(msgs) == 0 {
-		return true
+		return true, nil
 	}
 	a.mu.Lock()
 	a.owner, a.senders = sess.UserID, Senders(sess.UserID, msgs)
@@ -557,7 +592,7 @@ func (a *actor) turn() bool {
 		// The input was already taken from the mailbox: put it back, or a
 		// transient store error would silently drop the message.
 		a.repend(ctx, sess.ID, msgs)
-		return true
+		return true, nil
 	}
 	defer func() {
 		if err := m.d.Store.EndTurn(context.WithoutCancel(ctx), sess.ID, token); err != nil {
@@ -571,7 +606,7 @@ func (a *actor) turn() bool {
 		}
 	}()
 
-	res, err := a.run1(ctx, sess, traceID, msgs, runner)
+	res, in, err := a.run1(ctx, sess, traceID, msgs, runner)
 	switch {
 	case a.wasAborted() || errors.Is(ctx.Err(), context.Canceled) || res.Stop == agent.StopAborted:
 		// An aborted turn delivers nothing. When it was the shutdown — not the
@@ -595,7 +630,11 @@ func (a *actor) turn() bool {
 	case res.Reply.ID != "":
 		a.deliver(ctx, sess, traceID, res.Reply)
 	}
-	return true
+	c, ok := runner.(Compactor)
+	if !ok || err != nil || !res.NeedsCompaction || ctx.Err() != nil {
+		return true, nil
+	}
+	return true, func(ctx context.Context) { c.CompactAfter(ctx, in) }
 }
 
 // beginTurn claims the session, healing once if a crash left the row claimed.
@@ -612,14 +651,15 @@ func (m *Manager) beginTurn(ctx context.Context, id event.ID) (string, error) {
 	return token, err
 }
 
-// run1 builds the turn input and runs the loop.
-func (a *actor) run1(ctx context.Context, sess store.Session, traceID event.ID, msgs []event.Message, runner Turner) (agent.TurnResult, error) {
+// run1 builds the turn input and runs the loop. It returns the input too.
+func (a *actor) run1(ctx context.Context, sess store.Session, traceID event.ID, msgs []event.Message, runner Turner) (agent.TurnResult, agent.TurnInput, error) {
 	in, err := a.input(ctx, sess, traceID, msgs)
 	if err != nil {
 		a.unstarted(ctx, sess, traceID, err)
-		return agent.TurnResult{}, err
+		return agent.TurnResult{}, in, err
 	}
-	return runner.Turn(ctx, in)
+	res, err := runner.Turn(ctx, in)
+	return res, in, err
 }
 
 // unstarted events the end of a turn that never reached the loop, which
