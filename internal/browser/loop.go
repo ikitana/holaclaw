@@ -196,7 +196,7 @@ func (c *conv) learn(o proto.Observation) {
 const (
 	saysCircling    = "the browser says: you keep coming back to the same pages; try something different, or call `finish`."
 	saysMoreTurns   = "turns left: 1, and more after it while you keep getting somewhere"
-	saysLastTurn    = "turns left: 1. This is the last one: call `finish` with what you have."
+	saysLastTurn    = "turns left: 1. This is the last turn, call `finish` now and nothing else, with what you have."
 	saysFailedTwice = "the browser says: this element has failed twice; do not try it again."
 )
 

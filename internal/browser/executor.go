@@ -287,7 +287,10 @@ func (e *Executor) extends(r *run) bool {
 }
 
 // turnsLeft is what the model is told before each turn of how many it still
-// has, the coming one included.
+// has, the coming one included. A run that would get no more as things stand is
+// told to finish, though a step that gets somewhere still extends the budget: an
+// answer now is worth more than a last try, and a model told of the way out
+// would act only to earn turns.
 func (e *Executor) turnsLeft(r *run) string {
 	left := r.moveBudget - r.moveCalls
 	switch {

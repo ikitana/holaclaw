@@ -482,9 +482,11 @@ whenever it runs out while the last progress is no more than two turns back,
 up to 25. Progress is a fact about the page, never the model's account of
 itself: an address never visited, an alert or invalid mark gone after a step,
 a field holding something new, a box ticked or unticked, a suggestion taken,
-or a file saved. Before each turn the model is told how many are left, and on
-the last one that it has to call `finish`. A run that spends its budget all the
-same ends `failed` and says where it stopped.
+or a file saved. Before each turn the model is told how many turns are left.
+When only one is left and there is no recent progress, it is told to call
+`finish`. If that turn makes progress instead, the run still gets more. If a run
+uses all its turns without calling `finish`, it ends `failed` and says where it
+stopped.
 
 ## 5. The answer
 

@@ -1675,7 +1675,7 @@ func TestAScreenThatShowsNothingSaysSo(t *testing.T) {
 
 // TestTheModelIsToldItsTurnsLeft: every turn ends with how many are left, and
 // what was said before stays as it was. The last one is said to be the last
-// only when no more would be added.
+// only when no more would be added as things stand.
 func TestTheModelIsToldItsTurnsLeft(t *testing.T) {
 	told := func(req provider.Request) []string {
 		var out []string
@@ -1718,6 +1718,38 @@ func TestTheModelIsToldItsTurnsLeft(t *testing.T) {
 		want := []string{"turns left: 2", saysMoreTurns, saysLastTurn}
 		if got := told(r.chat.moveRequests()[2]); !slices.Equal(got, want) {
 			t.Errorf("told %q, want %q", got, want)
+		}
+	})
+	// Told to finish, the model clicks, and the click gets somewhere: the run
+	// goes on.
+	t.Run("getting somewhere on the last one", func(t *testing.T) {
+		r := newRig(t, func(o *Options) { o.MaxMoveCalls = 3 })
+		r.searchSite()
+		find := calls(call(t, "find", map[string]any{"query": "robudo"}))
+		r.chat.turns = []fakeTurn{find, find, calls(clickOn(t, "r2")), calls(doneWith(t, "12 EUR"))}
+
+		if res := r.run(Task{}); res.Outcome != OutcomeDone || res.Answer != "12 EUR" {
+			t.Fatalf("got %q / %q", res.Outcome, res.Notes)
+		}
+		want := []string{"turns left: 3", "turns left: 2", saysLastTurn, "turns left: 5"}
+		if got := told(r.chat.moveRequests()[3]); !slices.Equal(got, want) {
+			t.Errorf("told %q, want %q", got, want)
+		}
+	})
+	// A finish behind a click that changed the page is not run, and at the
+	// ceiling no turn is left to call it again: the line asks for it alone.
+	t.Run("a click and finish on the last one", func(t *testing.T) {
+		r := newRig(t, func(o *Options) { o.MaxMoveCalls, o.MoveCallCeiling = 1, 1 })
+		r.searchSite()
+		r.chat.turns = []fakeTurn{calls(clickOn(t, "r2"), doneWith(t, "12 EUR"))}
+
+		res := r.run(Task{})
+		if res.Outcome != OutcomeFailed || res.Answer != "" || !strings.HasPrefix(res.Notes, "ran out of moves: ended at \"Results\"") {
+			t.Fatalf("got %q / %q / %q", res.Outcome, res.Answer, res.Notes)
+		}
+		got := told(r.chat.moveRequests()[0])
+		if !slices.Equal(got, []string{saysLastTurn}) || !strings.Contains(got[0], "`finish` now and nothing else") {
+			t.Errorf("told %q", got)
 		}
 	})
 }
