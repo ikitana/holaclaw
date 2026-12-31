@@ -909,7 +909,7 @@ func observer(t *testing.T) func(snap any, url string) proto.Observation {
 			t.Fatalf("collect: %v", err)
 		}
 		all, _ = at.remember("T1", url, all, said)
-		nameRefs(all, 1)
+		nameRefs(all, 1, nil)
 		var obs proto.Observation
 		assemble(&obs, all, []*pageStruct{st}, proto.ObserveRequest{MaxCandidates: proto.MaxCandidates})
 		return obs

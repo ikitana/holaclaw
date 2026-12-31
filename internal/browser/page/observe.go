@@ -165,6 +165,7 @@ func (e *Engine) observe(ctx context.Context, s *session, req proto.ObserveReque
 	var structs []*pageStruct
 	var text strings.Builder
 	var said []alert
+	docs := make(map[string]string, len(sessions))
 	anchorAt, cutShort := -1, false
 	for fi, sid := range sessions {
 		want := budget
@@ -175,12 +176,17 @@ func (e *Engine) observe(ctx context.Context, s *session, req proto.ObserveReque
 		if haveAnchor && anchorRef.session == sid {
 			anchorNode = anchorRef.backend
 		}
+		doc := at.documentOf(ctx, sid)
 		part, txt, says, st, err := at.collect(ctx, sid, want, anchorNode)
 		if err != nil {
 			if sid == t.sessionID {
 				return proto.Observation{}, err
 			}
 			continue // a frame that went away mid-observation
+		}
+		// A frame that navigated while it was read is of no one document.
+		if doc != "" && at.documentOf(ctx, sid) == doc {
+			docs[sid] = doc
 		}
 		for i := range part {
 			part[i].ref.tab = t.targetID
@@ -212,15 +218,17 @@ func (e *Engine) observe(ctx context.Context, s *session, req proto.ObserveReque
 	// Refs are handed out in document order over every candidate, so the
 	// seventh interactive element of the page is the seventh whether or not it
 	// is shortlisted — and every ref carries the number of the observation
-	// that minted it.
+	// that minted it. An element keeps its ref for as long as its document
+	// stands: a read ranked by a find's words does not take the refs of the
+	// page away from the model that holds them.
 	//
 	// The generation is what makes a stale ref stale. Without it the names are
-	// positional and the map is replaced wholesale, so "r9" exists in the next
-	// observation too and resolves to whatever is ninth *now*: open a select
-	// and twenty options enter document order, and a queued move meant for the
-	// search button silently clicks an option instead. A ref that names an
-	// observation that has been superseded cannot be found at all, which is
-	// the error the executor already knows how to recover from.
+	// positional, so "r9" exists in the next observation too and resolves to
+	// whatever is ninth *now*: open a select and twenty options enter document
+	// order, and a queued move meant for the search button silently clicks an
+	// option instead. A name is minted once and only ever means the one
+	// element: when that is gone the ref cannot be found at all, which is the
+	// error the executor already knows how to recover from.
 	at.mu.Lock()
 	at.gen++
 	gen := at.gen
@@ -240,8 +248,9 @@ func (e *Engine) observe(ctx context.Context, s *session, req proto.ObserveReque
 		}
 	}
 
-	refs, desc := nameRefs(all, gen)
 	at.mu.Lock()
+	refs, desc := nameRefs(all, gen, at.named.in(docs))
+	at.named.add(docs, all)
 	at.refs = refs
 	at.refDesc = desc
 	at.mu.Unlock()
@@ -377,19 +386,65 @@ func announce(found []alert, before map[nodeKey]string) ([]string, map[nodeKey]s
 	return out, now
 }
 
-// nameRefs hands every candidate the ref it is known by until the next
-// observation, and returns the two maps a later action resolves one through:
-// the element itself, and how the observation described it.
-func nameRefs(all []candidate, gen uint64) (map[string]elemRef, map[string]string) {
+// nameRefs hands every candidate its ref, the one had holds for it or a new
+// one, and returns the two maps a later action resolves one through: the
+// element itself, and how the observation described it.
+func nameRefs(all []candidate, gen uint64, had map[nodeKey]string) (map[string]elemRef, map[string]string) {
 	refs := make(map[string]elemRef, len(all))
 	desc := make(map[string]string, len(all))
 	for i := range all {
-		all[i].c.Ref = refName(gen, i+1)
+		ref, ok := had[nodeKey{all[i].ref.session, all[i].ref.backend}]
+		if !ok {
+			ref = refName(gen, i+1)
+		}
+		all[i].c.Ref = ref
 		all[i].order = i
-		refs[all[i].c.Ref] = all[i].ref
-		desc[all[i].c.Ref] = all[i].c.Role + " " + strconv.Quote(all[i].c.Name)
+		refs[ref] = all[i].ref
+		desc[ref] = all[i].c.Role + " " + strconv.Quote(all[i].c.Name)
 	}
 	return refs, desc
+}
+
+// named is the ref each element was given, for as long as its document
+// stands. Node ids start over with a new document, so the names of one that is
+// gone are dropped with it.
+type named struct {
+	docs map[string]string // session → its document
+	refs map[nodeKey]string
+}
+
+// in forgets the names of every document not among docs, and returns the rest.
+func (n *named) in(docs map[string]string) map[nodeKey]string {
+	for k := range n.refs {
+		if doc := docs[k.session]; doc == "" || doc != n.docs[k.session] {
+			delete(n.refs, k)
+		}
+	}
+	return n.refs
+}
+
+// add books the names of an observation of docs. An element of a frame with no
+// document to go by is named afresh every time.
+func (n *named) add(docs map[string]string, all []candidate) {
+	n.docs = docs
+	if n.refs == nil {
+		n.refs = make(map[nodeKey]string, len(all))
+	}
+	for i := range all {
+		if ref := all[i].ref; docs[ref.session] != "" {
+			n.refs[nodeKey{ref.session, ref.backend}] = all[i].c.Ref
+		}
+	}
+}
+
+// documentOf is the document a session shows, "" when the browser does not
+// say.
+func (a *attachment) documentOf(ctx context.Context, sessionID string) string {
+	tree, err := a.conn.Session(sessionID).GetFrameTree(ctx)
+	if err != nil {
+		return ""
+	}
+	return tree.Frame.LoaderID
 }
 
 // assemble is the half of an observation that can only be decided once every

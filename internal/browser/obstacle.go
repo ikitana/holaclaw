@@ -69,8 +69,8 @@ func (e *Executor) obstacle(ctx context.Context, r *run, m Move, target proto.Ca
 	if _, err := e.waitQuiet(ctx, r, proto.WaitChange, obstacleWait); err != nil {
 		return after, checked{}, nil // the run is over; the caller's ctx check ends it
 	}
-	// Refs are minted afresh with every read: the element is found on after
-	// by role and name, and read around by the ref after gave it.
+	// An element the page drew again has a new ref: it is found on after by
+	// role and name, and read around by the ref after gave it.
 	around := ""
 	if c, ok := sameElement(after.Candidates, target); ok && target.Ref != "" {
 		around = c.Ref

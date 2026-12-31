@@ -440,8 +440,8 @@ func chunks(s string, n int) []string {
 
 func isRuneStart(b byte) bool { return b&0xC0 != 0x80 }
 
-// resolve turns an opaque ref into the node of the last observation. A ref
-// from an older observation is stale by construction: the map is replaced.
+// resolve turns an opaque ref into its node, when the last observation found
+// it. The ref of an element that was not there is stale: the map is replaced.
 func (a *attachment) resolve(ref string) (elemRef, error) {
 	if ref == "" {
 		return elemRef{}, errf(proto.ErrBadAction, "ref")

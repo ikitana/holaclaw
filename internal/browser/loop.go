@@ -425,8 +425,8 @@ func (e *Executor) loop(ctx context.Context, r *run) (Result, error) {
 		}
 		e.emit(ctx, r, event.BrowserMove, ev)
 		// The page is shown again when it changed, and when the refs the
-		// model holds are not the page's any more: the sidecar mints new ones
-		// with every observation, and a ref it cannot match by name is one
+		// model holds are not the page's any more: an element the page drew
+		// again has a new one, and a ref that cannot be matched by name is one
 		// the model can only replace from a fresh page. The page shown is the
 		// latest read no hints ranked: a find's read gave the model its refs
 		// in the find's result, and its order is the find's, not the page's.
@@ -1101,11 +1101,13 @@ func renderSuggestions(opts []proto.Candidate) string {
 }
 
 // resolve finds the element a ref named on the page as it is now: the same
-// ref when it is still current, else the one element of that role and name,
-// looked for on the page as it is and then on a fresh observation ranked by
-// its name. Only a ref the model was shown is looked for: one of a read it was
-// never shown, a find's elements it did not list, is not. "" and why, in fixed
-// words around the ref, when there is none or more than one.
+// ref when the element is still there, on the latest read or on a fresh one
+// ranked by its name, else the one element of that role and name on the fresh
+// one. Another element of that name on the latest read is not taken for it
+// before the page is read again. Only a ref the model was shown is looked for:
+// one of a read it was never shown, a find's elements it did not list, is not.
+// "" and why, in fixed words around the ref, when there is none or more than
+// one.
 func (e *Executor) resolve(ctx context.Context, r *run, c *conv, cur *proto.Observation, ref string) (string, string, error) {
 	want, ok := c.known[ref]
 	if !ok {
@@ -1114,17 +1116,23 @@ func (e *Executor) resolve(ctx context.Context, r *run, c *conv, cur *proto.Obse
 	if _, ok := candidateByRef(cur.Candidates, ref); ok {
 		return ref, "", nil
 	}
+	most := 0
 	if c.ambiguous[ref] {
-		return "", oneLine(ref, 40) + " is not on the page any more, and it was one of several elements of the same name: use a ref from the latest page", nil
+		// Only its own ref tells it from the others, so all of them have to
+		// be on the list.
+		most = proto.MaxCandidates
 	}
-	if hit, ok := sameElement(cur.Candidates, want); ok {
-		return hit.Ref, "", nil
-	}
-	next, err := e.observeOnce(ctx, r, hintsOf(want.Name), "", 0)
+	next, err := e.observeOnce(ctx, r, hintsOf(want.Name), "", most)
 	if err != nil {
 		return "", "", err
 	}
 	*cur = next
+	if _, ok := candidateByRef(next.Candidates, ref); ok {
+		return ref, "", nil
+	}
+	if c.ambiguous[ref] {
+		return "", oneLine(ref, 40) + " is not on the page any more, and it was one of several elements of the same name: use a ref from the latest page", nil
+	}
 	if hit, ok := sameElement(next.Candidates, want); ok {
 		return hit.Ref, "", nil
 	}

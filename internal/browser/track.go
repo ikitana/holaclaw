@@ -107,8 +107,8 @@ func (t *track) circling() bool {
 }
 
 // elementKey is what identifies an element across observations: its role and
-// its accessible name, the same pair a stale ref is found again by. Refs are
-// per observation and are no use for it.
+// its accessible name, the same pair a stale ref is found again by. A ref
+// lasts only as long as its document and is no use for it.
 func elementKey(c proto.Candidate) string {
 	return strings.ToLower(strings.TrimSpace(c.Role)) + "\x00" + c.Name
 }

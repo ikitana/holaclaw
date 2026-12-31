@@ -74,8 +74,9 @@ type waitAttrs struct {
 
 // fingerprint is the page as the loop sees it: where the browser is, what the
 // page calls itself, and a hash of the shortlist's role, name and value tuples
-// — refs are per observation, the elements behind them are not. Everything in
-// it is page-derived, so it is compared and never rendered or emitted.
+// — a ref lasts only as long as its document, and a page loaded again is the
+// same page. Everything in it is page-derived, so it is compared and never
+// rendered or emitted.
 type fingerprint struct {
 	url, title string
 	cands      uint64
@@ -155,8 +156,8 @@ type diff struct {
 	Nothing bool
 }
 
-// diffOf compares two observations by role, name and value. Refs are per
-// observation, so they are no use for it.
+// diffOf compares two observations by role, name and value: a ref lasts only
+// as long as the document, and a move may lead to another.
 func diffOf(before, after proto.Observation) diff {
 	d := diff{}
 	before.Candidates, after.Candidates = stillListed(before, after), arrivedOn(before, after)
