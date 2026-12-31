@@ -7,13 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"holaclaw/internal/api"
 	"holaclaw/internal/approval"
 	"holaclaw/internal/event"
 	"holaclaw/internal/store"
 )
-
-var _ api.TaskBackend = (*Service)(nil)
 
 // clock is the injectable time source: no test ever sleeps.
 type clock struct {

@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"context"
+	"errors"
 
+	"holaclaw/internal/api"
 	"holaclaw/internal/api/gen"
 	"holaclaw/internal/event"
 	"holaclaw/internal/store"
@@ -49,7 +51,8 @@ func (t toolTasks) ListFromTool(ctx context.Context, c tool.Call) ([]tools.TaskI
 	}
 	out := make([]tools.TaskInfo, 0, len(list))
 	for _, tk := range list {
-		i := tools.TaskInfo{ID: string(tk.ID), Name: tk.Name, Prompt: tk.Prompt, Cron: tk.Schedule.Cron}
+		i := tools.TaskInfo{ID: string(tk.ID), Name: tk.Name, Prompt: tk.Prompt, Cron: tk.Schedule.Cron,
+			Paused: tk.Status == task.StatusPaused}
 		if tk.NextRun != nil {
 			i.Next = *tk.NextRun
 		}
@@ -58,11 +61,34 @@ func (t toolTasks) ListFromTool(ctx context.Context, c tool.Call) ([]tools.TaskI
 	return out, nil
 }
 
-// taskBackend is the read-only view of the tasks the API serves.
+// taskBackend is the task service as the API sees it.
 type taskBackend struct{ s *task.Service }
 
 func (t taskBackend) ListTasks(ctx context.Context) ([]gen.Task, error) { return t.s.ListTasks(ctx) }
 
 func (t taskBackend) GetTask(ctx context.Context, id string) (gen.Task, error) {
 	return t.s.GetTask(ctx, id)
+}
+
+func (t taskBackend) PauseTask(ctx context.Context, id string) error {
+	err := t.s.PauseTask(ctx, id)
+	switch {
+	case errors.Is(err, task.ErrOneShot):
+		return api.ErrTaskOneShot
+	case errors.Is(err, task.ErrNotActive):
+		return api.ErrTaskNotActive
+	}
+	return err
+}
+
+func (t taskBackend) ResumeTask(ctx context.Context, id string) error {
+	err := t.s.ResumeTask(ctx, id)
+	if errors.Is(err, task.ErrNotPaused) {
+		return api.ErrTaskNotPaused
+	}
+	return err
+}
+
+func (t taskBackend) DeleteTask(ctx context.Context, id string) error {
+	return t.s.DeleteTask(ctx, id)
 }

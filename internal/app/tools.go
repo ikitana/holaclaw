@@ -181,11 +181,25 @@ func (l lazyTasks) ListFromTool(ctx context.Context, c tool.Call) ([]tools.TaskI
 	return l.a.Tasks.ListFromTool(ctx, c)
 }
 
-func (l lazyTasks) CancelFromTool(ctx context.Context, c tool.Call, id string) error {
+func (l lazyTasks) PauseFromTool(ctx context.Context, c tool.Call, id string) error {
 	if l.a.Tasks == nil {
 		return errors.New("tasks need the daemon: start it with `holaclaw run`")
 	}
-	return l.a.Tasks.CancelFromTool(ctx, c, id)
+	return l.a.Tasks.PauseFromTool(ctx, c, id)
+}
+
+func (l lazyTasks) ResumeFromTool(ctx context.Context, c tool.Call, id string) error {
+	if l.a.Tasks == nil {
+		return errors.New("tasks need the daemon: start it with `holaclaw run`")
+	}
+	return l.a.Tasks.ResumeFromTool(ctx, c, id)
+}
+
+func (l lazyTasks) DeleteFromTool(ctx context.Context, c tool.Call, id string) error {
+	if l.a.Tasks == nil {
+		return errors.New("tasks need the daemon: start it with `holaclaw run`")
+	}
+	return l.a.Tasks.DeleteFromTool(ctx, c, id)
 }
 
 // lazyAttachments forwards the attachment tools to the daemon, which decides

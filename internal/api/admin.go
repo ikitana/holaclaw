@@ -789,6 +789,52 @@ func (h *handlers) GetTask(w http.ResponseWriter, r *http.Request, id gen.Id) {
 	writeJSON(w, http.StatusOK, t)
 }
 
+func (h *handlers) PauseTask(w http.ResponseWriter, r *http.Request, id gen.Id) {
+	if h.b.Tasks == nil {
+		notImplemented(w, "tasks")
+		return
+	}
+	err := h.b.Tasks.PauseTask(r.Context(), id)
+	switch {
+	case errors.Is(err, ErrTaskOneShot), errors.Is(err, ErrTaskNotActive):
+		writeError(w, http.StatusConflict, CodeConflict, err.Error())
+		return
+	case err != nil:
+		h.b.fail(w, "pause task", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handlers) ResumeTask(w http.ResponseWriter, r *http.Request, id gen.Id) {
+	if h.b.Tasks == nil {
+		notImplemented(w, "tasks")
+		return
+	}
+	err := h.b.Tasks.ResumeTask(r.Context(), id)
+	switch {
+	case errors.Is(err, ErrTaskNotPaused):
+		writeError(w, http.StatusConflict, CodeConflict, err.Error())
+		return
+	case err != nil:
+		h.b.fail(w, "resume task", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handlers) DeleteTask(w http.ResponseWriter, r *http.Request, id gen.Id) {
+	if h.b.Tasks == nil {
+		notImplemented(w, "tasks")
+		return
+	}
+	if err := h.b.Tasks.DeleteTask(r.Context(), id); err != nil {
+		h.b.fail(w, "delete task", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // --- channels -----------------------------------------------------------------
 
 func (h *handlers) ListChannels(w http.ResponseWriter, _ *http.Request) {

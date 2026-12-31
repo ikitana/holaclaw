@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -441,4 +442,86 @@ func realVersions(t *testing.T) []int {
 func latestReal(t *testing.T) int {
 	v := realVersions(t)
 	return v[len(v)-1]
+}
+
+// 0006 rebuilds tasks: every row written before it keeps every column, and a
+// task can be paused after it.
+func TestMigrateTaskPaused(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	old := fstest.MapFS{}
+	for _, name := range []string{"0001_schema.sql", "0002_approval_guard.sql", "0003_approval_requesters.sql",
+		"0004_approval_steps.sql", "0005_session_archived.sql"} {
+		b, err := fs.ReadFile(MigrationsFS(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old[name] = &fstest.MapFile{Data: b}
+	}
+	s5, err := Open(ctx, dir, WithMigrations(old))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every column has a value of its own, so a swapped pair shows.
+	for _, status := range []string{"active", "done", "failed", "cancelled"} {
+		if _, err := s5.DB().Exec(`INSERT INTO tasks (id, agent, name, prompt, schedule_kind, cron, at, delivery_kind, delivery,
+			missed, max_steps, status, next_run, last_run, last_trace_id, parent_trace, created_by, created_at)
+			VALUES (?1, 'main', 'digest', 'summarise', 'cron', '0 9 * * *', 1, 'session', '{"kind":"session"}',
+			'run_once', 2, ?1, 3, 4, 'tr1', 'tr2', 'u1', 5)`, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := dumpTasks(t, s5)
+	if err := s5.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if after := dumpTasks(t, s); len(before) != 4 || !reflect.DeepEqual(after, before) {
+		t.Fatalf("tasks after the migration = %v, want %v", after, before)
+	}
+	if _, err := s.DB().Exec(`UPDATE tasks SET status = 'paused' WHERE id = 'active'`); err != nil {
+		t.Fatalf("pause a migrated task: %v", err)
+	}
+	var idx int
+	if err := s.DB().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'tasks_due'`).Scan(&idx); err != nil || idx != 1 {
+		t.Fatalf("tasks_due index: %d, %v", idx, err)
+	}
+}
+
+// dumpTasks is every task row, column by column name.
+func dumpTasks(t *testing.T, s *SQLite) []map[string]any {
+	t.Helper()
+	rows, err := s.DB().Query(`SELECT * FROM tasks ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	cols, err := rows.Columns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []map[string]any
+	for rows.Next() {
+		vals, ptrs := make([]any, len(cols)), make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			t.Fatal(err)
+		}
+		row := map[string]any{}
+		for i, c := range cols {
+			row[c] = vals[i]
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

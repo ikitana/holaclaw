@@ -12,26 +12,32 @@ import (
 	"holaclaw/internal/tool"
 )
 
-// Tasks schedules, lists and cancels detached runs. internal/task implements
-// it; the narrow shape keeps this package free of the task service.
+// Tasks schedules, lists, pauses, resumes and deletes detached runs.
+// internal/task implements it; the narrow shape keeps this package free of the
+// task service.
 //
 // Everything that decides who the task acts for — the agent, the delivery
 // target, the user — is read from the Call, not from these arguments, and a
 // task carries no grants: inside its runs every `ask` decision is a deny
 // (docs/security.md). The model supplies a label, a prompt and a time; an
-// empty cron and a zero time mean "run it now". To cancel it supplies the
-// task id, and the Call says whose tasks it may list and cancel.
+// empty cron and a zero time mean "run it now". To pause, resume
+// or delete it supplies the task id, and the Call says whose tasks it may act
+// on and list.
 type Tasks interface {
 	CreateFromTool(ctx context.Context, c tool.Call, name, prompt, cron string, at time.Time) (id string, next time.Time, err error)
 	ListFromTool(ctx context.Context, c tool.Call) ([]TaskInfo, error)
-	CancelFromTool(ctx context.Context, c tool.Call, id string) error
+	PauseFromTool(ctx context.Context, c tool.Call, id string) error
+	ResumeFromTool(ctx context.Context, c tool.Call, id string) error
+	DeleteFromTool(ctx context.Context, c tool.Call, id string) error
 }
 
-// TaskInfo is what task.list tells the model about one active task. Cron is
-// empty for a task that runs once, and Next is zero when no run is armed.
+// TaskInfo is what task.list tells the model about one active or paused task.
+// Cron is empty for a task that runs once, and Next is zero when no run is
+// armed, as in a paused task.
 type TaskInfo struct {
 	ID, Name, Prompt, Cron string
 	Next                   time.Time
+	Paused                 bool
 }
 
 // maxInMinutes bounds the convenience form at a year, the same as the service.
@@ -41,12 +47,34 @@ const maxInMinutes = 365 * 24 * 60
 // tell the tasks apart.
 const maxListedPrompt = 80
 
-// RegisterTask adds task.create, task.list and task.cancel.
+// RegisterTask adds task.create, task.list, task.pause, task.resume and
+// task.delete.
 func RegisterTask(r *tool.Registry, s Tasks) error {
 	if s == nil {
 		return errors.New("tools: RegisterTask needs a task service")
 	}
-	for _, t := range []tool.Tool{&taskCreate{tasks: s}, &taskList{tasks: s}, &taskCancel{tasks: s}} {
+	for _, t := range []tool.Tool{
+		&taskCreate{tasks: s}, &taskList{tasks: s},
+		&taskAction{
+			name: "task.pause", done: "paused", do: s.PauseFromTool,
+			description: "Pause a recurring task that you scheduled. " +
+				"The task does not run until you use task.resume. " +
+				"You cannot pause a task that runs one time. " +
+				"To stop that task, use task.delete. ",
+		},
+		&taskAction{
+			name: "task.resume", done: "resumed", do: s.ResumeFromTool,
+			description: "Resume a paused task that you scheduled. " +
+				"The task runs again at its next scheduled time. " +
+				"It does not do the runs that it missed during the pause. ",
+		},
+		&taskAction{
+			name: "task.delete", done: "deleted", do: s.DeleteFromTool,
+			description: "Delete a task that you scheduled. " +
+				"The task does not run again, and you cannot restore it. " +
+				"To stop a recurring task for some time, use task.pause. ",
+		},
+	} {
 		if err := r.Register(t); err != nil {
 			return err
 		}
@@ -155,9 +183,10 @@ type taskList struct{ tasks Tasks }
 func (*taskList) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
 		Name: "task.list",
-		Description: "List the active tasks that you scheduled. " +
+		Description: "List the active and paused tasks that you scheduled. " +
 			"Each line shows the id, the next run and the start of the prompt of one task. " +
-			"If the task has a name or a cron expression, the line shows them also.",
+			"If the task has a name or a cron expression, the line shows them also. " +
+			"The line of a paused task shows the word paused and no next run.",
 		Parameters: object{}.raw(),
 	}
 }
@@ -170,7 +199,7 @@ func (t *taskList) Run(ctx context.Context, c tool.Call) (tool.Result, error) {
 		return errf("task.list: %v", err), nil
 	}
 	if len(list) == 0 {
-		return tool.Result{Text: "no active tasks"}, nil
+		return tool.Result{Text: "no active or paused tasks"}, nil
 	}
 	var b strings.Builder
 	for _, i := range list {
@@ -180,6 +209,9 @@ func (t *taskList) Run(ctx context.Context, c tool.Call) (tool.Result, error) {
 		}
 		if i.Cron != "" {
 			b.WriteString(" cron " + i.Cron)
+		}
+		if i.Paused {
+			b.WriteString(" paused")
 		}
 		if !i.Next.IsZero() {
 			b.WriteString(" next run " + i.Next.In(time.Local).Format(time.RFC3339))
@@ -203,12 +235,21 @@ func listedPrompt(p string) string {
 	return p[:cut] + "…"
 }
 
-type taskCancel struct{ tasks Tasks }
+// taskAction is a tool that takes the id of one task and does one thing to it:
+// task.pause, task.resume or task.delete.
+type taskAction struct {
+	name string
+	// description ends where the text about the id starts.
+	description string
+	// done is the action in the result: "paused task <id>".
+	done string
+	do   func(ctx context.Context, c tool.Call, id string) error
+}
 
-func (*taskCancel) Spec() provider.ToolSpec {
+func (t *taskAction) Spec() provider.ToolSpec {
 	return provider.ToolSpec{
-		Name: "task.cancel",
-		Description: "Cancel a task that you scheduled. " +
+		Name: t.name,
+		Description: t.description +
 			"id is the id of the task. " +
 			"task.create and task.list show this id.",
 		Parameters: object{
@@ -218,17 +259,17 @@ func (*taskCancel) Spec() provider.ToolSpec {
 	}
 }
 
-func (*taskCancel) Risk() tool.Risk { return tool.RiskWrite }
+func (*taskAction) Risk() tool.Risk { return tool.RiskWrite }
 
-func (t *taskCancel) Run(ctx context.Context, c tool.Call) (tool.Result, error) {
+func (t *taskAction) Run(ctx context.Context, c tool.Call) (tool.Result, error) {
 	var a struct {
 		ID string `json:"id"`
 	}
 	if err := decodeArgs(c.Args, &a); err != nil {
-		return errf("task.cancel: arguments must be a JSON object: %v", err), nil
+		return errf("%s: arguments must be a JSON object: %v", t.name, err), nil
 	}
-	if err := t.tasks.CancelFromTool(ctx, c, a.ID); err != nil {
-		return errf("task.cancel: %v", err), nil
+	if err := t.do(ctx, c, a.ID); err != nil {
+		return errf("%s: %v", t.name, err), nil
 	}
-	return tool.Result{Text: "cancelled task " + strings.TrimSpace(a.ID)}, nil
+	return tool.Result{Text: t.done + " task " + strings.TrimSpace(a.ID)}, nil
 }

@@ -675,6 +675,48 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Task' } } } }
         default: { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [tasks]
+      operationId: deleteTask
+      x-scope: admin
+      description: |
+        Deletes any user's task, in any status. An active task never runs
+        again, and its grants are revoked. The task's session and the events
+        of its past runs stay, so their traces stay readable. A run already
+        going is not aborted: it finishes and delivers nothing.
+      responses:
+        '204': { description: Deleted }
+        '404': { $ref: '#/components/responses/Error', description: "No task has the id." }
+        default: { $ref: '#/components/responses/Error' }
+  /tasks/{id}/pause:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    post:
+      tags: [tasks]
+      operationId: pauseTask
+      x-scope: admin
+      description: |
+        Pauses any user's active recurring task: it does not run until it is
+        resumed, and it keeps its grants. A run already going is not aborted.
+        A task that runs once can't be paused, only deleted.
+      responses:
+        '204': { description: Paused }
+        '404': { $ref: '#/components/responses/Error', description: "No task has the id." }
+        '409': { $ref: '#/components/responses/Error', description: "The task is not active, or it runs once." }
+        default: { $ref: '#/components/responses/Error' }
+  /tasks/{id}/resume:
+    parameters: [{ $ref: '#/components/parameters/id' }]
+    post:
+      tags: [tasks]
+      operationId: resumeTask
+      x-scope: admin
+      description: |
+        Resumes any user's paused task: it runs again at its next occurrence
+        from now. The occurrences that passed during the pause are not run.
+      responses:
+        '204': { description: Resumed }
+        '404': { $ref: '#/components/responses/Error', description: "No task has the id." }
+        '409': { $ref: '#/components/responses/Error', description: "The task is not paused." }
+        default: { $ref: '#/components/responses/Error' }
 
   /channels:
     get:
@@ -2006,7 +2048,7 @@ components:
         delivery: { type: object, additionalProperties: true }
         grants: { type: array, items: { type: string } }
         missed: { type: string }
-        status: { type: string, enum: [active, done, failed, cancelled] }
+        status: { type: string, enum: [active, paused, done, failed, cancelled] }
         next_run: { type: string, format: date-time }
         last_run: { type: string, format: date-time }
         last_trace_id: { type: string }

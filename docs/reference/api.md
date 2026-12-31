@@ -88,7 +88,10 @@ Generated from `api/openapi.yaml`. Every operation below declares an
 | POST | `/skills/{id}/revert` | `revertSkill` | admin | Makes an earlier version of a live agent skill the current one. The |
 | GET | `/status` | `getStatus` | client |  |
 | GET | `/tasks` | `listTasks` | admin |  |
+| DELETE | `/tasks/{id}` | `deleteTask` | admin | Deletes any user's task, in any status. An active task never runs |
 | GET | `/tasks/{id}` | `getTask` | admin |  |
+| POST | `/tasks/{id}/pause` | `pauseTask` | admin | Pauses any user's active recurring task: it does not run until it is |
+| POST | `/tasks/{id}/resume` | `resumeTask` | admin | Resumes any user's paused task: it runs again at its next occurrence |
 | GET | `/tokens` | `listTokens` | admin | Active tokens, oldest first; `all=true` adds the revoked ones, which |
 | POST | `/tokens` | `createToken` | admin | Mints a token: on a new `holaclaw` binding of `user_id`, named after |
 | DELETE | `/tokens/{id}` | `revokeToken` | admin | Revokes a token and records who did. The row is kept, and its binding |
