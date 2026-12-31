@@ -434,6 +434,9 @@ inside the fence:
 - the suggestion the browser picked for a box, or the suggestions to click;
 - that Enter was held back in a box that offers a list;
 - the files it saved, by name;
+- the elements that show another picture now. After a click, a picture that
+  changed is enough for the click to have worked, unless it is behind an open
+  dialog;
 - that a dialog is still open, after every step somewhere else on the page and
   every Escape that didn't close it;
 - that nothing on the page changed at all. A `wait`, a `scroll` or a `key`
@@ -498,11 +501,11 @@ whenever it runs out while the last progress is no more than two turns back,
 up to 25. Progress is a fact about the page, never the model's account of
 itself: an address never visited, an alert or invalid mark gone after a step,
 a field holding something new, a box ticked or unticked, a suggestion taken,
-or a file saved. Before each turn the model is told how many turns are left.
-When only one is left and there is no recent progress, it is told to call
-`finish`. If that turn makes progress instead, the run still gets more. If a run
-uses all its turns without calling `finish`, it ends `failed` and says where it
-stopped.
+a file saved, or a click that brought up a picture the run hadn't seen. Before
+each turn the model is told how many turns are left. When only one is left and
+there is no recent progress, it is told to call `finish`. If that turn makes
+progress instead, the run still gets more. If a run uses all its turns without
+calling `finish`, it ends `failed` and says where it stopped.
 
 ## 5. The answer
 

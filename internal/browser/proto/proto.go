@@ -203,6 +203,10 @@ type Candidate struct {
 	In string `json:"in,omitempty"`
 	// InDialog says the element is part of a dialog the page has open.
 	InDialog bool `json:"in_dialog,omitempty"`
+	// Picture stands for the images the element shows: another value is
+	// another picture. "" when it shows none. A picture drawn on a canvas or
+	// set as a background is not one of them.
+	Picture string `json:"picture,omitempty"`
 	// Description is the element's accessible description (aria-describedby,
 	// title): the page's own sentence about how the element works, when it
 	// wrote one — "use the arrow keys to change the date". Capped at

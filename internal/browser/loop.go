@@ -914,6 +914,12 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 
 	d := diffOf(was, after)
 	target, _ := candidateByRef(before.Candidates, ref)
+	r.track.pictured(was)
+	// A picture that changed is what a click did, unless a dialog lies between
+	// the two: then the page behind it is changing by itself.
+	pictured := func() bool {
+		return m.Action == MoveClick && len(d.Pictures) > 0 && (target.InDialog || !dialogInView(was))
+	}
 	// A step that changed nothing failed, except a wait, a scroll or a key,
 	// which may only move the view or the focus, a click that saved a file,
 	// and characters typed into a secret field, whose value is never read
@@ -926,13 +932,15 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	quiet := m.Action == MoveWait || m.Action == MoveScroll || m.Action == MoveKey ||
 		m.Action == MoveSelect && !clickedOpen
 	nothing := func() bool {
-		return clicked && d.Nothing || d.Nothing && len(res.Downloads) == 0 && !quiet && !secret
+		return clicked && d.Nothing || d.Nothing && !pictured() && len(res.Downloads) == 0 && !quiet && !secret
 	}
 	// A field holding something new or a box ticked is a form getting filled
 	// in, and a file saved is what a download was for: all of them are
-	// progress.
+	// progress. So is a picture the run had not seen, for a click that opened
+	// it.
+	newPicture := pictured() && r.track.pictured(after)
 	progressed := func() bool {
-		return r.track.cleared(d) || len(d.Changed) > 0 || len(d.Toggled) > 0 || len(res.Downloads) > 0
+		return newPicture || r.track.cleared(d) || len(d.Changed) > 0 || len(d.Toggled) > 0 || len(res.Downloads) > 0
 	}
 	// A move that got the run nowhere: one that changed nothing, or a wait
 	// that changed nothing after another wait or on pages the run keeps
@@ -999,6 +1007,8 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 		effect = "the page opened a dialog: what it asks for has to be chosen or confirmed in it before anything else"
 	case fx.panel:
 		effect = "the page put new controls on the screen: what it asks for has to be chosen among them before anything else"
+	case d.Nothing && pictured():
+		effect = carriedOut(m, false) + ", and nothing but a picture changed"
 	case clickedOpen:
 		effect = carriedOut(Move{Action: MoveClick}, false)
 	default:
@@ -1031,7 +1041,8 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 		}
 		extra += "\nsaved:\n" + fencePage(strings.Join(names, "\n"))
 	}
-	if !d.Nothing {
+	changed := !d.Nothing || pictured()
+	if changed {
 		extra += "\nwhat changed:\n" + fencePage(d.render())
 	}
 	if clickedOpen {
@@ -1039,7 +1050,7 @@ func (e *Executor) move(ctx context.Context, r *run, c *conv, cur *proto.Observa
 	}
 	out.text = describeMove(m) + ": " + effect + again + extra
 	out.checked, out.traced.Obstacle = check.asked, check.choice
-	out.changed = !d.Nothing
+	out.changed = changed
 
 	r.stats.Rungs[rungMove]++
 	role := ""

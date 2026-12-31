@@ -178,3 +178,38 @@ func TestIntegrationZoomOfATallElement(t *testing.T) {
 	}
 	t.Error("the foot of the box never shows, however far the page is scrolled")
 }
+
+// galleryHTML is a dialog with a large picture and a thumbnail that changes
+// it, over a page with a button.
+const galleryHTML = `<!doctype html><html><head><title>gallery</title></head><body>
+<button>Behind</button>
+<div role="dialog" style="position:fixed;left:100px;top:100px;width:600px;height:400px">
+<button aria-label="Large"><img width="300" height="300"></button><button aria-label="Thumbnail"><img width="50" height="50"></button></div>
+<script>
+var draw = function(color) { var c = document.createElement("canvas"); c.width = c.height = 10; var g = c.getContext("2d"); g.fillStyle = color; g.fillRect(0, 0, 10, 10); return c.toDataURL(); };
+var large = document.querySelector("[aria-label=Large]"), small = document.querySelector("[aria-label=Thumbnail]");
+large.firstChild.src = draw("red"); small.firstChild.src = draw("blue");
+small.onclick = function() { large.innerHTML = '<img width="300" height="300">'; large.firstChild.src = small.firstChild.src; };
+</script></body></html>`
+
+// An element says which picture it shows and whether it is in the open dialog.
+func TestIntegrationPicturesAndDialogs(t *testing.T) {
+	e := open(t, "alpha")
+	goTo(t, e, "alpha", "/gallery")
+	obs := observe(t, e, "alpha", proto.ObserveRequest{})
+	large, small := candidateNamed(t, obs, "button", "Large"), candidateNamed(t, obs, "button", "Thumbnail")
+	behind := candidateNamed(t, obs, "button", "Behind")
+	if !large.InDialog || !small.InDialog || behind.InDialog {
+		t.Errorf("in the dialog: large %t, thumbnail %t, behind %t", large.InDialog, small.InDialog, behind.InDialog)
+	}
+	if large.Picture == "" || small.Picture == "" || large.Picture == small.Picture || behind.Picture != "" {
+		t.Fatalf("pictures: large %q, thumbnail %q, behind %q", large.Picture, small.Picture, behind.Picture)
+	}
+	if res, err := e.Act(ctxT(t), "alpha", proto.Action{Kind: proto.ActClick, Ref: small.Ref}); err != nil || !res.OK {
+		t.Fatalf("click: %+v %v", res, err)
+	}
+	after := candidateNamed(t, observe(t, e, "alpha", proto.ObserveRequest{}), "button", "Large")
+	if after.Ref != large.Ref || after.Picture != small.Picture {
+		t.Errorf("after the click the large one is %s showing %q, want %s showing %q", after.Ref, after.Picture, large.Ref, small.Picture)
+	}
+}

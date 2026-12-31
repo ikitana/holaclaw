@@ -465,3 +465,65 @@ func TestAClickThatDoesNothingOnALongPage(t *testing.T) {
 		t.Errorf("%d obstacle questions, want one", n)
 	}
 }
+
+// TestAClickThatChangesAPicture: the picture is what the click did, it is
+// named, and one the run had not seen is progress. Behind an open dialog the
+// page changes its pictures by itself, and the click did nothing.
+func TestAClickThatChangesAPicture(t *testing.T) {
+	shows := func(ref, name, picture string) proto.Candidate {
+		c := candidate(ref, "button", name)
+		c.Picture = picture
+		return c
+	}
+	gallery := func(r *rig, dialog bool) {
+		extra := []proto.Candidate(nil)
+		if dialog {
+			d := candidate("d1", "textbox", "Postcode")
+			d.InDialog = true
+			extra = []proto.Candidate{d}
+		}
+		r.side.pages["https://search.example/"] = page{
+			title: "Product", text: strings.Repeat("The widget, 12 EUR. ", 10),
+			cands: append([]proto.Candidate{shows("r1", "Photo", "front"), shows("r2", "Thumbnail", "small")}, extra...),
+		}
+		r.side.reshuffle["r2"] = append([]proto.Candidate{shows("r1", "Photo", "back"), shows("r2", "Thumbnail", "small")}, extra...)
+	}
+
+	r := newRig(t, func(o *Options) { o.MaxMoveCalls = 1; o.MoveCallCeiling = 2 })
+	gallery(r, false)
+	r.chat.turns = []fakeTurn{calls(clickOn(t, "r2")), calls(doneWith(t, "x"))}
+	if res := r.run(Task{}); res.Outcome != OutcomeDone {
+		t.Fatalf("a picture not seen before is no progress: %q / %q", res.Outcome, res.Notes)
+	}
+	if got := lastResult(r.chat.moveRequests()[1]); !strings.Contains(got, "nothing but a picture changed") ||
+		!strings.Contains(got, `another picture is shown in r1 button "Photo"`) {
+		t.Errorf("the click's result: %q", got)
+	}
+	if n := r.dec.timesAsked(QuestionObstacle); n != 0 {
+		t.Errorf("%d obstacle questions after a click that worked", n)
+	}
+
+	r = newRig(t, nil)
+	gallery(r, true)
+	r.chat.turns = []fakeTurn{calls(clickOn(t, "r2")), calls(doneWith(t, "x"))}
+	_ = r.run(Task{})
+	if got := lastResult(r.chat.moveRequests()[1]); !strings.Contains(got, "nothing on the page changed") {
+		t.Errorf("a click behind a dialog: %q", got)
+	}
+}
+
+// TestAPictureSeenBeforeIsNotNew: a gallery gone through back and forth shows
+// nothing new the second time.
+func TestAPictureSeenBeforeIsNotNew(t *testing.T) {
+	tr := newTrack()
+	for i, tc := range []struct {
+		picture string
+		news    bool
+	}{{"front", true}, {"back", true}, {"front", false}, {"", false}} {
+		c := candidate("r1", "button", "Photo")
+		c.Picture = tc.picture
+		if got := tr.pictured(proto.Observation{Candidates: []proto.Candidate{c}}); got != tc.news {
+			t.Errorf("picture %d, %q: new %t, want %t", i, tc.picture, got, tc.news)
+		}
+	}
+}
